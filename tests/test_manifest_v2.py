@@ -28,7 +28,7 @@ def _library(games_dir: Path, apps_dir: Path) -> Iterator[None]:
         mock.patch.object(standalone, "GAMES_DIR", games_dir),
         mock.patch.object(standalone, "PREFIXES_DIR", games_dir / ".prefixes"),
         mock.patch.object(standalone, "APPLICATIONS_DIR", apps_dir),
-        mock.patch.dict("os.environ", {"DECKINSTALL_GAMES_DIR": ""}),
+        mock.patch.dict("os.environ", {"HOME2PLAY_GAMES_DIR": ""}),
     ):
         yield
 

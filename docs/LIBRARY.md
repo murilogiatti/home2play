@@ -14,7 +14,7 @@ The **List** and **Covers** buttons at the top right switch between the two view
 
 ![home2play Library list view](screenshots/library_list.png)
 
-List view is a clean 4-column sortable table (Name, Source, Proton / Runner and Size) designed to fit on a Steam Deck screen (`1280x800`) without sideways scrolling. Selecting a game shows its details (playtime, graphics API, engine and executable path) in a details panel below the list (all of which are still searchable with `Ctrl+F`):
+List view is a clean 4-column sortable table (Name, Source, Proton / Runner and Size) designed to fit on a small `1280x800` screen, such as a SteamOS handheld, without sideways scrolling. Selecting a game shows its details (playtime, graphics API, engine and executable path) in a details panel below the list (all of which are still searchable with `Ctrl+F`):
 
 | Column | Shows |
 |---|---|

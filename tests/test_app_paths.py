@@ -321,19 +321,12 @@ def test_qsettings_are_copied_once_and_used_by_qt(tmp_path, monkeypatch):
     assert old.read_text() == "[General]\nlanguage=pt_BR\n"
 
 
-def test_env_prefers_new_name_even_when_empty_and_warns_once(monkeypatch, caplog):
-    monkeypatch.setattr(app_paths, "_warned_env", set())
+def test_env_reads_only_the_home2play_name(monkeypatch):
     monkeypatch.setenv("DECKINSTALL_GAMES_DIR", "/old")
-    monkeypatch.setenv("HOME2PLAY_GAMES_DIR", "/new")
-    assert app_paths.env("GAMES_DIR") == "/new"
-    monkeypatch.setenv("HOME2PLAY_GAMES_DIR", "")
+    monkeypatch.delenv("HOME2PLAY_GAMES_DIR", raising=False)
     assert app_paths.env("GAMES_DIR") == ""
-    assert not caplog.records
-    monkeypatch.delenv("HOME2PLAY_GAMES_DIR")
-    assert app_paths.env("GAMES_DIR") == app_paths.env("GAMES_DIR") == "/old"
-    assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
-        (logging.WARNING, "DECKINSTALL_GAMES_DIR is deprecated; use HOME2PLAY_GAMES_DIR"),
-    ]
+    monkeypatch.setenv("HOME2PLAY_GAMES_DIR", "/new")
+    assert app_paths.env("GAMES_DIR") == app_paths.env("HOME2PLAY_GAMES_DIR") == "/new"
 
 
 @pytest.mark.parametrize("managed", [True, False])

@@ -7,7 +7,7 @@ Everything runs offscreen inside a throwaway HOME: fictional games (sparse files
 look real without using disk), fictional saves, a fictional Steam install. Nothing from this
 machine shows up in the images: hostnames, IPs, hardware and paths are all replaced.
 
-The LAN sync walkthrough starts two app processes ("Steam Deck" and "Living-room PC") that
+The LAN sync walkthrough starts two app processes ("SteamOS" and "Living-room PC") that
 pair and sync with each other over 127.0.0.1, each taking its own screenshots.
 """
 
@@ -40,7 +40,7 @@ PROTON = "UMU-Proton-11.0-2e"
 STEAM_UID = "10000001"
 DEVICES = {
     "pc": {"name": "Living-room PC", "ips": ["192.168.0.20", "100.64.12.20"]},
-    "deck": {"name": "Steam Deck", "ips": ["192.168.0.31", "100.64.12.31"]},
+    "deck": {"name": "SteamOS", "ips": ["192.168.0.31", "100.64.12.31"]},
 }
 
 
@@ -212,7 +212,7 @@ def isolate(home: Path) -> None:
     os.environ["LANG"] = "C.UTF-8"
     for var in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "WAYLAND_DISPLAY", "GAMESCOPE_WAYLAND_DISPLAY",
                 "SteamGamepadUI", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE",
-                "DESKTOP_SESSION", "STEAM_EXTRA_COMPAT_TOOLS_PATHS", "HOME2PLAY_STEAM_ROOT", "DECKINSTALL_STEAM_ROOT"):
+                "DESKTOP_SESSION", "STEAM_EXTRA_COMPAT_TOOLS_PATHS", "HOME2PLAY_STEAM_ROOT"):
         os.environ.pop(var, None)
     sys.path.insert(0, str(REPO / "src"))
 
@@ -607,7 +607,7 @@ def _button(parent, text: str):  # type: ignore[no-untyped-def]
 
 
 def shoot_lan_host(out: Path) -> None:
-    """Open pairing mode on the Deck and confirm the displayed digits."""
+    """Open pairing mode on the SteamOS device and confirm the displayed digits."""
     from PySide6.QtWidgets import QLabel
 
     from home2play import ui
@@ -632,7 +632,16 @@ def shoot_lan_host(out: Path) -> None:
         return ""
 
     wait_for(lambda: bool(address()), 60, "host address")
-    _button(dlg, tr("lan_sync.btn_pair_mode")).click()
+    # With no saved devices pairing mode opens by itself; otherwise open it by hand.
+    wait_for(
+        lambda: _button(dlg, tr("lan_sync.btn_close_pair_mode")) is not None
+        or _button(dlg, tr("lan_sync.btn_pair_mode")) is not None,
+        30,
+        "pairing mode button",
+    )
+    if (open_btn := _button(dlg, tr("lan_sync.btn_pair_mode"))) is not None:
+        open_btn.click()
+    wait_for(lambda: _button(dlg, tr("lan_sync.btn_close_pair_mode")) is not None, 30, "pairing mode")
     grab(dlg, out / "lan_step2_deck_code.png")
     _set_flag("host", {"address": address()})
     accept_text = tr("lan_sync.pair_accept")
@@ -671,7 +680,7 @@ def _review_and_sync(dlg, out: Path, done: dict) -> None:  # type: ignore[no-unt
         print("conflict buttons:", [b.text() for b in box.findChildren(QPushButton)], flush=True)
         DIALOG_HOOKS[tr("save_sync.conflict_title")] = _pick_deck
         for b in box.findChildren(QPushButton):
-            if "Steam Deck" in b.text():
+            if "SteamOS" in b.text():
                 b.click()
                 return
         box.reject()

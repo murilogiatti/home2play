@@ -14,7 +14,7 @@ chmod +x home2play-*-x86_64.AppImage
 
 You only need `chmod` once. After that you can double-click the AppImage in your file manager. home2play updates itself from the **Updates** card in **Settings**, so you don't have to download new versions by hand.
 
-> home2play is a desktop app: open it on the Linux desktop (on a Steam Deck, in Desktop Mode) and use it full screen. Gaming Mode (Gamescope), Big Picture and similar are not supported. The games you install still play from Gaming Mode through Steam.
+> home2play is a desktop app: open it on the Linux desktop (on SteamOS, in Desktop Mode) and use it full screen. Gaming Mode (Gamescope), Big Picture and similar are not supported. The games you install still play from Gaming Mode through Steam.
 >
 > On SteamOS, put the AppImage in `~/Applications/`. Steam shortcut changes made while Steam is running wait in a queue until you close Steam.
 >
@@ -26,7 +26,7 @@ Each game runs in one of two modes:
 
 | Mode | Use it for | How the game runs |
 |---|---|---|
-| Steam mode | SteamOS and the Steam Deck (where it's the only option), and desktop users who start games from Steam | home2play installs the game, links its Wine prefix (`compatdata`) and adds a Steam shortcut. Steam runs it with its own Proton and overlay. |
+| Steam mode | SteamOS (where it's the only option), and desktop users who start games from Steam | home2play installs the game, links its Wine prefix (`compatdata`) and adds a Steam shortcut. Steam runs it with its own Proton and overlay. |
 | Standalone mode | Desktop Linux without Steam, or games you want to keep outside Steam | home2play runs the game itself with `umu-run` and UMU-Proton. You start it from the Library, the application menu or the desktop. |
 
 Which modes you see depends on your system:
@@ -92,7 +92,7 @@ Installs new games and adopts existing ones, as described above.
 
 ### Saves
 
-home2play keeps save snapshots on its own, before risky actions and after you play. To sync saves with another PC or Steam Deck, the quickest way is **Sync on LAN…**:
+home2play keeps save snapshots on its own, before risky actions and after you play. To sync saves with another PC (SteamOS included), the quickest way is **Sync on LAN…**:
 
 1. Open **Saves > Sync on LAN…** on both devices. Both must run the same version of home2play.
 2. On the receiving device, pairing mode opens automatically when you have no saved devices; otherwise click **Enable pairing mode**. Note the address shown under **This device**.

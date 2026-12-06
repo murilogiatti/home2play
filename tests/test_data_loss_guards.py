@@ -90,7 +90,7 @@ def _install(games: Path, game_dir: Path) -> standalone.StandaloneGame:
     exe.parent.mkdir(parents=True, exist_ok=True)
     exe.write_bytes(b"MZ")
     with (
-        mock.patch.dict(os.environ, {"DECKINSTALL_GAMES_DIR": str(games)}),
+        mock.patch.dict(os.environ, {"HOME2PLAY_GAMES_DIR": str(games)}),
         mock.patch.object(standalone, "APPLICATIONS_DIR", games / "apps"),
         mock.patch.object(standalone, "get_desktop_dir", return_value=games / "desktop"),
         mock.patch.object(standalone, "resolve_game_icon", return_value=None),
@@ -108,7 +108,7 @@ def test_standalone_prefixes_do_not_collide_and_removal_keeps_shared(tmp_path: P
     # Reinstalling the same folder reuses its existing prefix.
     assert _install(games, games / "A" / "Foo").prefix_dir == a.prefix_dir
 
-    with mock.patch.dict(os.environ, {"DECKINSTALL_GAMES_DIR": str(games)}):
+    with mock.patch.dict(os.environ, {"HOME2PLAY_GAMES_DIR": str(games)}):
         assert standalone._prefix_used_by_other_game(a.prefix_dir, games / "C") is True
         assert standalone._prefix_used_by_other_game(a.prefix_dir, a.game_dir) is False
 

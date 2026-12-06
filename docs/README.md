@@ -17,6 +17,6 @@ These guides cover home2play 0.52.2. If you're new, start with [Getting started]
 - Install a game from a folder or a Windows installer: [Installing and adopting games](INSTALL_AND_ADOPT.md).
 - Bring in games from Heroic, Lutris, Bottles, Hydra or UMU: [Adopting games you already have](INSTALL_AND_ADOPT.md#2-adopting-games-you-already-have).
 - Fix a game that won't start: [Configure Game and prefix tools](CONFIGURE_GAME.md), then [Troubleshooting](TROUBLESHOOTING.md).
-- Move saves between a Steam Deck and a PC: [Save sync and backups](SAVE_SYNC.md).
+- Move saves between a SteamOS device and a PC: [Save sync and backups](SAVE_SYNC.md).
 - Free up disk space: [Settings, components and cleanup](SETTINGS_AND_CLEANUP.md).
 - Stream a game to another screen: [Game streaming](SETTINGS_AND_CLEANUP.md#game-streaming).
