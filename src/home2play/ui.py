@@ -172,6 +172,9 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     btn_mode_steam: QPushButton
     act_move_game: QAction
     btn_play_game: QPushButton
+    launch_status_row: QWidget
+    launch_status_bar: QProgressBar
+    launch_status_label: QLabel
     btn_redetect_steam: QPushButton
     btn_reload: QPushButton
     btn_remove_existing: QPushButton

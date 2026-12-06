@@ -470,3 +470,79 @@ def test_kill_pids_never_sigkills_when_initial_epoch_unknown() -> None:
         mon.deleteLater()
 
     assert (987654, signal.SIGKILL) not in kills
+
+
+# --- What a launch is waiting on (download, shaders) --------------------------------------
+MIB = 1 << 20
+
+
+def _phase_run(mon: pm.PlayMonitor, state: str = pm.RUNNING) -> pm._Run:
+    run = pm._Run("Game", state, 0.0, shader_dirs=(Path("/shaders"),), download_dirs=(Path("/umu"),))
+    mon._runs["g"] = run
+    return run
+
+
+def test_dir_bytes_counts_nested_files_and_ignores_missing_folders(tmp_path: Path) -> None:
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    (tmp_path / "a" / "b" / "cache.bin").write_bytes(b"x" * 300)
+    (tmp_path / "a" / "index").write_bytes(b"x" * 20)
+    assert pm.dir_bytes([tmp_path / "a", tmp_path / "missing"]) == 320
+
+
+def test_shader_building_shows_while_the_cache_grows_then_ends_for_this_run(mon) -> None:
+    run = _phase_run(mon)
+    mon._apply_sizes("g", run, 0.0, 10 * MIB, 0)  # baseline
+    assert mon.activity("g") == ("", 0)
+    mon._apply_sizes("g", run, 2.0, 40 * MIB, 0)
+    assert mon.activity("g") == ("shaders", 30 * MIB)
+    mon._apply_sizes("g", run, 4.0, 40 * MIB + 10, 0)  # small writes keep it going once started
+    assert mon.activity("g") == ("shaders", 30 * MIB + 10)
+    mon._apply_sizes("g", run, 4.0 + mon.SHADER_QUIET_S, 40 * MIB + 10, 0)
+    assert mon.activity("g") == ("", 0) and run.shaders_done
+    mon._apply_sizes("g", run, 30.0, 90 * MIB, 0)  # in-game stutter later on is not announced
+    assert mon.activity("g") == ("", 0)
+
+
+def test_index_bookkeeping_is_not_shader_building_and_stops_being_measured(mon) -> None:
+    run = _phase_run(mon)
+    mon._apply_sizes("g", run, 0.0, 10 * MIB, 0)
+    mon._apply_sizes("g", run, 2.0, 10 * MIB + 4096, 0)
+    assert mon.activity("g") == ("", 0)
+    mon._apply_sizes("g", run, mon.SHADER_START_S, 10 * MIB + 4096, 0)
+    assert run.shaders_done
+
+
+def test_runtime_download_shows_only_while_loading(mon) -> None:
+    run = _phase_run(mon, pm.LOADING)
+    mon._apply_sizes("g", run, 0.0, 0, 5 * MIB)
+    assert mon.activity("g") == ("prepare", 0)
+    mon._apply_sizes("g", run, 2.0, 0, 85 * MIB)
+    assert mon.activity("g") == ("download", 80 * MIB)
+    run.state = pm.RUNNING
+    mon._apply_sizes("g", run, 4.0, 0, 85 * MIB)
+    assert mon.activity("g") == ("", 0)
+
+
+def test_sizes_are_measured_off_the_gui_thread_and_old_results_are_dropped(mon) -> None:
+    def measure_once(now: float, value: int) -> None:
+        mon.measure = lambda jobs: {key: (value, 0) for key in jobs}
+        mon.frame = 0  # a measuring tick: asks for one
+        mon._poll_sizes(now)
+        _wait(mon, lambda: mon._size_poll is not None and mon._size_poll.done())
+
+    def collect(now: float) -> None:
+        mon.frame = 1  # not a measuring tick: only collects the answer
+        mon._poll_sizes(now)
+        assert mon._size_poll is None
+
+    run = _phase_run(mon)
+    measure_once(0.0, 1 * MIB)
+    collect(0.0)
+    measure_once(2.0, 9 * MIB)
+    collect(2.0)
+    assert mon.activity("g") == ("shaders", 8 * MIB) and run.base_shader == 1 * MIB
+
+    measure_once(4.0, 50 * MIB)
+    newer = _phase_run(mon)  # the game was launched again before the answer came
+    collect(4.0)
+    assert newer.base_shader is None and mon.activity("g") == ("", 0)

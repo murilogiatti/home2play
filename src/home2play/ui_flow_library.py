@@ -89,6 +89,22 @@ if TYPE_CHECKING:
     from .ui import MainWindow
 
 
+
+def _shader_dirs(obj: object) -> tuple[Path, ...]:
+    """Where Proton, DXVK, vkd3d and the GPU drivers keep this game's shader caches."""
+    prefix_dir = getattr(obj, "prefix_dir", None)
+    dirs = [Path(prefix_dir) / "shadercache"] if prefix_dir else []
+    cache_dir = getattr(obj, "cache_dir", None)
+    if cache_dir:
+        dirs.append(Path(cache_dir))
+    return tuple(dirs)
+
+
+def _umu_cache_dir() -> Path:
+    """Where umu-run downloads the Steam Runtime before unpacking it."""
+    base = os.environ.get("XDG_CACHE_HOME", "").strip()
+    return (Path(base).expanduser() if base else Path.home() / ".cache") / "umu"
+
 class LibraryFlow:
     """Library list/grid, filters, play, shortcut repair, configure, remove, move and art methods."""
 
@@ -131,6 +147,8 @@ class LibraryFlow:
         status_label: QLabel
         _play: PlayMonitor
         btn_play_game: QPushButton
+        launch_status_row: QWidget
+        launch_status_label: QLabel
         nav_tabs: Any
         _inhibit_warned: bool
 
@@ -806,11 +824,30 @@ class LibraryFlow:
             btn.setText(tr("library.btn_play"))
             btn.setToolTip("")
             btn.setEnabled(sel is not None and not self._steam_busy)
+        self._update_launch_status(sel)
         name = "dangerBtn" if state == RUNNING else "primaryBtn"
         if btn.objectName() != name:
             btn.setObjectName(name)
             btn.style().unpolish(btn)
             btn.style().polish(btn)
+
+    def _update_launch_status(
+        self, sel: tuple[str, ShortcutEntry | StandaloneGame | ExternalLauncherGame] | None
+    ) -> None:
+        """The line under the list saying what the selected game's launch is waiting on."""
+        phase, size = self._play.activity(self._play_key(*sel)) if sel is not None else ("", 0)
+        if phase == "shaders":
+            text = tr("play.phase_shaders", size=format_size_bytes(size))
+        elif phase == "download":
+            text = tr("play.phase_download", size=format_size_bytes(size))
+        elif phase == "prepare":
+            text = tr("play.phase_prepare")
+        else:
+            text = ""
+        if self.launch_status_label.text() != text:
+            self.launch_status_label.setText(text)
+            self.launch_status_label.setAccessibleName(text)
+        self.launch_status_row.setVisible(bool(text))
 
     def _selected_row_key(self) -> str:
         row = self.shortcuts_list.currentRow()
@@ -1148,6 +1185,7 @@ class LibraryFlow:
             self._play.launch(
                 key, title_name, cmd, cwd=cwd, env=env, log_file=log_file, log_path=log_path,
                 watch=watch_paths(obj.game_dir, obj.prefix_dir), exe_name=Path(obj.exe_path).name,
+                shader_dirs=_shader_dirs(obj), download_dirs=(_umu_cache_dir(),),
             )
             self.status_label.setText(tr("play.launched", name=title_name))
 

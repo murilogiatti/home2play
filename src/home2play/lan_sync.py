@@ -59,6 +59,7 @@ PEER_ID_RE = re.compile(r"^[a-f0-9]{16,64}$")
 CERT_FP_RE = re.compile(r"^[a-f0-9]{64}$")
 PAIR_ID_RE = re.compile(r"[a-f0-9]{32}")
 PAIR_TIMEOUT_SECS = 120.0
+MANIFEST_TIMEOUT_S = 300.0  # the other device copies its current saves before answering
 PAIR_REVEAL_SECS = 15.0
 PAIR_POLL_SECS = 1.0
 MAX_PAIR_BODY_BYTES = 4096
@@ -119,6 +120,9 @@ class _PullQuota:
 
 
 _pull_quota_lock = threading.Lock()
+# Held while saves are copied into the replica. Reentrant so a caller can check which games are
+# running under it and then call prepare_lan_replica (a game started meanwhile is not copied).
+replica_prepare_lock = threading.RLock()
 _pull_session_bytes: dict[tuple[str, str], _PullQuota] = {}
 
 
@@ -1021,10 +1025,12 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         identity: tuple[Path, Path, str],
         trusted_path: Path | None = None,
         running_slugs: Callable[[], Sequence[str]] | None = None,
+        refresh_replica: Callable[[], Sequence[tuple[str, str]]] | None = None,
     ) -> None:
         self.repo_root = repo_root
         self.device_name = device_name
         self.device_id = device_id
+        self.refresh_replica = refresh_replica
         self.cert, self.key_file, self.cert_fp = identity
         self.cert_pem = self.cert.read_text(encoding="ascii")
         self.tls_context: ssl.SSLContext | None = None
@@ -1434,6 +1440,17 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if self.path == "/manifest":
+            # Copy this device's current saves first: games played after the window opened count too.
+            refresh_failures: Sequence[tuple[str, str]] = ()
+            if self.server.refresh_replica is not None:
+                self.server.record_activity(state="syncing", peer_device=self._peer_name)
+                try:
+                    refresh_failures = self.server.refresh_replica()
+                except Exception:
+                    # Never answer with older saves as if they were the current ones.
+                    logging.exception("Could not copy the current saves for the LAN manifest")
+                    self.send_error(503)
+                    return
             revs = list_repo_revisions(self.server.repo_root)
             try:
                 names = _game_names(self.server.repo_root, revs)
@@ -1453,7 +1470,7 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             }).encode("utf-8")
             self.server.record_activity(
                 state="syncing", peer_device=self._peer_name, peer_id=self._peer_quota_key,
-                reset_failures=True, game_names=names,
+                reset_failures=True, failures=refresh_failures, game_names=names,
             )
             client_ip = self.client_address[0] if isinstance(self.client_address, tuple) else ""
             logging.info("LAN sync session started with %s (%s)", self._peer_name, client_ip)
@@ -1735,11 +1752,13 @@ class LanSyncServer:
         discovery_port: int | None = None,
         trusted_path: Path | None = None,
         running_slugs: Callable[[], Sequence[str]] | None = None,
+        refresh_replica: Callable[[], Sequence[tuple[str, str]]] | None = None,
     ) -> None:
         self.repo_root = repo_root
         self.device_name = (device_name or socket.gethostname())[:64] or "home2play"
         self.trusted_path = trusted_path
         self.running_slugs = running_slugs
+        self.refresh_replica = refresh_replica
         self.device_id = get_self_device_id(trusted_path)
         self._bind_host = bind_host
         self._requested_port = port
@@ -1806,6 +1825,7 @@ class LanSyncServer:
                     (self._bind_host, port),
                     self.repo_root, self.device_name, self.device_id, identity,
                     trusted_path=self.trusted_path, running_slugs=self.running_slugs,
+                    refresh_replica=self.refresh_replica,
                 )
 
             try:
@@ -2202,9 +2222,11 @@ def _run_sync_with_peer(
         raise LanSyncError(tr("lan_sync.err.peer_identity"))
     status, body, tls_ver, _ = _https_request(
         host, port, "GET", "/manifest",
-        context=context, peer_id=self_id, expected_fp=pinned_fp, timeout=timeout,
+        context=context, peer_id=self_id, expected_fp=pinned_fp, timeout=max(timeout, MANIFEST_TIMEOUT_S),
     )
     _check_status(status)
+    if status == 503:
+        raise LanSyncError(tr("lan_sync.err.peer_saves_unavailable"))
     if status != 200:
         raise LanSyncError(tr("lan_sync.err.manifest_http", status=status))
 
@@ -2360,6 +2382,13 @@ def prepare_lan_replica(
     Never pulls, never overwrites local saves, and never auto-resolves conflicts.
     Returns the number of game revisions published and any per-game failures.
     """
+    with replica_prepare_lock:  # the window's own Sync and a peer's request may both ask at once
+        return _prepare_lan_replica(targets, replica_root)
+
+
+def _prepare_lan_replica(
+    targets: Sequence[SyncGameTarget], replica_root: Path,
+) -> tuple[int, tuple[tuple[str, str], ...]]:
     from . import save_sync
 
     replica_root.mkdir(parents=True, exist_ok=True)

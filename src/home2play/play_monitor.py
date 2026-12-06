@@ -499,6 +499,34 @@ class _Run:
     hung: bool = False
     attempt: int = 0
     old_exe_pids: set[int] = field(default_factory=set)  # the .exe already running before this launch
+    # What the wait is spent on, measured by folder growth (see PlayMonitor.activity).
+    shader_dirs: tuple[Path, ...] = ()
+    download_dirs: tuple[Path, ...] = ()
+    phase: str = ""  # "", "download" or "shaders"
+    phase_bytes: int = 0
+    base_download: int = 0
+    base_shader: int | None = None  # None until the first measurement
+    last_shader: int = 0
+    first_sample_at: float = 0.0
+    shader_growth_at: float = 0.0
+    shaders_done: bool = False
+
+
+def dir_bytes(paths: Iterable[Path]) -> int:
+    """Total size of the files under paths (missing or unreadable folders count as empty)."""
+    total = 0
+    for path in paths:
+        for root, _dirs, files in os.walk(path):
+            for name in files:
+                try:
+                    total += os.lstat(os.path.join(root, name)).st_size
+                except OSError:
+                    pass
+    return total
+
+
+def _measure(jobs: dict[str, tuple[tuple[Path, ...], tuple[Path, ...]]]) -> dict[str, tuple[int, int]]:
+    return {key: (dir_bytes(shaders), dir_bytes(downloads)) for key, (shaders, downloads) in jobs.items()}
 
 
 class PlayMonitor(QObject):
@@ -517,6 +545,10 @@ class PlayMonitor(QObject):
     GONE_TICKS = 4  # consecutive empty /proc scans before a followed game counts as closed
     HUNG_AFTER_S = 10.0  # game .exe dead (zombie) but Proton/umu still up this long: it hung after a crash
     TICK_MS = 500
+    SIZE_EVERY_TICKS = 4  # measure the cache folders every 2 s
+    GROWTH_MIN_BYTES = 1 << 20  # less than this between two samples is index bookkeeping, not shaders
+    SHADER_START_S = 60.0  # no shader growth this long after launch: nothing to show for this run
+    SHADER_QUIET_S = 10.0  # shader folders still this long: building is over (later stutter is not shown)
 
     def __init__(self, parent: QObject) -> None:
         super().__init__(parent)
@@ -533,10 +565,22 @@ class PlayMonitor(QObject):
         self._proc_poll: Future[_ProcessSnapshot] | None = None
         self._polled_runs: dict[str, _Run] = {}
         self._proc_snapshot: _ProcessSnapshot | None = None
+        self._size_poll: Future[dict[str, tuple[int, int]]] | None = None
+        self._size_runs: dict[str, _Run] = {}
+        self.measure = _measure
 
     def state(self, key: str) -> str:
         run = self._runs.get(key)
         return run.state if run is not None else IDLE
+
+    def activity(self, key: str) -> tuple[str, int]:
+        """What a launch is waiting on: ("download"|"shaders", bytes so far), ("prepare", 0) or ("", 0)."""
+        run = self._runs.get(key)
+        if run is None or run.state == ERROR:
+            return "", 0
+        if run.phase:
+            return run.phase, run.phase_bytes
+        return ("prepare", 0) if run.state == LOADING else ("", 0)
 
     def prepare(self, key: str, name: str) -> int:
         """Show Loading while the launch command is being prepared; returns this attempt's id."""
@@ -568,6 +612,8 @@ class PlayMonitor(QObject):
         watch: tuple[str, ...] = (),
         log_path: Path | None = None,
         exe_name: str = "",
+        shader_dirs: tuple[Path, ...] = (),
+        download_dirs: tuple[Path, ...] = (),
     ) -> None:
         """Start cmd and follow it (log_file: where its output goes; log_path: the log shown on errors).
 
@@ -608,7 +654,7 @@ class PlayMonitor(QObject):
                 old_proc.finished.connect(old_proc.deleteLater)
         self._runs[key] = _Run(
             name, LOADING, self.clock(), watch, log_path or log_file, proc, exe_name=exe_name,
-            old_exe_pids=old_exe_pids,
+            old_exe_pids=old_exe_pids, shader_dirs=shader_dirs, download_dirs=download_dirs,
         )
         proc.errorOccurred.connect(lambda err, k=key, p=proc: self._on_error(k, p, err))
         proc.finished.connect(lambda code, status, k=key, p=proc: self._on_finished(k, p, code, status))
@@ -816,6 +862,7 @@ class PlayMonitor(QObject):
     def _tick(self) -> None:
         self.frame += 1
         now = self.clock()
+        self._poll_sizes(now)
         runs = dict(self._runs)
         if self.scan is not find_game_pids or self.exe_state is not exe_process_state or self.exe_pids is not exe_pids:
             for key, run in runs.items():
@@ -849,6 +896,59 @@ class PlayMonitor(QObject):
                 self._proc_poll = _PROC_POOL.submit(
                     _scan_processes, watches, names, _PROC_ROOT, find_children=bool(names),
                 )
+
+    def _poll_sizes(self, now: float) -> None:
+        """Collect the last folder measurement (taken off the GUI thread) and start the next one."""
+        if self._size_poll is not None:
+            if not self._size_poll.done():
+                return
+            poll, self._size_poll = self._size_poll, None
+            try:
+                sizes = poll.result()
+            except Exception as exc:
+                logging.getLogger(__name__).debug("Cache folder measurement failed: %s", exc)
+                sizes = {}
+            for key, (shader, download) in sizes.items():
+                run = self._runs.get(key)
+                if run is not None and self._size_runs.get(key) is run:  # not a newer launch of the same game
+                    self._apply_sizes(key, run, now, shader, download)
+        if self.frame % self.SIZE_EVERY_TICKS:
+            return
+        jobs = {
+            key: (run.shader_dirs if not run.shaders_done else (), run.download_dirs if run.state == LOADING else ())
+            for key, run in self._runs.items()
+            if run.state in (LOADING, RUNNING) and not run.preparing
+            and ((run.shader_dirs and not run.shaders_done) or (run.download_dirs and run.state == LOADING))
+        }
+        if jobs:
+            self._size_runs = {key: self._runs[key] for key in jobs}
+            self._size_poll = _PROC_POOL.submit(self.measure, jobs)
+
+    def _apply_sizes(self, key: str, run: _Run, now: float, shader: int, download: int) -> None:
+        before = (run.phase, run.phase_bytes)
+        if run.base_shader is None:  # first measurement of this launch: the baseline
+            run.first_sample_at = now
+            run.base_shader, run.last_shader, run.base_download = shader, shader, download
+            return
+        if run.state == LOADING and run.download_dirs:
+            grown = download - run.base_download
+            if grown >= self.GROWTH_MIN_BYTES and run.phase != "shaders":
+                run.phase, run.phase_bytes = "download", grown
+        elif run.phase == "download":
+            run.phase, run.phase_bytes = "", 0
+        if run.shader_dirs and not run.shaders_done:
+            step = shader - run.last_shader
+            run.last_shader = shader
+            if step >= self.GROWTH_MIN_BYTES or (run.phase == "shaders" and step > 0):
+                run.phase, run.shader_growth_at = "shaders", now
+            if run.phase == "shaders":
+                run.phase_bytes = max(0, shader - run.base_shader)
+                if now - run.shader_growth_at >= self.SHADER_QUIET_S:
+                    run.phase, run.phase_bytes, run.shaders_done = "", 0, True
+            elif now - run.first_sample_at >= self.SHADER_START_S:
+                run.shaders_done = True
+        if (run.phase, run.phase_bytes) != before:
+            self.changed.emit(key)
 
     def _tick_run(self, key: str, run: _Run, now: float) -> None:
         if run.state == ERROR:

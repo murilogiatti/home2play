@@ -22,7 +22,7 @@ Use direct sync when two devices can reach each other on a local network or thro
 
 ### Option A. Direct LAN or Tailscale sync (step by step)
 
-Both devices must run the same version of home2play and be able to reach each other over the local network or Tailscale. Close your games first. The example below syncs a **SteamOS** device with a PC (**Living-room PC**); it works the same between two PCs.
+Both devices must run the same version of home2play and be able to reach each other over the local network or Tailscale. Close your games first. The example below syncs a **SteamOS** device with a PC (**Living-room PC**); it works the same between two PCs. You can click **Sync** on either device: each side copies its current saves first, so the newest save comes over no matter where you played last.
 
 **Step 1. Open Sync on LAN on both devices.** Go to the **Saves** tab and click **Sync on LAN…**. Do this on the SteamOS device *and* on the PC, and leave both windows open until the end.
 
