@@ -15,7 +15,7 @@ home2play is a desktop app, made to be used full screen on the Linux desktop (on
 
 home2play is built for games you already have an installer for. It isn't another storefront or a replacement for Proton — it's the tool that installs, organizes, and launches your Windows games on Linux.
 
-**Current version:** `0.52.2+test1`
+**Current version:** `0.53.0`
 
 ## How it works
 
@@ -82,7 +82,7 @@ Step-by-step pairing and save sync between a PC and a SteamOS device, with scree
 2. Open a terminal in the download folder and run (set `VERSION` to the one you downloaded):
 
 ```bash
-VERSION=0.52.2+test1
+VERSION=0.53.0
 chmod +x "home2play-$VERSION-x86_64.AppImage"
 "./home2play-$VERSION-x86_64.AppImage" --version
 QT_QPA_PLATFORM=offscreen "./home2play-$VERSION-x86_64.AppImage" --smoke-test
@@ -163,7 +163,7 @@ mypy src
 
 ## Building the AppImage (GitHub Actions)
 
-Every push to `main` runs the full test suite on Python 3.10, 3.11 and 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag that matches `VERSION` (for example `v0.52.2`) verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
+Every push to `main` runs the full test suite on Python 3.10, 3.11 and 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag that matches `VERSION` (for example `v0.53.0`) verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
 
 ## License
 

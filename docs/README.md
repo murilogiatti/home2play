@@ -1,6 +1,6 @@
 # home2play guides
 
-These guides cover home2play 0.52.2. If you're new, start with [Getting started](GETTING_STARTED.md). The other guides follow the app's tabs, so you can jump to the one that matches the screen you're on.
+These guides cover home2play 0.53.0. If you're new, start with [Getting started](GETTING_STARTED.md). The other guides follow the app's tabs, so you can jump to the one that matches the screen you're on.
 
 | Guide | Tab | What it covers |
 |---|---|---|
