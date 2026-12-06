@@ -14,7 +14,6 @@ import sys
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
-from threading import Lock
 from typing import TYPE_CHECKING
 
 from . import __app_name__
@@ -32,10 +31,8 @@ _CONFIG = ("XDG_CONFIG_HOME", ".config")
 _DATA = ("XDG_DATA_HOME", ".local/share")
 _STATE = ("XDG_STATE_HOME", ".local/state")
 _CACHE = ("XDG_CACHE_HOME", ".cache")
-_warned_env: set[str] = set()
 _warned_collisions: set[Path] = set()
 _saves_migration_fallback: set[Path] = set()
-_env_lock = Lock()
 _LOG = logging.getLogger(__name__)
 
 
@@ -278,22 +275,9 @@ def migrate_save_sync_folder(settings: QSettings) -> None:
 
 
 def env(name: str, environ: Mapping[str, str] | None = None) -> str:
-    """Get a HOME2PLAY_ setting, with a one-time warning when using its old name."""
+    """Get a HOME2PLAY_ setting from the environment ("" when unset)."""
     values = os.environ if environ is None else environ
-    suffix = name.removeprefix("HOME2PLAY_")
-    current = f"HOME2PLAY_{suffix}"
-    legacy = f"DECKINSTALL_{suffix}"
-    value = values.get(current)
-    if value is not None:
-        return value
-    value = values.get(legacy)
-    if value is None:
-        return ""
-    with _env_lock:
-        if legacy not in _warned_env:
-            _warned_env.add(legacy)
-            _LOG.warning("%s is deprecated; use %s", legacy, current)
-    return value
+    return values.get(f"HOME2PLAY_{name.removeprefix('HOME2PLAY_')}", "")
 
 
 def _is_appimage_link(target: Path, appimage: Path | None, *, name: str) -> bool:

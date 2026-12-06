@@ -37,8 +37,8 @@ Hover over the hardware summary for CPU, GPU and driver details. Use **About** f
 **System** also shows whether NTSync is active, available, inaccessible or unsupported. On mutable systems, **Enable NTSync** can load the available module, configure it to load at boot and grant all local users read and write access to `/dev/ntsync`. SteamOS and other immutable systems show only the status. If `pkexec` is missing, home2play shows a command you can run in a terminal.
 
 The app also accepts `HOME2PLAY_GAMES_DIR`, `HOME2PLAY_LIBRARY_DIR`, `HOME2PLAY_STEAMGRIDDB_KEY`,
-`HOME2PLAY_GITHUB_TOKEN`, `HOME2PLAY_NO_WELCOME` and `HOME2PLAY_KEEP_PORTAL`. The corresponding
-`DECKINSTALL_` variables still work when their new names are unset.
+`HOME2PLAY_GITHUB_TOKEN`, `HOME2PLAY_NO_WELCOME`, `HOME2PLAY_KEEP_PORTAL` and `HOME2PLAY_STEAM_ROOT`.
+The old `DECKINSTALL_` names are no longer read.
 
 ## Cleanup
 

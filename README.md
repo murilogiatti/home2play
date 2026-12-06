@@ -7,15 +7,15 @@
 
 **Your Windows games, at home on Linux.**
 
-A Windows game installer for Linux and Steam Deck, powered by Proton.
+A Windows game installer for Linux and SteamOS, powered by Proton.
 
-Already have the Windows installer for a game? Start there. home2play helps you install and launch it on Linux, using the Proton setup that fits your system. Whether you're on a Linux desktop or a Steam Deck, you follow the same straightforward flow. home2play takes care of the differences behind the scenes.
+Already have the Windows installer for a game? Start there. home2play helps you install and launch it on Linux, using the Proton setup that fits your system. Whether you're on a Linux desktop or on SteamOS, you follow the same straightforward flow. home2play takes care of the differences behind the scenes.
 
-home2play is a desktop app, made to be used full screen on the Linux desktop (on a Steam Deck, in Desktop Mode). Gaming Mode (Gamescope), Big Picture and similar are not supported; the games you install still play from Gaming Mode through Steam.
+home2play is a desktop app, made to be used full screen on the Linux desktop (on SteamOS, in Desktop Mode). Gaming Mode (Gamescope), Big Picture and similar are not supported; the games you install still play from Gaming Mode through Steam.
 
 home2play is built for games you already have an installer for. It isn't another storefront or a replacement for Proton — it's the tool that installs, organizes, and launches your Windows games on Linux.
 
-**Current version:** `0.52.2`
+**Current version:** `0.53.0`
 
 ## How it works
 
@@ -74,7 +74,7 @@ home2play never changes your Steam games or the system's Proton. Every game live
 |---|---|
 | ![home2play Configure Game dialog](docs/screenshots/configure_game.png) | ![home2play Adopt games wizard](docs/screenshots/adopt_games.png) |
 
-Step-by-step pairing and save sync between a PC and a Steam Deck, with screenshots: [Save sync and backups](docs/SAVE_SYNC.md#option-a-direct-lan-or-tailscale-sync-step-by-step).
+Step-by-step pairing and save sync between a PC and a SteamOS device, with screenshots: [Save sync and backups](docs/SAVE_SYNC.md#option-a-direct-lan-or-tailscale-sync-step-by-step).
 
 ## Install and download (AppImage)
 
@@ -82,7 +82,7 @@ Step-by-step pairing and save sync between a PC and a Steam Deck, with screensho
 2. Open a terminal in the download folder and run (set `VERSION` to the one you downloaded):
 
 ```bash
-VERSION=0.52.2
+VERSION=0.53.0
 chmod +x "home2play-$VERSION-x86_64.AppImage"
 "./home2play-$VERSION-x86_64.AppImage" --version
 QT_QPA_PLATFORM=offscreen "./home2play-$VERSION-x86_64.AppImage" --smoke-test
@@ -120,7 +120,7 @@ The built-in updater downloads from this repository's GitHub Releases over HTTPS
 - **Config and data folders:** On first launch, `DeckInstall` folders under `~/.config`, `~/.local/share`, `~/.local/state`, and `~/.cache` are renamed to `home2play`, and the old `DeckInstall` name stays as a symlink so existing shortcuts continue to work.
 - **Game libraries:** On first launch, the internal library `~/DeckInstall` is renamed to `~/home2play` (same disk only, nothing is copied, never while a game runs), and `~/DeckInstall` stays as a symlink so Steam shortcuts and prefixes keep working. Libraries on other disks (`<disk>/DeckInstall`) stay where they are. New libraries use `home2play`.
 - **Save copies:** The default folder is now `~/home2play/saves`. On startup, home2play moves the former default folder when the new one is missing or empty and leaves a symbolic link at the old path. Saves inside games and prefixes stay where they are.
-- **Command and environment variables:** The CLI command is `home2play` (the `deckinstall` symlink remains). `DECKINSTALL_*` environment variables still work as fallbacks, though `HOME2PLAY_*` is preferred.
+- **Command and environment variables:** The CLI command is `home2play` (the `deckinstall` symlink remains). Environment variables use the `HOME2PLAY_*` names; the old `DECKINSTALL_*` names are no longer read.
 - **App menu shortcut:** Desktop `.desktop` shortcuts created by AppImage integrators (such as AppManager or Gear Lever) for `DeckInstall` are automatically renamed to `home2play` with the updated icon when the AppImage launches.
 - **LAN / network sync:** Existing LAN/Tailscale sync pairings need to be paired again, and both devices must run the same version.
 
@@ -163,7 +163,7 @@ mypy src
 
 ## Building the AppImage (GitHub Actions)
 
-Every push to `main` runs the full test suite on Python 3.10, 3.11 and 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag that matches `VERSION` (for example `v0.52.2`) verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
+Every push to `main` runs the full test suite on Python 3.10, 3.11 and 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag that matches `VERSION` (for example `v0.53.0`) verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
 
 ## License
 
@@ -175,10 +175,10 @@ Released under the [MIT License](LICENSE).
 
 **home2play — Seus jogos de Windows, em casa no Linux.**
 
-O home2play é um app de desktop, feito para usar em tela cheia no desktop do Linux (no Steam Deck, no Modo Desktop). O Modo Jogo (Gamescope), o Big Picture e similares não são suportados; os jogos instalados continuam rodando no Modo Jogo pela Steam.
+O home2play é um app de desktop, feito para usar em tela cheia no desktop do Linux (no SteamOS, no Modo Desktop). O Modo Jogo (Gamescope), o Big Picture e similares não são suportados; os jogos instalados continuam rodando no Modo Jogo pela Steam.
 
-O home2play instala, organiza e inicia seus jogos de Windows no Linux e no Steam Deck usando Proton. Você escolhe uma pasta de jogo (extraia arquivos `.zip`, `.rar` e `.7z` antes pelo gerenciador de arquivos) ou um instalador Windows (GOG via `innoextract`, repacks FitGirl/DODI, Inno Setup, NSIS, MSI, InstallShield) e roda tudo no modo Steam (atalho não-Steam com o Proton, capa e overlay da Steam) ou no modo Autônomo (com `umu-run` e UMU-Proton, sem precisar da Steam), além de poder adotar jogos já instalados no Heroic, Lutris, Bottles, Hydra, UMU, atalhos da Steam ou pastas avulsas.
+O home2play instala, organiza e inicia seus jogos de Windows no Linux e no SteamOS usando Proton. Você escolhe uma pasta de jogo (extraia arquivos `.zip`, `.rar` e `.7z` antes pelo gerenciador de arquivos) ou um instalador Windows (GOG via `innoextract`, repacks FitGirl/DODI, Inno Setup, NSIS, MSI, InstallShield) e roda tudo no modo Steam (atalho não-Steam com o Proton, capa e overlay da Steam) ou no modo Autônomo (com `umu-run` e UMU-Proton, sem precisar da Steam), além de poder adotar jogos já instalados no Heroic, Lutris, Bottles, Hydra, UMU, atalhos da Steam ou pastas avulsas.
 
 Sua biblioteca reúne capas, favoritos, tempo de jogo, busca (`Ctrl+F`) e filtros, com snapshots automáticos de saves e sincronização por pasta local, microSD ou rede local/Tailscale (pareamento por código de 6 dígitos e TLS 1.3) sem sobrescrever progresso offline. O app cuida dos componentes (UMU-Proton, `umu-run`, MangoHud, OptiScaler) com atualizações assinadas e diagnóstico via `home2play --doctor`, sem nunca alterar seus jogos da Steam nem o Proton do sistema: cada jogo fica em seu próprio prefixo, os últimos 100 recibos de instalação, limpeza e desinstalação são registrados em **Configurações > O que dá para limpar > Histórico** e instalações interrompidas pela metade são revertidas na próxima inicialização.
 
-Vindo do DeckInstall? Na primeira abertura, as pastas XDG e a biblioteca interna `~/DeckInstall` são movidas para `~/home2play` com link simbólico (bibliotecas em discos externos permanecem onde estão), os saves padrão passam para `~/home2play/saves` (com link em `~/Games/saves`) e as variáveis `DECKINSTALL_*` continuam funcionando como fallback para `HOME2PLAY_*`.
+Vindo do DeckInstall? Na primeira abertura, as pastas XDG e a biblioteca interna `~/DeckInstall` são movidas para `~/home2play` com link simbólico (bibliotecas em discos externos permanecem onde estão), os saves padrão passam para `~/home2play/saves` (com link em `~/Games/saves`) e as variáveis de ambiente passam a ser só `HOME2PLAY_*` (as antigas `DECKINSTALL_*` não são mais lidas).

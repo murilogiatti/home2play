@@ -22,19 +22,19 @@ Use direct sync when two devices can reach each other on a local network or thro
 
 ### Option A. Direct LAN or Tailscale sync (step by step)
 
-Both devices must run the same version of home2play and be able to reach each other over the local network or Tailscale. Close your games first. The example below syncs a **Steam Deck** with a PC (**Living-room PC**); it works the same between two PCs.
+Both devices must run the same version of home2play and be able to reach each other over the local network or Tailscale. Close your games first. The example below syncs a **SteamOS** device with a PC (**Living-room PC**); it works the same between two PCs. You can click **Sync** on either device: each side copies its current saves first, so the newest save comes over no matter where you played last.
 
-**Step 1. Open Sync on LAN on both devices.** Go to the **Saves** tab and click **Sync on LAN…**. Do this on the Deck *and* on the PC, and leave both windows open until the end.
+**Step 1. Open Sync on LAN on both devices.** Go to the **Saves** tab and click **Sync on LAN…**. Do this on the SteamOS device *and* on the PC, and leave both windows open until the end.
 
-**Step 2. Open pairing mode on the Deck.** Pairing mode opens automatically when there are no saved devices; if you already have paired devices, click **Enable pairing mode**. Pairing mode stays open for up to two minutes. Automatic UDP discovery (port `28842`) only responds while pairing mode is open, on the same local network and for online peers on Tailscale when both devices have the `tailscale` command installed.
+**Step 2. Open pairing mode on the SteamOS device.** Pairing mode opens automatically when there are no saved devices; if you already have paired devices, click **Enable pairing mode**. Pairing mode stays open for up to two minutes. Automatic UDP discovery (port `28842`) only responds while pairing mode is open, on the same local network and for online peers on Tailscale when both devices have the `tailscale` command installed.
 
-**Step 3. On the PC, select the Deck under Devices in pairing mode and click Pair device.** The list refreshes automatically while idle. If the Deck does not appear, enter one of the addresses shown on the Deck or its hostname. If you omit the port, home2play uses TCP port `28842`.
+**Step 3. On the PC, select the SteamOS device under Devices in pairing mode and click Pair device.** The list refreshes automatically while idle. If the SteamOS device does not appear, enter one of the addresses it shows or its hostname. If you omit the port, home2play uses TCP port `28842`.
 
 If you use a firewall, allow incoming UDP port `28842` for discovery and TCP port `28842` for pairing and sync.
 
-**Step 4. Compare the six digits on both screens.** The Deck also shows the source IP of the request. If the digits match, click **The codes match** on both devices. If they differ, click **Cancel** on both. After both confirmations, each device appears in the other’s **Saved devices** list. Pairings from older releases need to be made again.
+**Step 4. Compare the six digits on both screens.** The SteamOS device also shows the source IP of the request. If the digits match, click **The codes match** on both devices. If they differ, click **Cancel** on both. After both confirmations, each device appears in the other’s **Saved devices** list. Pairings from older releases need to be made again.
 
-**Step 5. Select the Deck under Saved devices and click Sync.** When the exchange ends, the review opens. Your installed games’ saves have not changed yet. Each game shows what will happen:
+**Step 5. Select the SteamOS device under Saved devices and click Sync.** When the exchange ends, the review opens. Your installed games’ saves have not changed yet. Each game shows what will happen:
 
 - **↓ Receive from other device**: the other device has newer saves; they will be copied here.
 - **↑ Send from this device**: this device has the newer saves.
@@ -49,7 +49,7 @@ Click **Sync Now** to apply it. **Preview (Dry-Run)** shows the same plan withou
 
 ![Choosing which save to keep](screenshots/lan_step6_pc_conflict.png)
 
-**Step 7. Done.** Every game shows **✓ Up to date**. Close the windows on both devices; the temporary connection closes with them. If the Deck also received saves, its own review window opens when you close Sync on LAN there: check it and click **Sync Now**.
+**Step 7. Done.** Every game shows **✓ Up to date**. Close the windows on both devices; the temporary connection closes with them. If the SteamOS device also received saves, its own review window opens when you close Sync on LAN there: check it and click **Sync Now**.
 
 ![Every game up to date](screenshots/lan_step7_pc_done.png)
 

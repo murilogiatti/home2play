@@ -918,6 +918,51 @@ def test_prepare_lan_replica_publishes_new_local_saves_automatically(tmp_path: P
     assert save_file.read_bytes() == b"hero-progress-v1"
 
 
+def test_server_copies_saves_played_after_the_window_opened(tmp_path: Path) -> None:
+    """Syncing from the other device brings this device's newest save, not the one from opening time."""
+    from home2play.save_sync import SyncGameTarget
+
+    pfx = tmp_path / "pfx"
+    save_file = pfx / "drive_c" / "users" / "steamuser" / "Documents" / "MyGame" / "slot1.sav"
+    save_file.parent.mkdir(parents=True)
+    save_file.write_bytes(b"before-playing")
+    host, client = tmp_path / "host", tmp_path / "client"
+    targets = [SyncGameTarget("Takeover", pfx)]
+    lan_sync.prepare_lan_replica(targets, host)  # the window opens
+
+    def refresh() -> tuple[tuple[str, str], ...]:
+        return lan_sync.prepare_lan_replica(targets, host)[1]
+
+    with lan_sync.LanSyncServer(
+        host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json", refresh_replica=refresh,
+    ) as srv:
+        save_file.write_bytes(b"after-playing")  # played while the window stayed open
+        peer_id = _pair(srv, tmp_path / "client.json")
+        result = lan_sync.sync_with_peer(peer_id, client, trusted_path=tmp_path / "client.json")
+    assert result.pulled == 2
+    saves = set()
+    for rev in (client / "takeover" / "revs").glob("*.zip"):
+        with zipfile.ZipFile(rev) as zf:
+            saves |= {zf.read(n) for n in zf.namelist() if n.endswith("slot1.sav")}
+    assert saves == {b"before-playing", b"after-playing"}
+
+
+def test_server_refuses_to_serve_old_saves_when_copying_the_current_ones_fails(tmp_path: Path) -> None:
+    host, client = tmp_path / "host", tmp_path / "client"
+    _make_rev(host, "game", "rev-old", b"old")
+
+    def broken_refresh() -> tuple[tuple[str, str], ...]:
+        raise OSError("disk unplugged")
+
+    with lan_sync.LanSyncServer(
+        host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json", refresh_replica=broken_refresh,
+    ) as srv:
+        peer_id = _pair(srv, tmp_path / "client.json")
+        with pytest.raises(lan_sync.LanSyncError, match=re.escape(tr("lan_sync.err.peer_saves_unavailable"))):
+            lan_sync.sync_with_peer(peer_id, client, trusted_path=tmp_path / "client.json")
+    assert not lan_sync.list_repo_revisions(client)
+
+
 def test_security_impersonation_immutable_revs_and_restore_hardening(tmp_path: Path) -> None:
     from home2play.steam_prefixes import restore_entry_blocked
 

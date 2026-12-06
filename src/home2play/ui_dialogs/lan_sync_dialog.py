@@ -46,6 +46,7 @@ from ..lan_sync import (
     pair_with_peer,
     parse_address,
     prepare_lan_replica,
+    replica_prepare_lock,
     sync_with_peer,
 )
 from ..play_monitor import running_game_prefixes
@@ -230,6 +231,23 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             target.game_name
             for target in targets
         }
+
+    def _refresh_replica(targets: list[SyncGameTarget], session: int) -> tuple[tuple[str, str], ...]:
+        """Runs on the server thread when a peer syncs: copy the saves as they are now."""
+        asked = time.monotonic()
+        with replica_prepare_lock:
+            if not state["open"] or state["share_session"] != session:
+                raise RuntimeError("the LAN sync window was closed or restarted")
+            if refreshed["at"] >= asked:  # another request copied them while this one waited
+                return refreshed["failures"]
+            to_prepare, _running = _targets_to_prepare(targets)  # under the lock: no game starts unseen
+            _, failures = prepare_lan_replica(to_prepare, replica_dir)
+            refreshed.update(at=time.monotonic(), failures=failures)
+            state["share_refreshed"] = True  # the failures from opening the window are outdated now
+            return failures
+
+    def _prep_failures() -> tuple[tuple[str, str], ...]:
+        return () if state["share_refreshed"] else share_prep_failures
 
     def _targets_to_prepare(targets: list[SyncGameTarget]) -> tuple[list[SyncGameTarget], list[str]]:
         running = running_game_prefixes(target.prefix_dir for target in targets)
@@ -421,7 +439,10 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         "preparing": False,
         "opened_review": False,
         "auto_review_scheduled": False,
+        "share_refreshed": False,
+        "share_session": 0,
     }
+    refreshed: dict = {"at": 0.0, "failures": ()}
     share_prep_failures: tuple[tuple[str, str], ...] = ()
     share_game_names: dict[str, str] = {}
     peer_running: dict[str, str] = {}
@@ -460,7 +481,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
     def _auto_review_received() -> None:
         srv = server_box[0]
-        if srv is not None and not share_prep_failures and not state["preparing"]:
+        if srv is not None and not _prep_failures() and not state["preparing"]:
             activity = srv.activity
             if (
                 activity.state == "completed" and not activity.failures
@@ -491,7 +512,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
                 _load_peers()
         peer = act.peer_device or tr("lan_sync.unknown_peer")
         btn_apply_received.setVisible(act.recv > 0)
-        failures = share_prep_failures + act.failures
+        failures = _prep_failures() + act.failures
         _show_failures(share_failures, failures, dict(act.game_names) | share_game_names)
         if act.state == "completed":
             if failures:
@@ -569,6 +590,9 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         _show_failures(share_failures, (), {})
         btn_apply_received.setVisible(False)
         state["auto_review_scheduled"] = False
+        state["share_refreshed"] = False
+        state["share_session"] += 1
+        session = state["share_session"]
         lbl_addrs.setText("")
         lbl_share_stats.setText(tr("lan_sync.preparing"))
         lbl_share_running.hide()
@@ -597,6 +621,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
                 srv = LanSyncServer(
                     replica_dir, port=DEFAULT_PORT, discovery_port=DISCOVERY_PORT,
                     running_slugs=lambda: _running_target_slugs(targets, replica_dir),
+                    refresh_replica=lambda: _refresh_replica(targets, session),
                 )
                 srv.start()
             except Exception as exc:

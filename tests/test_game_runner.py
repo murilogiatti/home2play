@@ -224,7 +224,7 @@ def test_cli_run_missing_uid_returns_2_without_importing_pyside6(
             "    assert e.code == 2\n"
             "assert 'PySide6' not in sys.modules\n",
         ],
-        env={**os.environ, "PYTHONPATH": src, "DECKINSTALL_LIBRARY_DIR": str(tmp_path / "DeckInstall")},
+        env={**os.environ, "PYTHONPATH": src, "HOME2PLAY_LIBRARY_DIR": str(tmp_path / "DeckInstall")},
         capture_output=True,
         text=True,
         timeout=30,
@@ -234,7 +234,7 @@ def test_cli_run_missing_uid_returns_2_without_importing_pyside6(
     # `python -m home2play run <missing>` via __main__.py
     proc_mod = subprocess.run(
         [sys.executable, "-m", "home2play", "run", "missing-uid"],
-        env={**os.environ, "PYTHONPATH": src, "DECKINSTALL_LIBRARY_DIR": str(tmp_path / "DeckInstall")},
+        env={**os.environ, "PYTHONPATH": src, "HOME2PLAY_LIBRARY_DIR": str(tmp_path / "DeckInstall")},
         capture_output=True,
         text=True,
         timeout=30,
