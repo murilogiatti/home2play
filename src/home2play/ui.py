@@ -1619,9 +1619,6 @@ def main() -> int:
     if not env("LIBRARY_DIR").strip():
         migrate_library_settings(settings)
     app = QApplication(sys.argv)
-    from .app_paths import own_desktop_entry_id
-
-    app.setDesktopFileName(own_desktop_entry_id())  # the dock finds the menu entry and its icon
     app.setOrganizationName(__app_name__)
     app.setApplicationName(__app_name__)
     app.setApplicationVersion(__version__)
@@ -1643,6 +1640,12 @@ def main() -> int:
         guard = SingleInstanceGuard()
         if not guard.try_acquire():
             return 0
+        from .cli import install_desktop_integration
+
+        install_desktop_integration()  # this window is the one that runs: it owns the command
+    from .app_paths import own_desktop_entry_id
+
+    app.setDesktopFileName(own_desktop_entry_id())  # the dock finds the menu entry and its icon
     try:
         win = MainWindow(app, smoke=smoke)
         if guard is not None:

@@ -284,7 +284,9 @@ def test_a_lost_legacy_parent_is_not_reported_as_still_arriving(tmp_path: Path) 
     state.revisions = {rev.rev_id: rev, other.rev_id: other}
     assert not save_sync._ancestry_still_arriving(state, rev.parents)
     assert save_sync._ancestry_still_arriving(state, ["f" * 32])
-    action, reason = save_sync._plan_action(state, state.distinct_heads(), True, None, tmp_path, tmp_path, "g")
+    action, reason, *_ = save_sync._plan_action_detailed(
+        state, state.distinct_heads(), True, None, tmp_path, tmp_path, "g"
+    )
     assert action == "CONFLICT" and "still arriving" not in reason
 
 

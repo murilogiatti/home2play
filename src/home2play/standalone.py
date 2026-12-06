@@ -517,10 +517,16 @@ _LAUNCHER_FORMAT_LINE = f"# home2play launcher format {LAUNCHER_FORMAT}"
 _LAUNCH_BACKUP_SUFFIX = ".orig"
 
 
+def _read_head(path: Path, size: int) -> str:
+    """The first size bytes of a file as text (a launch.sh can be replaced by anything large)."""
+    with path.open("rb") as f:
+        return f.read(size).decode("utf-8", errors="replace")
+
+
 def _is_deckinstall_launcher(script: Path) -> bool:
     """True when script was written by home2play (marker, run-log lines or the old fixed header)."""
     try:
-        head = script.read_bytes()[:4096].decode("utf-8", errors="replace")
+        head = _read_head(script, 4096)
     except OSError:
         return False
     if any(marker in head for marker in (LAUNCHER_MARKER, _LEGACY_LAUNCHER_MARKER, "== DeckInstall:")):
@@ -2175,7 +2181,7 @@ def refresh_launcher_if_outdated(game: StandaloneGame) -> bool:
     if script.is_symlink() or not script.is_file() or not _is_deckinstall_launcher(script):
         return False
     try:
-        text = script.read_bytes()[:8192].decode("utf-8", errors="replace")
+        text = _read_head(script, 8192)
     except OSError:
         return False
     lines = text.splitlines()

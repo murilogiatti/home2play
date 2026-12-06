@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
 from .. import __app_name__
 from ..fsutil import is_within
 from ..i18n import tr
-from ..launch_presets import parse_presets, proton_kind
+from ..launch_presets import parse_presets
 from ..launcher_scan import ExternalLauncherGame
 from ..modes import STANDALONE, STEAM, feature_note
 from ..proton_policy import (
@@ -635,35 +635,12 @@ def open_configure_game_dialog(win: MainWindow) -> None:
 
 
     def _more(parent: QWidget, layout: QVBoxLayout, editor: LaunchOptions) -> None:
-        from ..steam_paths import find_proton_binary, resolve_proton_dir
-        from ..ui_recommendations import Target, add_game_recommendations
+        from ..ui_recommendations import add_game_recommendations
 
-        root = win.paths.steam_root if win.paths is not None else None
-        selected = str(proton_combo.currentData() or "") if proton_combo is not None else ""
-        default = selected in ("", DEFAULT_PROTON_ID, STEAM_DEFAULT_PROTON_ID)
-        proton_dir = None if default else resolve_proton_dir(selected, root)
-        if proton_dir is None:
-            if is_standalone:
-                proton_dir = newest_default_proton()
-            elif root is not None:
-                binary = find_proton_binary(root)
-                proton_dir = binary.parent if binary else None
-        opts, dll = editor.values()
-        target = Target(
-            title=title_name,
-            steam_appid=sa_obj.steam_appid if sa_obj is not None else None,
-            game_dir=sa_obj.game_dir if sa_obj is not None else Path(dir_str.strip('"')),
-            mode=kind,
-            proton=proton_kind(obj.runtime if isinstance(obj, ExternalLauncherGame) else selected),
-            proton_dir=proton_dir,
-            opts=opts,
-            winedll=dll,
-            store=obj.store if isinstance(obj, ExternalLauncherGame) else "",
-            codename=obj.game_id if isinstance(obj, ExternalLauncherGame) else "",
-            dll_in_opts=not is_standalone,
-            exe=sa_obj.exe_path if sa_obj is not None else Path(exe_str.strip('"')),
-        )
-        add_game_recommendations(win, parent, layout, editor, target)
+        del editor  # the suggestions read the game's files, not the options being edited
+        game_dir = sa_obj.game_dir if sa_obj is not None else Path(dir_str.strip('"'))
+        exe = sa_obj.exe_path if sa_obj is not None else Path(exe_str.strip('"'))
+        add_game_recommendations(win, parent, layout, exe, game_dir)
 
     def pending_steam_edit(op: str) -> QueuedVdfEdit | None:
         if not isinstance(obj, ShortcutEntry) or win.paths is None:

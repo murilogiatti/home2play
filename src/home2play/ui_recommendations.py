@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -15,67 +14,40 @@ from .ui_cards import note_label, section_card
 
 if TYPE_CHECKING:
     from .ui import MainWindow
-    from .ui_dialogs.launch_presets_dialog import LaunchOptions
 
 
-@dataclass
-class Target:
-    """The game the recommendations are for (installed or about to be)."""
-
-    title: str
-    steam_appid: int | None
-    game_dir: Path | None
-    mode: str  # "steam", "standalone" or "external"
-    proton: str  # "umu", "ge" or ""
-    proton_dir: Path | None
-    opts: str
-    winedll: str
-    store: str = ""
-    codename: str = ""
-    exe: Path | None = None  # to read which upscalers the game ships
-    dll_in_opts: bool = False  # Steam shortcuts and launchers keep WINEDLLOVERRIDES in the line
+def gather(exe: Path | None, game_dir: Path | None) -> bool:
+    """Whether to suggest OptiScaler for this game (runs in a worker)."""
+    return _optiscaler_helps(game_dir, _game_upscalers(exe, game_dir), hardware().game_gpu())
 
 
-@dataclass
-class Found:
-    suggest_optiscaler: bool = False
-
-
-def gather(target: Target) -> Found:
-    """Everything to recommend that the game does not have yet (runs in a worker)."""
-    profile = hardware()
-    upscalers = _game_upscalers(target)  # upscalers are OptiScaler's: suggested below, never a preset
-    return Found(suggest_optiscaler=_optiscaler_helps(target, upscalers, profile.game_gpu()))
-
-
-def _game_upscalers(target: Target) -> tuple[str, ...] | None:
+def _game_upscalers(exe: Path | None, game_dir: Path | None) -> tuple[str, ...] | None:
     """Upscalers the game ships ("DLSS", "FSR", "XeSS"), None when the game is not on disk yet."""
-    if target.exe is None or not target.exe.is_file():
+    if exe is None or not exe.is_file():
         return None
     from .optiscaler import check_optiscaler_compatibility
 
-    return check_optiscaler_compatibility(target.exe, target.game_dir).upscalers
+    return check_optiscaler_compatibility(exe, game_dir).upscalers
 
 
-def _optiscaler_helps(target: Target, upscalers: tuple[str, ...] | None, gpu: object) -> bool:
+def _optiscaler_helps(game_dir: Path | None, upscalers: tuple[str, ...] | None, gpu: object) -> bool:
     """Only DLSS inside and a GPU that cannot run it: OptiScaler gives it FSR/XeSS instead.
     Never with an anti-cheat (it would see OptiScaler's DLL as cheating)."""
     if not upscalers or upscalers != ("DLSS",) or getattr(gpu, "generation", "") == "rtx":
         return False
     from .classify import detect_anticheat
 
-    return not (target.game_dir is not None and detect_anticheat(target.game_dir))
+    return not (game_dir is not None and detect_anticheat(game_dir))
 
 
 def add_game_recommendations(
     win: MainWindow,
     parent: QWidget,
     layout: QVBoxLayout,
-    editor: LaunchOptions,
-    target: Target,
+    exe: Path | None,
+    game_dir: Path | None,
 ) -> None:
     """Load suggestions when Configure opens. Each change is explicit."""
-    del editor
     from .ui_workers import SteamOpWorker
 
     card, actions, _ = section_card(tr("rec.fixes_title"))
@@ -85,10 +57,10 @@ def add_game_recommendations(
     empty_count = actions.count()
 
     def loaded(found: object) -> None:
-        if not isValid(parent) or not isinstance(found, Found):
+        if not isValid(parent):
             return
         status.hide()
-        if found.suggest_optiscaler:
+        if found is True:
             actions.addWidget(note_label(tr("rec.optiscaler")))
         card.setVisible(actions.count() > empty_count)  # no suggestion: no card
 
@@ -96,7 +68,7 @@ def add_game_recommendations(
         if isValid(parent):
             status.setText(tr("rec.error", err=err))
 
-    worker = SteamOpWorker(lambda: gather(target))
+    worker = SteamOpWorker(lambda: gather(exe, game_dir))
     worker.read_only = True  # type: ignore[attr-defined]
     win._track_worker(worker)
     worker.finished_ok.connect(loaded)

@@ -153,32 +153,6 @@ def _load_scaled_image(path: Path) -> tuple[tuple[str, int], QImage] | None:
     return (str(path), mtime), scaled.copy(x, y, COVER.width(), COVER.height())
 
 
-def _cover_pixmap(path: Path | None, name: str) -> QPixmap:
-    if path is not None:
-        try:
-            key = (str(path), path.stat().st_mtime_ns)
-        except OSError:
-            key = None
-        if key is not None:
-            cached = _cache.get(key)
-            if cached is not None:
-                _cache.move_to_end(key)
-                return cached
-            raw = QPixmap(str(path))
-            if not raw.isNull():
-                scaled = raw.scaled(
-                    COVER,
-                    Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-                x = max(0, (scaled.width() - COVER.width()) // 2)
-                y = max(0, (scaled.height() - COVER.height()) // 2)
-                cached = scaled.copy(x, y, COVER.width(), COVER.height())
-                _cache_put(key, cached)
-                return cached
-    return _initials_tile(name)
-
-
 @dataclass(frozen=True)
 class _GridEntry:
     key: str

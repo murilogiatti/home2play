@@ -1081,19 +1081,30 @@ def test_save_origin_shows_remote_device_and_ludusavi(tmp_path: Path) -> None:
     assert _format_save_origin(rows["returnal"], sync_origins, local_dev)[0] == "Steam"
 
 
-def test_validate_zip_bytes_rejects_zip_bombs_and_accepts_normal_zip(
+def _zip_ok(data: bytes) -> bool:
+    """Whether the checks the LAN receiver runs on every revision accept this ZIP."""
+    if not 0 < len(data) <= lan_sync.MAX_REV_BYTES:
+        return False
+    try:
+        lan_sync._check_revision_zip(io.BytesIO(data))
+    except (lan_sync._RevisionError, OSError):
+        return False
+    return True
+
+
+def test_revision_zip_check_rejects_zip_bombs_and_accepts_normal_zip(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     normal_buf = io.BytesIO()
     with zipfile.ZipFile(normal_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("save/slot1.sav", b"normal-save-payload-12345")
-    assert lan_sync.validate_zip_bytes(normal_buf.getvalue()) is True
+    assert _zip_ok(normal_buf.getvalue()) is True
 
     # Zero-padded saves compress far beyond 200x and must still be accepted (no ratio cap).
     padded_buf = io.BytesIO()
     with zipfile.ZipFile(padded_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("save/zeros.bin", b"\x00" * (2 * 1024 * 1024))
-    assert lan_sync.validate_zip_bytes(padded_buf.getvalue()) is True
+    assert _zip_ok(padded_buf.getvalue()) is True
 
     # Entry count limit (> MAX_ZIP_ENTRIES)
     monkeypatch.setattr(lan_sync, "MAX_ZIP_ENTRIES", 3)
@@ -1101,7 +1112,7 @@ def test_validate_zip_bytes_rejects_zip_bombs_and_accepts_normal_zip(
     with zipfile.ZipFile(many_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for i in range(4):
             zf.writestr(f"save/f{i}.txt", b"x")
-    assert lan_sync.validate_zip_bytes(many_buf.getvalue()) is False
+    assert _zip_ok(many_buf.getvalue()) is False
 
     # Total uncompressed limit (> MAX_ZIP_UNCOMPRESSED_BYTES)
     monkeypatch.setattr(lan_sync, "MAX_ZIP_ENTRIES", 20_000)
@@ -1110,7 +1121,7 @@ def test_validate_zip_bytes_rejects_zip_bombs_and_accepts_normal_zip(
     with zipfile.ZipFile(big_buf, "w", compression=zipfile.ZIP_STORED) as zf:
         zf.writestr("save/a.bin", b"a" * 60)
         zf.writestr("save/b.bin", b"b" * 60)
-    assert lan_sync.validate_zip_bytes(big_buf.getvalue()) is False
+    assert _zip_ok(big_buf.getvalue()) is False
 
 
 def test_slowloris_header_deadline_closes_slow_connection(
@@ -1367,12 +1378,12 @@ def test_duplicate_revision_manifests_cannot_dodge_the_entry_budget(monkeypatch:
         for _ in range(5):
             zf.writestr(save_sync_repo.REV_MANIFEST, b"{}")
     monkeypatch.setattr(lan_sync, "MAX_ZIP_ENTRIES", 10)
-    assert lan_sync.validate_zip_bytes(buf.getvalue()) is False
+    assert _zip_ok(buf.getvalue()) is False
     one = io.BytesIO()
     with zipfile.ZipFile(one, "w") as zf:
         zf.writestr(save_sync_repo.REV_MANIFEST, b"{}")
         zf.writestr("users/steamuser/Documents/a.sav", b"x")
-    assert lan_sync.validate_zip_bytes(one.getvalue()) is True
+    assert _zip_ok(one.getvalue()) is True
 
 
 def _make_stored_rev(repo: Path, game: str, size: int) -> Path:
