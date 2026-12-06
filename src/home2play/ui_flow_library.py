@@ -315,12 +315,13 @@ class LibraryFlow:
         table.blockSignals(True)
         try:
             table.setRowCount(len(rows))
+            played = library_extras.playtime_table(self.settings)
             for row, (name, source, runner, executable, data, key) in enumerate(rows):
                 item = QTableWidgetItem(("★ " + name) if key in favs else name)
                 item.setData(Qt.ItemDataRole.UserRole, data)
                 api_txt = labels.get(("api", key), "-")
                 engine_txt = labels.get(("engine", key), "-")
-                tip_parts = [p for p in (self._playtime_tooltip(*data),) if p]
+                tip_parts = [p for p in (self._playtime_tooltip(*data, played=played),) if p]
                 meta = " · ".join(p for p in (api_txt, engine_txt) if p and p != "-")
                 if meta:
                     tip_parts.append(meta)
@@ -876,8 +877,8 @@ class LibraryFlow:
         self.library_search_input.setFocus()
         self.library_search_input.selectAll()
 
-    def _playtime_tooltip(self, kind: str, obj: object) -> str:
-        total, last = library_extras.playtime(self.settings, self._play_key(kind, obj))
+    def _playtime_tooltip(self, kind: str, obj: object, played: dict[str, list[float]] | None = None) -> str:
+        total, last = library_extras.playtime(self.settings, self._play_key(kind, obj), played)
         if total <= 0:
             return ""
         when = QDateTime.fromSecsSinceEpoch(int(last)).toString("dd/MM/yyyy HH:mm") if last else "-"

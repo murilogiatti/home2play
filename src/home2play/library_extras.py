@@ -43,7 +43,8 @@ def toggle_favorite(settings: _Settings, key: str) -> bool:
     return now_favorite
 
 
-def _playtime_table(settings: _Settings) -> dict[str, list[float]]:
+def playtime_table(settings: _Settings) -> dict[str, list[float]]:
+    """Every game's [total seconds, last played]: read it once to show many games."""
     try:
         data = json.loads(str(settings.value(PLAYTIME_KEY, "") or "{}"))
     except ValueError:
@@ -61,15 +62,17 @@ def add_session(settings: _Settings, key: str, seconds: float, ended_at: float |
     """Add one play session to key's total (sessions under MIN_SESSION_SECONDS are ignored)."""
     if seconds < MIN_SESSION_SECONDS:
         return
-    table = _playtime_table(settings)
+    table = playtime_table(settings)
     total, _last = table.get(key, [0.0, 0.0])
     table[key] = [total + seconds, ended_at if ended_at is not None else time.time()]
     settings.setValue(PLAYTIME_KEY, json.dumps(table, separators=(",", ":")))
 
 
-def playtime(settings: _Settings, key: str) -> tuple[float, float]:
+def playtime(
+    settings: _Settings, key: str, table: dict[str, list[float]] | None = None,
+) -> tuple[float, float]:
     """(total seconds, last played as a Unix time); (0, 0) when never played from home2play."""
-    total, last = _playtime_table(settings).get(key, [0.0, 0.0])
+    total, last = (playtime_table(settings) if table is None else table).get(key, [0.0, 0.0])
     return total, last
 
 
