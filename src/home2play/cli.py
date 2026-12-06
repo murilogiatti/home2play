@@ -51,19 +51,31 @@ def _data_log_dir() -> Path:
 
 
 def initialize_paths() -> None:
+    """Move old data folders into place; every entry point (CLI, `run`, the window) needs them."""
     global _PATHS_INITIALIZED
     if not _PATHS_INITIALIZED:
         migrate_legacy_dirs()
         migrate_saves_dir()
-        appimage = None
-        if os.environ.get("APPIMAGE"):
-            from .app_updater import get_running_appimage
-
-            appimage = get_running_appimage()
-        migrate_command_link(appimage)
-        if appimage is not None:
-            refresh_legacy_desktop_entries(appimage)
         _PATHS_INITIALIZED = True
+
+
+def install_desktop_integration() -> None:
+    """Point the `home2play` command and the menu entries at this AppImage.
+
+    Only the window calls this, once it holds the single-instance lock: running any other copy
+    with --version, --doctor, --smoke-test or `run` (a download being checked, the .prev backup)
+    must not take the command or the menu entries over.
+    """
+    appimage = None
+    if os.environ.get("APPIMAGE"):
+        from .app_updater import get_running_appimage
+
+        appimage = get_running_appimage()
+    if appimage is not None and appimage.name.endswith(".prev"):
+        return  # the backup kept by an update: started by hand to compare, never installed
+    migrate_command_link(appimage)
+    if appimage is not None:
+        refresh_legacy_desktop_entries(appimage)
 
 
 def configure_logging() -> None:

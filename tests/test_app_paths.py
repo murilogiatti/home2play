@@ -793,3 +793,29 @@ def test_sync_folder_outside_the_old_saves_folder_is_left_alone(tmp_path):
     app_paths.migrate_saves_dir()
     app_paths.migrate_save_sync_folder(settings)
     assert settings.value("save_sync/folder") == other
+
+
+@pytest.mark.parametrize("argv", [["--version"], ["--doctor"], ["run", "missing-uid"]])
+def test_cli_only_runs_never_take_over_the_command_or_menu(monkeypatch, argv):
+    """Checking a download (--version) or starting a game must leave `home2play` where it points."""
+    touched: list[str] = []
+    monkeypatch.setattr(cli, "_PATHS_INITIALIZED", False)
+    monkeypatch.setattr(cli, "migrate_command_link", lambda *_a: touched.append("command"))
+    monkeypatch.setattr(cli, "refresh_legacy_desktop_entries", lambda *_a: touched.append("menu"))
+    monkeypatch.setattr("home2play.doctor.main", lambda _args: 0)
+    monkeypatch.setattr("home2play.game_runner.run_game", lambda *_a: 2)
+    with pytest.raises(SystemExit):
+        cli.run(argv)
+    assert touched == []
+
+
+def test_window_installs_the_command_but_never_from_the_prev_backup(monkeypatch, tmp_path):
+    calls: list[tuple[str, Path | None]] = []
+    monkeypatch.setattr(cli, "migrate_command_link", lambda a: calls.append(("command", a)))
+    monkeypatch.setattr(cli, "refresh_legacy_desktop_entries", lambda a: calls.append(("menu", a)))
+    monkeypatch.setenv("APPIMAGE", "1")
+    for name in ("home2play", "home2play.prev"):
+        image = tmp_path / name
+        monkeypatch.setattr("home2play.app_updater.get_running_appimage", lambda image=image: image)
+        cli.install_desktop_integration()
+    assert calls == [("command", tmp_path / "home2play"), ("menu", tmp_path / "home2play")]
