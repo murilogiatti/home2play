@@ -1880,12 +1880,6 @@ def pull_game_saves(
     return restored_files, snap_path
 
 
-def shutil_copy(src: Path, dst: Path) -> None:
-    import shutil
-
-    shutil.copyfile(src, dst)
-
-
 def _resolve_existing_rel_parts(
     drive_c: Path,
     section: str,
@@ -2370,22 +2364,6 @@ def _plan_action_detailed(
         "diverged",
         (),
     )
-
-
-def _plan_action(
-    state: repo.RepoState,
-    distinct: list[repo.Revision],
-    has_local: bool,
-    local_fp: SaveFingerprint | None,
-    prefix_dir: Path,
-    sync_root: Path,
-    slug: str,
-) -> tuple[str, str]:
-    """Three-way decision between this device's saves, the shared versions and the last sync."""
-    action, reason, _code, _params = _plan_action_detailed(
-        state, distinct, has_local, local_fp, prefix_dir, sync_root, slug
-    )
-    return action, reason
 
 
 def preview_sync_operation(

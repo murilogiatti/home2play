@@ -7,7 +7,6 @@ import hashlib
 import hmac
 import http.client
 import http.server
-import io
 import ipaddress
 import json
 import logging
@@ -429,16 +428,6 @@ def _check_revision_zip(source: BinaryIO) -> None:
     except (zipfile.BadZipFile, EOFError, ValueError, RuntimeError, zlib.error) as exc:
         raise _RevisionError("invalid_zip") from exc
 
-
-def validate_zip_bytes(data: bytes) -> bool:
-    """Validate an in-memory ZIP. The LAN transfer paths use files."""
-    if not 0 < len(data) <= MAX_REV_BYTES:
-        return False
-    try:
-        _check_revision_zip(io.BytesIO(data))
-    except (_RevisionError, OSError):
-        return False
-    return True
 
 
 def list_repo_revisions(repo_root: Path) -> dict[str, list[str]]:

@@ -551,12 +551,6 @@ def build_add_page(win: MainWindow) -> QWidget:
     return page
 
 
-def _page_install() -> int:
-    from .ui import PAGE_INSTALL  # ui imports this module
-
-    return PAGE_INSTALL
-
-
 def _build_library_loading_state(win: MainWindow) -> QWidget:
     """Shown while the initial library scan is running."""
     box = QWidget()

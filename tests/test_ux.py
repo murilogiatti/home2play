@@ -244,7 +244,7 @@ def test_cover_tile_without_art_shows_initials() -> None:
     from home2play import ui_library_grid
 
     _app()
-    pix = ui_library_grid._cover_pixmap(None, "★ Hollow Knight")
+    pix = ui_library_grid._initials_tile("★ Hollow Knight")
     assert pix.size() == ui_library_grid.COVER and not pix.isNull()
 
 
