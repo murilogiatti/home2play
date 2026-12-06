@@ -101,16 +101,6 @@ NEEDS: dict[str, Need] = {
 OK, HIDE, OFF = "ok", "hide", "off"
 
 
-def proton_kind(name: str) -> str:
-    """Identify UMU-Proton and GE-Proton for UMU fix recommendations."""
-    low = name.lower()
-    if "umu-proton" in low:
-        return "umu"
-    if "ge-proton" in low or low.startswith("ge_") or "proton-ge" in low:
-        return "ge"
-    return ""
-
-
 def availability(key: str, gpu: Any, profile: Any) -> tuple[str, str]:
     """(OK, "") or (HIDE | OFF, reason) for a preset on the game's GPU (a hardware.Gpu).
 

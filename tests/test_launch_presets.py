@@ -112,7 +112,7 @@ def test_toggle_presets_round_trip_and_keep_custom_values() -> None:
 
 def test_presets_are_judged_for_the_game_gpu() -> None:
     from home2play.hardware import Gpu, HardwareProfile
-    from home2play.launch_presets import HIDE, OFF, OK, availability, proton_kind
+    from home2play.launch_presets import HIDE, OFF, OK, availability
 
     vega = Gpu("amd", "amdgpu", "0000:06:00.0", "Vega", True, True, "gcn", 512)
     rtx = Gpu("nvidia", "nvidia", "0000:01:00.0", "RTX 3050", False, False, "rtx")
@@ -129,8 +129,6 @@ def test_presets_are_judged_for_the_game_gpu() -> None:
     deck = HardwareProfile("amd", "AMD Custom APU 0932", "Steam Deck", (vega,), "gamescope")
     assert availability("vendor_amd", vega, deck)[0] == HIDE
     assert availability("descriptor_heap", None, None) == (OK, "")  # unknown hardware never blocks
-    names = ("UMU-Proton-11.0-2e-x86_64", "GE-Proton11-14", "proton-cachyos-11", "proton_experimental", "")
-    assert [proton_kind(n) for n in names] == ["umu", "ge", "", "", ""]
 
 
 def test_recommended_for_this_pc() -> None:
@@ -294,3 +292,19 @@ class TestLaunchPresetsRegressions(unittest.TestCase):
         self.assertIn("lsfg-vk", tokens[:cmd_idx])
         self.assertIn("gamemoderun", tokens[:cmd_idx])
         self.assertEqual(tokens[cmd_idx + 1 :], ["--flag"])
+
+
+def test_optiscaler_is_suggested_only_for_dlss_games_on_gpus_without_dlss(tmp_path, monkeypatch) -> None:
+    from home2play import classify, ui_recommendations
+    from home2play.hardware import Gpu
+
+    vega = Gpu("amd", "amdgpu", "a", "Vega", True, True, "gcn", 512)
+    rtx = Gpu("nvidia", "nvidia", "b", "RTX 3050", False, False, "rtx")
+    helps = ui_recommendations._optiscaler_helps
+    monkeypatch.setattr(classify, "detect_anticheat", lambda _d: False)
+    assert helps(tmp_path, ("DLSS",), vega)
+    assert not helps(tmp_path, ("DLSS",), rtx)  # the RTX runs DLSS itself
+    assert not helps(tmp_path, ("DLSS", "FSR"), vega)  # FSR already there
+    assert not helps(tmp_path, None, vega)  # game not on disk yet
+    monkeypatch.setattr(classify, "detect_anticheat", lambda _d: True)
+    assert not helps(tmp_path, ("DLSS",), vega)  # an anti-cheat would flag OptiScaler's DLL
