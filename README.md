@@ -15,7 +15,7 @@ home2play is a desktop app, made to be used full screen on the Linux desktop (on
 
 home2play is built for games you already have an installer for. It isn't another storefront or a replacement for Proton — it's the tool that installs, organizes, and launches your Windows games on Linux.
 
-**Current version:** `0.53.0`
+[![Latest release](https://img.shields.io/github/v/release/murilogiatti/home2play?label=latest%20release)](https://github.com/murilogiatti/home2play/releases/latest)
 
 ## How it works
 
@@ -79,17 +79,17 @@ Step-by-step pairing and save sync between a PC and a SteamOS device, with scree
 ## Install and download (AppImage)
 
 1. Download `home2play-<version>-x86_64.AppImage` from [GitHub Releases](https://github.com/murilogiatti/home2play/releases).
-2. Open a terminal in the download folder and run (set `VERSION` to the one you downloaded):
+2. Open a terminal in the download folder and run:
 
 ```bash
-VERSION=0.53.0
-chmod +x "home2play-$VERSION-x86_64.AppImage"
-"./home2play-$VERSION-x86_64.AppImage" --version
-QT_QPA_PLATFORM=offscreen "./home2play-$VERSION-x86_64.AppImage" --smoke-test
-"./home2play-$VERSION-x86_64.AppImage"
+APP=$(ls home2play-*-x86_64.AppImage | sort -V | tail -n 1)
+chmod +x "$APP"
+"./$APP" --version
+QT_QPA_PLATFORM=offscreen "./$APP" --smoke-test
+"./$APP"
 ```
 
-After setting the version, the first command makes the file executable. The next two are optional checks: `--version` prints the version and `--smoke-test` starts the app without a window to confirm it loads. The last command opens home2play.
+The first line picks the newest home2play AppImage in the folder and the second makes it executable. The next two are optional checks: `--version` prints the version and `--smoke-test` starts the app without a window to confirm it loads. The last command opens home2play.
 
 New to home2play? Read [Getting started](docs/GETTING_STARTED.md) next.
 
@@ -101,7 +101,7 @@ Releases include `SHA256SUMS`, its Ed25519 signature `SHA256SUMS.sig`, `release.
 echo "release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICzxaLnAqYnH2TJe2bgkF3G5f4dcXa/Vv1W4XvGGmIrF" > allowed_signers
 ssh-keygen -Y verify -f allowed_signers -I release -n deckinstall-release -s SHA256SUMS.sig < SHA256SUMS
 sha256sum -c SHA256SUMS
-gh attestation verify "home2play-$VERSION-x86_64.AppImage" --repo murilogiatti/home2play
+gh attestation verify "$APP" --repo murilogiatti/home2play  # APP from the step above
 ```
 
 Verify `release.json` with the same public key and namespace:
@@ -163,7 +163,7 @@ mypy src
 
 ## Building the AppImage (GitHub Actions)
 
-Every push to `main` runs the full test suite on Python 3.10, 3.11 and 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag that matches `VERSION` (for example `v0.53.0`) verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
+Every push to `main` runs the full test suite on Python 3.10, 3.11 and 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag `v` + `VERSION` verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
 
 ## License
 
