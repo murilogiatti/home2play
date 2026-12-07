@@ -116,6 +116,8 @@ class InstallFlow:
         btn_mode_steam: QPushButton
         btn_mode_standalone: QPushButton
         _install_mode_group: QButtonGroup
+        install_mode_choices: QWidget
+        lbl_install_mode: QLabel
         lbl_mode_note: QLabel
         btn_shortcut_menu: QCheckBox
         btn_shortcut_desktop: QCheckBox
@@ -396,10 +398,20 @@ class InstallFlow:
         from .ui import INSTALL_MODE_KEY
 
         env = self.mode_env
+        notes = {mode: env.mode_note(mode) for mode in (STEAM, STANDALONE)}
         for button, mode in ((self.btn_mode_steam, STEAM), (self.btn_mode_standalone, STANDALONE)):
-            note = env.mode_note(mode)
-            button.setEnabled(not note)
-            button.setToolTip(note)
+            button.setEnabled(not notes[mode])
+            button.setToolTip(notes[mode])
+        available = [mode for mode, note in notes.items() if not note]
+        only_mode = available[0] if len(available) == 1 else None
+        self.install_mode_choices.setVisible(only_mode is None)
+        self.lbl_install_mode.setVisible(only_mode is not None)
+        self.lbl_install_mode.setText({
+            STEAM: tr("mode.steam"),
+            STANDALONE: __app_name__,
+        }.get(only_mode or "", ""))
+        if only_mode is None and not available:
+            self.lbl_mode_note.setText("\n".join(notes.values()))
         checked = self._install_mode_group.checkedButton()
         last = str(self.settings.value(INSTALL_MODE_KEY, "") or "")
         preferred = last if last in (STEAM, STANDALONE) and not env.mode_note(last) else env.default_mode
@@ -412,9 +424,8 @@ class InstallFlow:
             default_btn.setChecked(True)
             return  # toggled() calls back with the new mode
         mode = self._selected_install_mode()
-        lines = [tr("mode.desc_steam") if mode == STEAM else tr("mode.desc_standalone")]
-        lines += [env.mode_note(m) for m in (STEAM, STANDALONE) if env.mode_note(m)]
-        self.lbl_mode_note.setText("\n".join(lines))
+        if available:
+            self.lbl_mode_note.setText(tr("mode.desc_steam") if mode == STEAM else tr("mode.desc_standalone"))
         shortcuts_note = feature_note("app_shortcuts", mode) or tr("mode.note_steam_shortcut_standalone")
         launchers = (self.btn_shortcut_menu, self.btn_shortcut_desktop)
         if mode == STEAM and self.btn_shortcut_menu.isEnabled():

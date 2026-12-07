@@ -170,6 +170,8 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     btn_all_art: QPushButton
     btn_mode_standalone: QPushButton
     btn_mode_steam: QPushButton
+    install_mode_choices: QWidget
+    lbl_install_mode: QLabel
     act_move_game: QAction
     btn_play_game: QPushButton
     launch_status_row: QWidget

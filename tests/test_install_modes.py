@@ -26,6 +26,9 @@ def test_no_steam_only_standalone(tmp_path: Path) -> None:
         assert win._selected_install_mode() == STANDALONE
         assert not win.btn_mode_steam.isEnabled()
         assert win.btn_mode_steam.toolTip() == tr("mode.note_steam_missing")
+        assert win.install_mode_choices.isHidden()
+        assert not win.lbl_install_mode.isHidden() and win.lbl_install_mode.text() == ui.__app_name__
+        assert win.lbl_mode_note.text() == tr("mode.desc_standalone")
         assert win.btn_shortcut_menu.isEnabled() and win.chk_restart.isHidden()
         # Standalone: menu/desktop yes, Steam shortcut greyed out with the reason.
         assert not win.btn_shortcut_steam.isEnabled() and not win.btn_shortcut_steam.isChecked()
@@ -41,6 +44,7 @@ def test_steam_found_later_becomes_the_default_until_the_user_picks(tmp_path: Pa
     try:
         _with_steam(win, tmp_path)
         assert win._selected_install_mode() == STEAM
+        assert not win.install_mode_choices.isHidden() and win.lbl_install_mode.isHidden()
         # Steam mode: no menu/desktop launchers, says why, Steam restart option shown.
         assert not win.btn_shortcut_menu.isEnabled() and not win.btn_shortcut_desktop.isEnabled()
         assert win.lbl_shortcuts_note.text() == tr("mode.note_shortcuts_steam")
@@ -66,9 +70,26 @@ def test_steamos_offers_steam_mode_only(tmp_path: Path) -> None:
         assert win._selected_install_mode() == STEAM
         assert not win.btn_mode_standalone.isEnabled()
         assert win.btn_mode_standalone.toolTip() == tr("mode.note_standalone_steamos")
-        assert tr("mode.note_standalone_steamos") in win.lbl_mode_note.text()
+        assert win.install_mode_choices.isHidden()
+        assert not win.lbl_install_mode.isHidden() and win.lbl_install_mode.text() == tr("mode.steam")
+        assert win.lbl_mode_note.text() == tr("mode.desc_steam")
     finally:
         win.paths = None
+        _drain(win, app)
+        win.close()
+
+
+def test_steamos_without_steam_does_not_claim_a_launch_path(tmp_path: Path) -> None:
+    app = QApplication.instance() or QApplication([])
+    win = _make_window(tmp_path, app)
+    try:
+        win._steamos = True
+        win.paths = None
+        win._update_steam_mode_ui()
+        assert not win.btn_mode_steam.isEnabled() and not win.btn_mode_standalone.isEnabled()
+        assert win.lbl_install_mode.isHidden()
+        assert tr("mode.note_steam_missing") in win.lbl_mode_note.text()
+    finally:
         _drain(win, app)
         win.close()
 

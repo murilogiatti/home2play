@@ -418,7 +418,9 @@ def build_add_page(win: MainWindow) -> QWidget:
     run_form.addRow("", win.chk_keep_in_place)
 
     # Who runs the game: Steam (Steam mode) or home2play itself (Standalone mode).
-    mode_row = QHBoxLayout()
+    win.install_mode_choices = QWidget()
+    mode_row = QHBoxLayout(win.install_mode_choices)
+    mode_row.setContentsMargins(0, 0, 0, 0)
     mode_row.setSpacing(8)
     win.btn_mode_steam = shortcut_target_button(tr("mode.steam"))
     win.btn_mode_steam.setAccessibleName(tr("mode.steam"))
@@ -439,6 +441,10 @@ def build_add_page(win: MainWindow) -> QWidget:
         _setting_bool(win.settings, SHORTCUT_DESKTOP_KEY, False),
     )
     mode_row.addStretch()
+    win.lbl_install_mode = QLabel()
+    win.lbl_install_mode.setObjectName("SectionTitle")
+    win.lbl_install_mode.setWordWrap(True)
+    win.lbl_install_mode.hide()
     win.lbl_mode_note = QLabel()
     win.lbl_mode_note.setObjectName("MutedText")
     win.lbl_mode_note.setWordWrap(True)
@@ -446,7 +452,8 @@ def build_add_page(win: MainWindow) -> QWidget:
     mode_col = QVBoxLayout(mode_box)
     mode_col.setContentsMargins(0, 0, 0, 0)
     mode_col.setSpacing(4)
-    mode_col.addLayout(mode_row)
+    mode_col.addWidget(win.install_mode_choices)
+    mode_col.addWidget(win.lbl_install_mode)
     mode_col.addWidget(win.lbl_mode_note)
     run_form.addRow(tr("mode.label"), mode_box)
 
