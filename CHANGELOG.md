@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Reviewing received saves keeps LAN/Tailscale sharing available. Closing the share promptly releases active connections; a refused connection shows how to reconnect.
+
 ## 0.53.6
 
 - Folder-based save sync shows when a copy is ready in the folder, without claiming another device received it.

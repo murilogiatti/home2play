@@ -1048,6 +1048,7 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         self.conn_sem = threading.BoundedSemaphore(MAX_CONCURRENT_CONNS)
         self.preauth_sem = threading.BoundedSemaphore(MAX_PREAUTH_CONNS)
         self.active_ip_conns: dict[str, int] = {}
+        self.active_tls_sockets: set[ssl.SSLSocket] = set()
         self.peer_bytes_uploaded: dict[str, int] = {}
         self._ssl_context()
         super().__init__(addr, _SyncRequestHandler)
@@ -1191,7 +1192,7 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         try:
             with self.lock:
                 cur_ip = self.active_ip_conns.get(client_ip, 0)
-                if cur_ip >= MAX_CONNS_PER_IP:
+                if self.stopped or cur_ip >= MAX_CONNS_PER_IP:
                     try:
                         request.close()
                     except OSError:
@@ -1200,7 +1201,13 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
                 self.active_ip_conns[client_ip] = cur_ip + 1
                 ip_counted = True
             request.settimeout(10.0)
-            tls_sock = self._ssl_context().wrap_socket(request, server_side=True)
+            tls_sock = self._ssl_context().wrap_socket(request, server_side=True, do_handshake_on_connect=False)
+            with self.lock:
+                if self.stopped:
+                    tls_sock.close()
+                    return
+                self.active_tls_sockets.add(tls_sock)
+            tls_sock.do_handshake()
             tls_sock.settimeout(15.0)
             super().process_request_thread(tls_sock, client_address)
         except (OSError, ssl.SSLError):
@@ -1211,6 +1218,7 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         finally:
             if ip_counted:
                 with self.lock:
+                    self.active_tls_sockets.discard(tls_sock)
                     rem = self.active_ip_conns.get(client_ip, 1) - 1
                     if rem <= 0:
                         self.active_ip_conns.pop(client_ip, None)
@@ -1873,6 +1881,13 @@ class LanSyncServer:
                     httpd.stopped = True
                     httpd._clear_pair()
                     httpd.pairing_until = 0.0
+                    connections = tuple(httpd.active_tls_sockets)
+                for connection in connections:
+                    # server_close only closes the listener. Wake peers that are still reading or writing.
+                    try:
+                        connection.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
                 self._discovery_stop.set()
                 httpd.shutdown()
                 httpd.server_close()
@@ -1921,6 +1936,8 @@ def _https_response(
     try:
         try:
             conn.connect()
+        except ConnectionRefusedError as exc:
+            raise _ConnectionError(tr("lan_sync.err.peer_not_listening", address=format_address(host, port))) from exc
         except OSError as exc:
             error = LanSyncError if streaming or isinstance(exc, ssl.SSLError) else _ConnectionError
             raise error(tr("lan_sync.err.connect", host=host, port=port, detail=exc)) from exc

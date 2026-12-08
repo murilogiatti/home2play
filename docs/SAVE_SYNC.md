@@ -53,6 +53,8 @@ Click **Sync Now** to apply it. **Preview (Dry-Run)** shows the same plan withou
 
 ![Every game up to date](screenshots/lan_step7_pc_done.png)
 
+Reviewing received saves does not stop sharing. Close the LAN sync window when finished. If a paired device refuses the connection, open Save Sync there and check its saved address (use the Tailscale address when not on the same Wi-Fi).
+
 To sync a third device, repeat with one pair at a time. LAN sync supports the same 2 GiB save limit as shared folder sync using streaming transfers; if one game fails, the remaining games continue and the failure is shown per game. Use **Edit address** if an IP changes, or **Forget device** to remove a pairing. For connection problems, see [LAN or Tailscale Save Sync cannot connect](TROUBLESHOOTING.md#lan-or-tailscale-save-sync-cannot-connect).
 
 <details>

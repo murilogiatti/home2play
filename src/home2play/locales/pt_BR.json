@@ -1254,6 +1254,7 @@
   "lan_sync.err.tls_fp_mismatch": "A identificação do certificado TLS não confere",
   "lan_sync.err.resp_too_big": "A resposta do outro aparelho passou do tamanho máximo permitido",
   "lan_sync.err.connect": "Não foi possível conectar a {host}:{port}: {detail}",
+  "lan_sync.err.peer_not_listening": "{address} não está aceitando conexões. Deixe a tela de sincronização aberta no outro aparelho, confira o endereço salvo e tente de novo.",
   "lan_sync.err.handshake_http": "Falha no contato inicial com o outro aparelho (HTTP {status})",
   "lan_sync.err.handshake_bad": "Resposta inválida do outro aparelho no contato inicial",
   "lan_sync.err.pair_busy": "Já há um pedido de pareamento no outro aparelho. Recuse-o lá ou aguarde e tente novamente.",

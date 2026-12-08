@@ -437,7 +437,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     state = {
         "open": True,
         "preparing": False,
-        "opened_review": False,
+        "review_open": False,
+        "reviewed_received": 0,
         "auto_review_scheduled": False,
         "share_refreshed": False,
         "share_session": 0,
@@ -462,11 +463,16 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             srv.stop()
 
     def _open_received_review() -> None:
-        if not state["open"] or state["opened_review"] or state["preparing"] or win._closing_pending:
+        if not state["open"] or state["review_open"] or state["preparing"] or win._closing_pending:
             return
-        state["opened_review"] = True
-        dlg.accept()
-        open_save_sync_dialog(win, folder_override=replica_dir, peer_running=peer_running)
+        srv = server_box[0]
+        if srv is not None:
+            state["reviewed_received"] = srv.activity.recv
+        state["review_open"] = True
+        try:
+            open_save_sync_dialog(win, folder_override=replica_dir, peer_running=peer_running)
+        finally:
+            state["review_open"] = False
 
     btn_apply_received.clicked.connect(_open_received_review)
     btn_review_partial.clicked.connect(_open_received_review)
@@ -481,11 +487,12 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
     def _auto_review_received() -> None:
         srv = server_box[0]
-        if srv is not None and not _prep_failures() and not state["preparing"]:
+        if srv is not None and not _prep_failures() and not state["preparing"] and not state["review_open"]:
             activity = srv.activity
-            if (
-                activity.state == "completed" and not activity.failures
-            ) or (_interrupted(activity) and activity.recv > 0):
+            if activity.recv > state["reviewed_received"] and (
+                (activity.state == "completed" and not activity.failures) or _interrupted(activity)
+            ):
+                state["auto_review_scheduled"] = False
                 _open_received_review()
                 return
         state["auto_review_scheduled"] = False
@@ -525,8 +532,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
                     tr("lan_sync.share_completed_recv", device=peer, recv=act.recv, sent=act.sent)
                 )
                 if (
-                    not state["auto_review_scheduled"] and not state["preparing"]
-                    and not act.pending_pair_id
+                    act.recv > state["reviewed_received"] and not state["auto_review_scheduled"]
+                    and not state["review_open"] and not state["preparing"] and not act.pending_pair_id
                 ):
                     state["auto_review_scheduled"] = True
                     QTimer.singleShot(450, dlg, _auto_review_received)
@@ -537,8 +544,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         elif _interrupted(act):
             lbl_share_stats.setText(tr("lan_sync.interrupted", recv=act.recv))
             if (
-                act.recv > 0 and not state["auto_review_scheduled"] and not state["preparing"]
-                and not act.pending_pair_id
+                act.recv > state["reviewed_received"] and not state["auto_review_scheduled"]
+                and not state["review_open"] and not state["preparing"] and not act.pending_pair_id
             ):
                 state["auto_review_scheduled"] = True
                 QTimer.singleShot(450, dlg, _auto_review_received)
@@ -591,6 +598,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         btn_apply_received.setVisible(False)
         state["auto_review_scheduled"] = False
         state["share_refreshed"] = False
+        state["reviewed_received"] = 0
         state["share_session"] += 1
         session = state["share_session"]
         lbl_addrs.setText("")
@@ -879,7 +887,11 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
                 btn_review_partial.setVisible(res.pulled > 0)
                 _fit_height()
                 return
-            _open_received_review()
+            if res.pulled:
+                _open_received_review()
+            else:
+                lbl_connect_status.setText(tr("lan_sync.share_completed_sent", device=res.peer_device, sent=res.pushed))
+                _fit_height()
 
         def _fail(err: str) -> None:
             if not state["open"]:
@@ -922,7 +934,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         srv = server_box[0]
         recv = srv.stats[1] if srv is not None else 0
         _stop_server()
-        if recv > 0 and not state["opened_review"] and not state["preparing"] and not win._closing_pending:
+        if recv > state["reviewed_received"] and not state["review_open"] and not win._closing_pending:
             QTimer.singleShot(0, lambda: open_save_sync_dialog(
                 win, folder_override=replica_dir, peer_running=peer_running,
             ))

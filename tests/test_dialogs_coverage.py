@@ -683,7 +683,14 @@ def test_lan_auto_share_skips_open_games_without_prompt_and_connect_checks_in_wo
             QTest.keyClick(dialog, Qt.Key.Key_Return)
         return True
 
-    _modal(lambda: lan_sync_dialog.open_lan_sync_dialog(window), [connect, answer] + ([] if approve else [_escape]))
+    def still_listening(dialog: QDialog) -> bool:
+        if not exchange.called or not _button(dialog, "lan_sync.btn_connect").isEnabled():
+            return False
+        assert not server.stop.called
+        return _escape(dialog)
+
+    _modal(lambda: lan_sync_dialog.open_lan_sync_dialog(window), [connect, answer,
+           still_listening if approve else _escape])
 
     assert len(prompts) == 1
     assert [prefixes for _, prefixes in scans] == [(running, idle), (running, idle)]
@@ -723,7 +730,10 @@ def test_lan_host_treats_idle_client_as_interrupted_only_without_active_requests
     def watch(dialog: QDialog) -> bool:
         texts = {label.text() for label in dialog.findChildren(QLabel)}
         if active_requests == 0:
-            return interrupted in texts
+            if not review.called:
+                return False
+            assert interrupted in texts and not server.stop.called
+            return _escape(dialog)
         assert interrupted not in texts
         if syncing in texts:
             seen_at.append(monotonic())

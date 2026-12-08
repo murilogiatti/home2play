@@ -1254,6 +1254,7 @@
   "lan_sync.err.tls_fp_mismatch": "TLS certificate fingerprint mismatch",
   "lan_sync.err.resp_too_big": "Peer response exceeds maximum allowed size",
   "lan_sync.err.connect": "Could not connect to {host}:{port}: {detail}",
+  "lan_sync.err.peer_not_listening": "{address} is not accepting connections. Keep Save Sync open on the other device and verify the saved address, then try again.",
   "lan_sync.err.handshake_http": "Peer handshake failed (HTTP {status})",
   "lan_sync.err.handshake_bad": "Invalid peer handshake response",
   "lan_sync.err.pair_busy": "The other device already has a pairing request. Decline it there or wait, then try again.",

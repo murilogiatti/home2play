@@ -179,7 +179,7 @@ def test_discovery_limits_parsing_after_invalid_packet_flood(monkeypatch: pytest
 def test_discovery_bind_is_exclusive_and_repeated_start_reuses_listener(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, udp_start_fails: bool,
 ) -> None:
-    httpd = Mock(server_address=("127.0.0.1", 1234), lock=threading.Lock())
+    httpd = Mock(server_address=("127.0.0.1", 1234), lock=threading.Lock(), active_tls_sockets=set())
     tcp = Mock(return_value=httpd)
     udp = Mock()
     udp.getsockname.return_value = ("127.0.0.1", 5678)
@@ -2165,3 +2165,37 @@ def test_server_falls_back_to_a_free_port_when_the_default_is_taken(tmp_path: Pa
 def test_default_port_is_outside_the_linux_ephemeral_range() -> None:
     assert 1024 < lan_sync.DEFAULT_PORT < 32768
     assert lan_sync.DISCOVERY_PORT == lan_sync.DEFAULT_PORT
+
+
+def test_closing_share_disconnects_live_tls_socket_and_can_reopen_same_port(tmp_path: Path) -> None:
+    trusted = tmp_path / "host-trust.json"
+    root = tmp_path / "saves"
+    with lan_sync.LanSyncServer(root, bind_host="127.0.0.1", trusted_path=trusted) as server:
+        port = server.port
+        ctx = lan_sync._client_ssl_context()
+        # An established connection waiting to send its first request must not linger until I/O timeout.
+        with ctx.wrap_socket(socket.create_connection(("127.0.0.1", port), timeout=1)) as sock:
+            server.stop()
+            assert sock.recv(1) == b""
+        with pytest.raises(lan_sync._ConnectionError) as refused:
+            lan_sync._https_request("127.0.0.1", port, "GET", "/info", timeout=1)
+        assert str(refused.value) == tr("lan_sync.err.peer_not_listening", address=f"127.0.0.1:{port}")
+    with lan_sync.LanSyncServer(root, bind_host="127.0.0.1", port=port, trusted_path=trusted) as reopened:
+        assert port == reopened.port
+        status, *_ = lan_sync._https_request("127.0.0.1", port, "GET", "/info", timeout=1)
+        assert status == 200
+
+
+def test_lan_copies_backups_for_games_absent_on_the_other_device(tmp_path: Path) -> None:
+    left, right = tmp_path / "deck-replica", tmp_path / "dell-replica"
+    deck_copy = _make_rev(left, "deck-only-game", "rev1", b"Deck backup")
+    dell_copy = _make_rev(right, "dell-only-game", "rev2", b"Dell backup")
+    with lan_sync.LanSyncServer(right, device_name="Dell", bind_host="127.0.0.1",
+                               trusted_path=tmp_path / "dell-trust.json") as dell:
+        deck_state = tmp_path / "deck-trust.json"
+        peer = _pair(dell, deck_state)
+        result = lan_sync.sync_with_peer(peer, left, trusted_path=deck_state)
+    assert (result.pulled, result.pushed) == (1, 1)
+    assert (left / dell_copy.relative_to(right)).read_bytes() == dell_copy.read_bytes()
+    assert (right / deck_copy.relative_to(left)).read_bytes() == deck_copy.read_bytes()
+    assert not list(tmp_path.rglob("drive_c"))
