@@ -342,7 +342,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     _known_scan_disks: set[str]
     _known_external_libraries: frozenset[tuple[Path, str]] | None
     _mount_poll_timer: QTimer
-    _last_extracted_dir: Path
+    _last_extracted_dir: Path | None
     _all_detected_games: list[DetectedGame]
     _library_source_filter: str
     _settings_scroll: QScrollArea

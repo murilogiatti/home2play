@@ -162,7 +162,7 @@ class InstallFlow:
         extract_log: QTextEdit
         extract_progress: QProgressBar
         btn_cancel_extract: QPushButton
-        _last_extracted_dir: Path
+        _last_extracted_dir: Path | None
         lbl_scan_folders_count: QLabel
         btn_scan_folders: QPushButton
         _scan_worker: ScanWorker | None
@@ -744,6 +744,30 @@ class InstallFlow:
         self.steam_search_input.clear()
         self.preview_label.setText(tr("add.art_placeholder"))
         self._update_remove_existing_state()
+
+    def _finish_install_form(self) -> None:
+        """Start the next install with no data from the game just added."""
+        from .ui import PAGE_LIBRARY
+
+        self._install_probe += 1
+        self._preview_req_id += 1
+        self._extract_src_ok = ""
+        self._extract_src_dirty = False
+        self._last_extracted_dir = None
+        self._install_mismatch_path = ""
+        self._install_mismatch_target = ""
+        self.extract_src.clear()
+        self.extract_log.clear()
+        self.extract_progress.setValue(0)
+        self.extract_details_box.hide()
+        self.btn_use_extracted.setEnabled(False)
+        self.games_list.setCurrentCell(-1, -1)
+        self.add_name.clear()
+        self.chk_keep_in_place.setChecked(False)
+        self._clear_game_form()
+        self._reset_add_launch_options()
+        self._set_install_stage(STAGE_CHOICE)
+        self._show_page(PAGE_LIBRARY)
 
     def _load_scan_folders(self) -> tuple[list[tuple[Path, bool]], list[dict[str, object]]]:
         """Return the current default and custom scan folders."""
@@ -1377,8 +1401,9 @@ class InstallFlow:
                 self._refresh_shortcuts()
                 msg = tr("add.done_standalone", name=game.name, path=str(game.game_dir))
                 self.status_label.setText(msg)
-                if self._closing_pending:
+                if self._closing_pending or self._closed:
                     return
+                self._finish_install_form()
                 if bwrap_warn:
                     self._show_bwrap_warning_dialog(bwrap_warn)
                 self.notify(msg, "success")

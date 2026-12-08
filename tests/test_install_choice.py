@@ -267,3 +267,112 @@ def test_install_game_from_the_empty_library_opens_the_cards() -> None:
         app.processEvents()
         assert win.stack.currentIndex() == ui.PAGE_INSTALL
         assert win._install_stage == STAGE_CHOICE and win.install_stack.currentIndex() == 0
+
+
+def test_add_to_library_resets_the_next_install_and_keeps_the_steam_queue() -> None:
+    from types import SimpleNamespace
+
+    from home2play.scanner import DetectedGame
+    from tests.test_install_modes import _with_steam
+    from tests.test_ui_lifecycle import PE, _drain
+
+    with _window() as (app, win, root):
+        _drain(win, app)
+        _with_steam(win, root, steamos=True)
+        _setup, installed_dir, exe, _zip = _samples(root)
+        exe.write_bytes(PE)
+        next_setup = root / "SecondGame" / "setup.exe"
+        next_setup.parent.mkdir()
+        next_setup.write_bytes(b"MZ")
+        detected = DetectedGame("First Game", installed_dir, [exe], exe, None)
+        added = SimpleNamespace(name=detected.name, game_dir=installed_dir, uid="fixture-game")
+        worker = mock.Mock()
+        win._open_install_cards()
+        win.btn_choice_installer.click()
+        _drop(app, win, _setup)
+        win._last_extracted_dir = installed_dir
+        win.btn_use_extracted.setEnabled(True)
+        win.extract_log.setText("previous installer log")
+        win.extract_progress.setValue(100)
+        with mock.patch.object(ui_flow_install, "scan_game_folder", return_value=detected):
+            win.btn_use_extracted.click()
+            assert ui._wait_for_workers(app, win, 10.0)
+            app.processEvents()
+        assert win._install_stage == STAGE_FOLDER
+        assert win.add_name.text() == added.name
+        win.chk_keep_in_place.setChecked(True)
+        previous_search = win._search_req_id
+        previous_preview = win._preview_req_id
+        pending = mock.Mock(return_value=True)
+
+        with (
+            mock.patch.object(ui_flow_install, "StandaloneInstallWorker", return_value=worker),
+            mock.patch.object(win, "_track_worker"),
+            mock.patch.object(win, "_refresh_shortcuts"),
+            mock.patch.object(win, "should_queue_vdf_edits", return_value=True),
+            mock.patch.object(win, "enqueue_vdf_edit", pending),
+            mock.patch.object(ui_flow_install, "offer_existing_saves") as saves,
+        ):
+            win.btn_install.click()
+            worker.start.assert_called_once_with()
+            worker.finished_ok.connect.call_args.args[0](added, "")
+            saves.assert_called_once_with(win, added)
+        app.processEvents()
+        assert win.stack.currentIndex() == ui.PAGE_LIBRARY
+        assert win._install_stage == STAGE_CHOICE
+        assert win._last_extracted_dir is None
+        pending.assert_called_once()
+        assert pending.call_args.args[0].payload["uid"] == added.uid
+        assert win.status_label.text() == tr("add.steam_shortcuts_queued", count=1)
+        assert exe.is_file()
+
+        win._open_install_cards()
+        win.btn_choice_installer.click()
+        assert not win.extract_src.text()
+        assert not win.add_name.text()
+        assert not win.add_exe_combo.currentText()
+        assert not win.steam_search_input.text()
+        assert not win.steam_match_combo.count()
+        assert not win.chk_keep_in_place.isChecked()
+        assert not win.btn_use_extracted.isEnabled()
+        assert not win.extract_log.toPlainText()
+        assert win.extract_progress.value() == 0
+        win._on_steam_results(previous_search, [SimpleNamespace(name="Stale", appid=999)])
+        win._on_preview_failed(previous_preview)
+        assert win.steam_match_combo.count() == 0
+        _drop(app, win, next_setup)
+        assert win.extract_src.text() == str(next_setup)
+        assert win.add_name.text().replace(" ", "") == "SecondGame"
+        assert not win.add_exe_combo.currentText()
+        win.paths = None
+
+
+def test_add_failure_or_cancellation_keeps_the_install_draft() -> None:
+    from tests.test_install_modes import _with_steam
+    from tests.test_ui_lifecycle import PE, _drain
+
+    with _window() as (app, win, root):
+        _drain(win, app)
+        _with_steam(win, root, steamos=True)
+        _setup, _installed_dir, exe, _zip = _samples(root)
+        exe.write_bytes(PE)
+        win._open_install_cards()
+        win.btn_choice_folder.click()
+        win._populate_manual_exe(exe, None)
+        name = win.add_name.text()
+
+        for signal, args in (("failed", ("synthetic error",)), ("cancelled", ())):
+            worker = mock.Mock()
+            with (
+                mock.patch.object(ui_flow_install, "StandaloneInstallWorker", return_value=worker),
+                mock.patch.object(win, "_track_worker"),
+                mock.patch.object(ui_flow_install.QMessageBox, "critical"),
+            ):
+                win.btn_install.click()
+                worker.start.assert_called_once_with()
+                getattr(worker, signal).connect.call_args.args[0](*args)
+            assert win.stack.currentIndex() == ui.PAGE_INSTALL
+            assert win._install_stage == STAGE_FOLDER
+            assert win.add_name.text() == name
+            assert win.add_exe_combo.currentText() == str(exe)
+        win.paths = None
