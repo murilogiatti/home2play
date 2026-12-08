@@ -934,6 +934,7 @@
   "library.size_hint": "Tamanho dos arquivos da pasta do jogo, sem contar os links simbólicos.",
   "library.game_version": "Versão {value}",
   "library.game_version_project": "projeto do jogo",
+  "library.game_version_registry": "registro da instalação",
   "library.game_version_executable": "executável do jogo",
   "library.game_version_unknown": "Versão instalada não identificada",
   "runtime.uninstall_pinned": "Um jogo da biblioteca usa essa ferramenta. Selecione outra versão para o jogo antes de removê-la.",

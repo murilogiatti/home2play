@@ -170,3 +170,56 @@ def test_raw_build_without_product_version_is_not_a_library_label(tmp_path: Path
     game = ExternalLauncherGame("heroic", "Name", exe, tmp_path, None, "wine", installed_version="84042")
     assert installed_game_version(exe, {}, game_dir=tmp_path) == GameVersion("gog", build="58465618714994950")
     assert ("version", f"external:heroic:Name:{exe}") not in compute_library_runner_labels(None, [], [], [game])
+
+
+def test_unreal_build_branch_is_not_presented_as_game_version(tmp_path: Path) -> None:
+    exe = tmp_path / "Game-Win64-Shipping.exe"
+    make_pe_version(exe, "Game", "++UE4+Release-4.27-CL-0")
+    assert installed_game_version(exe, {}, game_dir=tmp_path, display_name="Game") is None
+    make_pe_version(exe, "Game", "Unreal Engine 5.4.1")
+    assert installed_game_version(exe, {}, game_dir=tmp_path, display_name="Game") is None
+    make_pe_version(exe, "Game", "1.4.2")
+    assert installed_game_version(exe, {}, game_dir=tmp_path, display_name="Game") == GameVersion(
+        "product", version="1.4.2",
+    )
+
+
+def test_prefix_registry_matches_exact_install_and_never_uses_a_build_or_neighbor(tmp_path: Path) -> None:
+    prefix = tmp_path / "pfx"
+    root = prefix / "drive_c" / "Games" / "Selected Title"
+    exe = root / "Game.exe"
+    root.mkdir(parents=True)
+    exe.touch()
+    (root.parent / "Other Copy").mkdir()
+    registry = prefix / "system.reg"
+
+    def record(path: str, version: str, *, name: str = "Selected Title", key: str = "entry") -> str:
+        return (r'[Software\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\' + key + '] 123\n'
+                f'"DisplayName"="{name}"\n"InstallLocation"="{path}"\n"DisplayVersion"="{version}"\n')
+
+    def set_registry(*items: str) -> None:
+        registry.write_text("WINE REGISTRY Version 2\n" + "\n".join(items))
+
+    def detect() -> GameVersion | None:
+        return installed_game_version(exe, {}, game_dir=root, display_name="Selected Title", prefix=prefix)
+
+    location = r"C:\\Games\\Selected Title"
+    right = record(location, "1.3.5")
+    set_registry(right, record(r"C:\\Games\\Other Copy", "9.8.7", key="other"))
+    assert detect() == GameVersion("registry", version="1.3.5")
+    game = ExternalLauncherGame("lutris", "Selected Title", exe, root, prefix, "wine")
+    labels = compute_library_runner_labels(None, [], [], [game])
+    assert tr("library.game_version", value="1.3.5") in labels[("version", f"external:lutris:Selected Title:{exe}")]
+    for bad in (
+        record(location, "84042"),
+        record(location, "2.1.0", name="Unrelated Add-on"),
+        record(r"C:\\Games", "2.1.0"),
+        record(r"C:\\Games\\Other Copy", "2.1.0"),
+    ):
+        set_registry(bad)
+        assert detect() is None
+    set_registry(right, record(location, "3.4.5", key="conflict"))
+    assert detect() is None
+    set_registry(right)
+    make_pe_version(exe, "Selected Title", "2.4.0")
+    assert detect() == GameVersion("product", version="2.4.0")

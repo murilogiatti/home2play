@@ -934,6 +934,7 @@
   "library.size_hint": "Size of files in the game folder, excluding symbolic links.",
   "library.game_version": "Version {value}",
   "library.game_version_project": "game project",
+  "library.game_version_registry": "installation registry",
   "library.game_version_executable": "game executable",
   "library.game_version_unknown": "Installed game version not identified",
   "runtime.uninstall_pinned": "A library game uses this compatibility tool. Select another version for the game before removing it.",

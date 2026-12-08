@@ -7,7 +7,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import islice
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import vdf
 
@@ -100,6 +100,7 @@ def steam_builds(executables: Iterable[Path]) -> dict[tuple[Path, str], GameVers
 
 
 _DOTTED = re.compile(r"(?<![0-9])([0-9]+(?:\.[0-9]+){1,4})(?![0-9])", re.ASCII)
+_ENGINE_BUILD = re.compile(r"(?i)(?:\+\+UE[0-9]|\bUnreal[ _]+Engine\b|\bUnity[ _]+(?:Engine|Editor)\b)")
 _GAME_INI = re.compile(r"^\s*ProjectVersion\s*=\s*(.*?)\s*$", re.IGNORECASE)
 _PROJECT = "/script/enginesettings.generalprojectsettings"
 _BOOTSTRAP_SUFFIX = re.compile(r"-(?:win64|win32|linux)-(?:shipping|test|development)$", re.IGNORECASE)
@@ -108,7 +109,7 @@ _BOOTSTRAP_SUFFIX = re.compile(r"-(?:win64|win32|linux)-(?:shipping|test|develop
 def _human_version(raw: object, *, ignore_default: bool = False) -> str:
     value = clean_version(raw)
     match = _DOTTED.search(value)
-    if not match:
+    if not match or _ENGINE_BUILD.search(value):
         return ""
     if ignore_default and match.group(1) in ("0.0", "0.0.0", "0.0.0.0", "1.0.0", "1.0.0.0"):
         return ""
@@ -143,9 +144,62 @@ def _windows_version(exe: Path, display_name: str) -> str:
     return versions.pop() if len(versions) == 1 else ""
 
 
+_UNINSTALL_KEY = re.compile(
+    r"^\[software(?:\\+wow6432node)?\\+microsoft\\+windows\\+currentversion\\+uninstall\\+[^\\\]]+\]",
+    re.IGNORECASE,
+)
+_REG_VALUE = re.compile(r'^"(displayname|displayversion|installlocation)"\s*=\s*"((?:[^"\\]|\\.)*)"$', re.IGNORECASE)
+_REG_LIMIT = 8 * 1024 * 1024
+
+
+def _registry_version(prefix: Path, roots: set[Path], display_name: str) -> str:
+    """Use installer metadata only when title and exact game directory both agree."""
+    if not roots or not _key(display_name) or not (prefix / "drive_c").is_dir():
+        return ""
+
+    def version_from(values: dict[str, str]) -> str:
+        if _key(values.get("displayname", "")) != _key(display_name):
+            return ""
+        path = PureWindowsPath(values.get("installlocation", ""))
+        if not path.is_absolute() or not re.fullmatch(r"[a-zA-Z]:", path.drive) or ".." in path.parts:
+            return ""
+        drive = prefix / "dosdevices" / path.drive.lower()
+        if path.drive.lower() == "c:" and not drive.is_dir():
+            drive = prefix / "drive_c"
+        try:
+            target = drive.joinpath(*path.parts[1:]).resolve(strict=True)
+        except (OSError, RuntimeError):
+            return ""
+        return _human_version(values.get("displayversion")) if target in roots else ""
+
+    versions: set[str] = set()
+    for registry in (prefix / "system.reg", prefix / "user.reg"):
+        try:
+            if not registry.is_file() or registry.is_symlink() or registry.stat().st_size > _REG_LIMIT:
+                continue
+            with registry.open("rb") as handle:
+                data = handle.read(_REG_LIMIT + 1)
+            if len(data) > _REG_LIMIT or not data.startswith(b"WINE REGISTRY Version "):
+                continue
+        except OSError:
+            continue
+        values: dict[str, str] = {}
+        section = False
+        for line in data.decode("utf-8", errors="replace").splitlines() + ["["]:
+            if line.startswith("["):
+                if section and (value := version_from(values)):
+                    versions.add(value)
+                section = bool(_UNINSTALL_KEY.match(line))
+                values = {}
+            elif section and (field := _REG_VALUE.fullmatch(line)):
+                key, value = field.groups()
+                values[key.casefold()] = value.replace(r'\\', chr(92)).replace(r'\"', '"')
+    return versions.pop() if len(versions) == 1 else ""
+
+
 def installed_game_version(
     exe: Path, steam: dict[tuple[Path, str], GameVersion], *, game_dir: Path | None = None,
-    launcher_version: str = "", display_name: str = "",
+    launcher_version: str = "", display_name: str = "", prefix: Path | None = None,
 ) -> GameVersion | None:
     if not exe.is_absolute() or not exe.is_file():
         return None
@@ -209,4 +263,10 @@ def installed_game_version(
         return GameVersion("product", version=windows.pop())
     if not windows and (version := _windows_version(path, display_name)):
         return GameVersion("product", version=version)
+    if len(windows) > 1:
+        return fallback
+    if prefix is not None:
+        roots = {root for root in candidates if path.is_relative_to(root)}
+        if version := _registry_version(prefix, roots, display_name):
+            return GameVersion("registry", version=version)
     return fallback

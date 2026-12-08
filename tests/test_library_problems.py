@@ -49,6 +49,7 @@ def test_runner_labels_mark_broken_rows(tmp_path: Path, monkeypatch) -> None:
     class Paths:
         config_vdf = tmp_path / "config.vdf"
         steam_root = tmp_path
+        compatdata_dir = tmp_path / "compatdata"
 
     monkeypatch.setattr(wl, "get_compat_tool_map", lambda _cfg: {3_000_000_003: "GE-Proton9-20"})
     labels = wl.compute_library_runner_labels(Paths(), [_entry(str(good)), gone, custom], [], [])  # type: ignore[arg-type]
