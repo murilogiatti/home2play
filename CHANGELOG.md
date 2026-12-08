@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.53.6
 
 - Folder-based save sync shows when a copy is ready in the folder, without claiming another device received it.
 
