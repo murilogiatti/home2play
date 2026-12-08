@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.53.5
 
 - The Library no longer scans or shows installed game versions and build IDs. Proton versions and local patch diagnostics are unchanged.
 - Cleanup lists more verified regenerable graphics caches and older rotated game logs. The scan does not copy saves, and Safe Clean respects unchecked items.
