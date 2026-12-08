@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The selected Library game's details and tooltip show its local version or build and the source when it can be identified. The app never substitutes a runner version for the game's version.
+- A local GOG patch warns when the selected game's GOG registration is missing or points elsewhere, and offers to run the original offline setup in the same prefix after confirmation.
+
 ## 0.53.3
 
 - After adding a game, Home2Play returns to the Library and clears the next installation form. Failed or cancelled operations preserve the draft; pending Steam shortcuts still show the restart notice.

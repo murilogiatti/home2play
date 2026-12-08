@@ -325,6 +325,9 @@ class LibraryFlow:
                 meta = " · ".join(p for p in (api_txt, engine_txt) if p and p != "-")
                 if meta:
                     tip_parts.append(meta)
+                version = labels.get(("version", key), tr("library.game_version_unknown"))
+                item.setData(Qt.ItemDataRole.UserRole + 3, version)
+                tip_parts.insert(0, version)
                 if executable:
                     tip_parts.append(executable)
                 problem = labels.get(("problem", key), "")
@@ -630,6 +633,8 @@ class LibraryFlow:
         name_item = self.shortcuts_list.item(row, 0)
         if name_item is not None and (problem := name_item.data(_PROBLEM_ROLE)):
             parts.append("⚠ " + self._problem_text(problem))
+        if name_item is not None and (version := name_item.data(Qt.ItemDataRole.UserRole + 3)):
+            parts.append(str(version))
         play_txt = self._playtime_tooltip(*sel)
         if play_txt:
             parts.append(play_txt)

@@ -24,6 +24,8 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __app_name__
+from ..classify import is_gog_installer
+from ..gog_patch import gog_registration, identify_gog_patch
 from ..hardware import hardware
 from ..i18n import tr
 from ..launch_options import merge_winedlloverride, remove_winedlloverride
@@ -109,10 +111,56 @@ def run_exe_in_prefix_dialog(
         return
 
     start_dir = obj.game_dir if isinstance(obj, StandaloneGame) else Path.home()
+    game_exe = _resolve_game_exe_path(kind, obj)
+
+    def _open_setup(exe_path_str: str) -> None:
+        if not exe_path_str or win._closing_pending:
+            return
+        setup = Path(exe_path_str)
+        if not is_gog_installer(setup) or identify_gog_patch(setup):
+            QMessageBox.warning(_dialog_parent(win), __app_name__, tr("run_exe.gog_choose_setup"))
+            return
+        ans = QMessageBox.question(
+            _dialog_parent(win), __app_name__, tr("run_exe.gog_setup_confirm"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans == QMessageBox.StandardButton.Yes:
+            _launch(setup, verify_gog_setup=True)
 
     def _on_picked(exe_path_str: str) -> None:
         if not exe_path_str or win._closing_pending:
             return
+        exe_path = Path(exe_path_str)
+        patch = identify_gog_patch(exe_path)
+        if patch is not None:
+            registration = gog_registration(prefix_dir, game_exe)
+            if registration in ("missing", "different_path"):
+                dlg = QMessageBox(_dialog_parent(win))
+                dlg.setIcon(QMessageBox.Icon.Warning)
+                dlg.setWindowTitle(__app_name__)
+                builds = {"source": patch.source_build, "target": patch.target_build}
+                dlg.setText(
+                    tr("run_exe.gog_missing", **builds) if registration == "missing"
+                    else tr("run_exe.gog_wrong_path", **builds)
+                )
+                choose = dlg.addButton(tr("run_exe.gog_select_setup"), QMessageBox.ButtonRole.ActionRole)
+                proceed = dlg.addButton(tr("run_exe.gog_try_patch"), QMessageBox.ButtonRole.ActionRole)
+                dlg.addButton(QMessageBox.StandardButton.Cancel)
+                dlg.setDefaultButton(QMessageBox.StandardButton.Cancel)
+                dlg.exec()
+                pressed = dlg.clickedButton()
+                if pressed is choose:
+                    _pick_file_async(
+                        _dialog_parent(win), tr("run_exe.gog_select_setup"), exe_path.parent,
+                        tr("run_exe.filter"), _open_setup,
+                    )
+                    return
+                if pressed is not proceed:
+                    return
+        _launch(exe_path, refresh_version=patch is not None)
+
+    def _launch(exe_path: Path, *, verify_gog_setup: bool = False, refresh_version: bool = False) -> None:
         if (
             steam_target is None
             and not get_umu_run_path().is_file()
@@ -128,15 +176,19 @@ def run_exe_in_prefix_dialog(
             )
             if ans != QMessageBox.StandardButton.Yes:
                 return
-        exe_path = Path(exe_path_str)
         worker = RunExeInPrefixWorker(prefix_dir, exe_path, proton_dir=proton_dir, steam_target=steam_target)
         win._track_worker(worker)
         worker.status.connect(win.status_label.setText)
 
         def _ok() -> None:
             msg = tr("run_exe.done", exe=exe_path.name)
+            if verify_gog_setup:
+                msg = (tr("run_exe.gog_registered") if gog_registration(prefix_dir, game_exe) == "registered"
+                       else tr("run_exe.gog_not_verified"))
             win.status_label.setText(msg)
             if not win._closing_pending:
+                if refresh_version or verify_gog_setup:
+                    win._refresh_shortcuts(refresh_libraries=False)
                 QMessageBox.information(_dialog_parent(win), __app_name__, msg)
 
         def _err(err: str) -> None:
