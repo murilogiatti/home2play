@@ -1486,11 +1486,7 @@ def open_save_sync_dialog(
         devices = list(
             dict.fromkeys((h.device_label or "").strip() for h in item.heads if (h.device_label or "").strip())
         )
-        if devices:
-            return " / ".join(devices)
-        if item.source != "deckinstall":
-            return source_label(item.source)
-        return local_device or source_label(item.source)
+        return " / ".join(devices) if devices else "—"
 
     def _apply_plan_items(items: list[SyncPlanItem]) -> None:
         nonlocal plan_summary

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Folder-based save sync shows when a copy is ready in the folder, without claiming another device received it.
+
 ## 0.53.5
 
 - The Library no longer scans or shows installed game versions and build IDs. Proton versions and local patch diagnostics are unchanged.

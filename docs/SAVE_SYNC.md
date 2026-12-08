@@ -74,6 +74,8 @@ home2play reads and writes a folder it can access on each device. Syncthing can 
 3. Wait for your sync tool to deliver the entire folder, including the hidden marker and the revision ZIPs. On the next device, select its local copy of the folder in **Saves > Sync with a folder…**. Review the plan and click **Sync Now**. A **PULL** restores the shared version on this device.
 4. After playing, close the game and sync to the folder again. Let the file sync tool finish before you review or apply changes on the next device.
 
+**Copy ready in folder** means the local saves match the copy in the folder. The source column identifies who wrote the copy, not who received or applied it. If you only saved locally, the other device may still need to receive the folder and apply the copy.
+
 If a folder you used before is unavailable or loses its marker, check the mount or wait for the marker to arrive. home2play leaves the missing sync folder alone.
 
 ### Review conflicts and changes safely

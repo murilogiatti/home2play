@@ -548,3 +548,49 @@ def test_cover_grid_asks_for_a_full_row_of_covers(tmp_path: Path, monkeypatch) -
         assert 1.4 * row < grid.maximumHeight() - 2 * grid.frameWidth() < 1.7 * row  # a row and a half
     finally:
         win.close()
+
+
+def test_folder_sync_dialog_does_not_claim_another_device_synced(tmp_path: Path, monkeypatch) -> None:
+    from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QTableWidget
+
+    from home2play import save_sync_repo
+
+    win = _make_offscreen_window(tmp_path, monkeypatch)
+    prefix = tmp_path / "deck-prefix"
+    save = prefix / "drive_c/users/steamuser/Documents/NewGame/save.dat"
+    save.parent.mkdir(parents=True)
+    save.write_bytes(b"Only saved on the Deck")
+    folder = tmp_path / "deck-copy"
+    monkeypatch.setattr(save_sync_repo, "device_label", lambda: "Steam Deck")
+    assert save_sync.push_game_saves("New Game", prefix, folder) is not None
+    monkeypatch.setattr(save_sync_dialog, "collect_save_targets",
+                        lambda _win: [save_sync_dialog.SaveTarget("New Game", prefix, None, None, None)])
+    previous = i18n.get_language()
+    rendered = []
+
+    def inspect_dialog(dialog: QDialog) -> int:
+        table = dialog.findChild(QTableWidget)
+        assert table is not None
+        for _ in range(100):
+            if table.rowCount() and table.item(0, 3) is not None:
+                break
+            QTest.qWait(20)
+        assert table.rowCount() == 1
+        assert table.horizontalHeaderItem(1).text() == "Origem da cópia"
+        assert table.item(0, 1).text() == "Steam Deck"
+        assert table.item(0, 2).text() == "✓ Cópia pronta na pasta"
+        assert table.item(0, 3).text() == "Os saves deste aparelho correspondem à cópia da pasta."
+        assert any("não confirma se outro aparelho recebeu" in label.text() for label in dialog.findChildren(QLabel))
+        sync = next(b for b in dialog.findChildren(QPushButton) if b.text() == i18n.tr("save_sync.btn_sync_now"))
+        assert not sync.isEnabled()
+        rendered.append(True)
+        return 0
+
+    monkeypatch.setattr(QDialog, "exec", inspect_dialog)
+    try:
+        i18n.set_language("pt_BR")
+        save_sync_dialog.open_save_sync_dialog(win, folder_override=folder)
+        assert rendered == [True]
+    finally:
+        i18n.set_language(previous)
+        win.close()

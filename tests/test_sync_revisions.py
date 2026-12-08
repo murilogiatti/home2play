@@ -79,6 +79,36 @@ def _start_both(two: dict[str, Path]) -> None:
     assert _action(two["b"], two["b_root"]).action == "IN_SYNC"
 
 
+def test_folder_copy_ready_before_the_other_device_receives_or_applies(two: dict[str, Path]) -> None:
+    from home2play import i18n
+
+    _save(two["a"], b"new game on the Deck")
+    assert _action(two["a"], two["a_root"]).action == "PUSH"
+    assert push_game_saves(GAME, two["a"], two["a_root"]) is not None
+    two["b"].mkdir()
+    assert _action(two["b"], two["b_root"]).action == "NO_SAVES"
+
+    ready = _action(two["a"], two["a_root"])
+    assert ready.action == "IN_SYNC"
+    previous = i18n.get_language()
+    try:
+        i18n.set_language("pt_BR")
+        assert i18n.tr("save_sync.action_in_sync") == "✓ Cópia pronta na pasta"
+        assert ssd._localize_sync_reason(ready) == "Os saves deste aparelho correspondem à cópia da pasta."
+        assert "não confirma" in i18n.tr("save_sync.plan_safety")
+        assert "não foi verificado" in i18n.tr("save_sync.done", pushed=1, pulled=0)
+
+        _transport(two["a_root"], two["b_root"])
+        assert _action(two["b"], two["b_root"]).action == "PULL"
+        assert not (two["b"] / REL).exists()
+        pull_game_saves(GAME, two["b"], two["b_root"], snapshots_root=two["snaps"])
+        applied = _action(two["b"], two["b_root"])
+        assert applied.action == "IN_SYNC"
+        assert ssd._localize_sync_reason(applied) == ssd._localize_sync_reason(ready)
+    finally:
+        i18n.set_language(previous)
+
+
 def test_offline_edits_on_both_devices_keep_both_versions(two: dict[str, Path]) -> None:
     _start_both(two)
     _save(two["a"], b"A-offline")
