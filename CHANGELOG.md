@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.53.8
+
+- Save sync keeps recognising this device's previous syncs after its settings folder is lost (for example after "Remove everything"), instead of showing a false conflict. Another computer sharing the same microSD still never inherits them.
+- Folder sync says when the LAN copies hold a newer version than the folder it compares with, and the conflict window shows when this device's saves last changed and their size.
+- LAN sync no longer brings back old save versions that a device's cleanup removed.
+
 ## 0.53.7
 
 - Reviewing received saves keeps LAN/Tailscale sharing available. Closing the share promptly releases active connections; a refused connection shows how to reconnect.
