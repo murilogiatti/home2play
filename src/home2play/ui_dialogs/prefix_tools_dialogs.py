@@ -53,6 +53,7 @@ from ..runtime_manager import (
     winetricks_proton,
 )
 from ..standalone import StandaloneGame, list_standalone_games, update_standalone_launch_options
+from ..steam_patch import SteamPatchTarget
 from ..steam_vdf import ShortcutEntry, update_shortcut_launch_options
 from ..ui_cards import (
     ShownWhenEnabledButton,
@@ -90,8 +91,16 @@ def run_exe_in_prefix_dialog(
     if kind == "steam" and not win.paths:
         return
 
+    steam_target = None
     try:
-        prefix_dir, proton_dir = resolve_game_prefix(kind, obj, win.paths)
+        if kind == "steam" and win.paths is not None:
+            appid = getattr(obj, "appid_u32", obj)
+            if not isinstance(appid, int) or isinstance(appid, bool) or not (0 < appid <= 0xFFFFFFFF):
+                raise ValueError(tr("run_exe.steam_prefix_missing"))
+            steam_target = SteamPatchTarget(win.paths, appid, _resolve_game_exe_path(kind, obj))
+            prefix_dir, proton_dir = steam_target.prefix, None
+        else:
+            prefix_dir, proton_dir = resolve_game_prefix(kind, obj, win.paths)
     except Exception as exc:
         QMessageBox.critical(_dialog_parent(win), __app_name__, str(exc))
         return
@@ -105,7 +114,8 @@ def run_exe_in_prefix_dialog(
         if not exe_path_str or win._closing_pending:
             return
         if (
-            not get_umu_run_path().is_file()
+            steam_target is None
+            and not get_umu_run_path().is_file()
             and find_system_umu_run() is None
             and (win.paths is not None or getattr(win, "_steam_root_found", False))
         ):
@@ -119,7 +129,7 @@ def run_exe_in_prefix_dialog(
             if ans != QMessageBox.StandardButton.Yes:
                 return
         exe_path = Path(exe_path_str)
-        worker = RunExeInPrefixWorker(prefix_dir, exe_path, proton_dir=proton_dir)
+        worker = RunExeInPrefixWorker(prefix_dir, exe_path, proton_dir=proton_dir, steam_target=steam_target)
         win._track_worker(worker)
         worker.status.connect(win.status_label.setText)
 

@@ -52,6 +52,7 @@ from .scanner import (
     scan_all_games,
 )
 from .standalone import install_standalone_game
+from .steam_patch import SteamPatchTarget, run_steam_patch
 from .steam_paths import (
     SteamPaths,
     is_steam_running,
@@ -699,27 +700,30 @@ class RunExeInPrefixWorker(QThread):
         exe_path: Path,
         proton_dir: Path | None = None,
         allow_download: bool = True,
+        steam_target: SteamPatchTarget | None = None,
     ) -> None:
         super().__init__()
         self.prefix_dir = prefix_dir
         self.exe_path = exe_path
         self.proton_dir = proton_dir
         self.allow_download = allow_download
+        self.steam_target = steam_target
 
     def run(self) -> None:
         try:
             self.status.emit(tr("run_exe.running", exe=self.exe_path.name))
-            kwargs: dict[str, Any] = {
-                "proton_path": self.proton_dir,
-                "cancel_flag": self.isInterruptionRequested,
-            }
-            if not self.allow_download:
-                kwargs["allow_download"] = False
-            rc = run_exe_in_prefix(
-                self.exe_path,
-                self.prefix_dir,
-                **kwargs,
-            )
+            if self.steam_target is not None:
+                rc = run_steam_patch(
+                    self.steam_target, self.exe_path, cancel_flag=self.isInterruptionRequested,
+                )
+            else:
+                kwargs: dict[str, Any] = {
+                    "proton_path": self.proton_dir,
+                    "cancel_flag": self.isInterruptionRequested,
+                }
+                if not self.allow_download:
+                    kwargs["allow_download"] = False
+                rc = run_exe_in_prefix(self.exe_path, self.prefix_dir, **kwargs)
             if isinstance(rc, int) and rc != 0:
                 self.failed.emit(tr("run_exe.exit_code", name=self.exe_path.name, code=rc))
                 return
