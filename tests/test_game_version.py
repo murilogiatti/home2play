@@ -43,11 +43,11 @@ def test_gog_uses_current_info_and_never_guesses_from_setup_names(tmp_path: Path
     (game_dir / "setup_game_v9_(84042).exe").touch()
     assert installed_game_version(exe, {}, game_dir=game_dir) is None
     meta = game_dir / "goggame-12345.info"
-    meta.write_text(json.dumps({"gameId": "12345", "version": "1.2", "buildId": "58465618714994950"}))
+    meta.write_text(json.dumps({"gameId": "12345", "version": 1, "versionName": "1.2", "buildId": "58465618714994950"}))
     assert installed_game_version(exe, {}) == GameVersion("gog", "1.2", "58465618714994950")
-    meta.write_text(json.dumps({"gameId": "99999", "version": "2.1"}))
+    meta.write_text(json.dumps({"gameId": "99999", "versionName": "2.1"}))
     assert installed_game_version(exe, {}) is None
-    meta.write_text(json.dumps({"gameId": "12345", "version": "1.3.25"}))
+    meta.write_text(json.dumps({"gameId": "12345", "versionName": "1.3.25"}))
     assert installed_game_version(exe, {}) == GameVersion("gog", "1.3.25")
 
 
@@ -92,3 +92,81 @@ def test_library_details_and_tooltip_show_version_or_unknown_not_the_runner(tmp_
         _drain(win, app)
         win.close()
         app.processEvents()
+
+
+def make_pe_version(path: Path, product: str, version: str, file_version: str = "10.0.0.0") -> None:
+    """Small on-disk PE carrying a real RT_VERSION resource, not a mocked parser result."""
+    import struct
+
+    def block(key: str, value: str = "", *children: bytes) -> bytes:
+        def align(data: bytes) -> bytes:
+            return data + b"\0" * (-len(data) % 4)
+
+        name = key.encode("utf-16-le") + b"\0\0"
+        raw = (value + "\0").encode("utf-16-le") if value else b""
+        data = align(b"\0" * 6 + name) + align(raw) + b"".join(children)
+        return struct.pack("<HHH", len(data), len(raw) // 2, 1) + data[6:]
+
+    strings = block(
+        "VS_VERSION_INFO", "", block("StringFileInfo", "", block(
+            "040904b0", "", block("ProductName", product), block("ProductVersion", version),
+            block("FileVersion", file_version),
+        )),
+    )
+    img = bytearray(512 + 256 + len(strings))
+    img[:2] = b"MZ"
+    struct.pack_into("<I", img, 60, 64)
+    img[64:68] = b"PE\0\0"
+    struct.pack_into("<H", img, 70, 1)
+    struct.pack_into("<H", img, 84, 240)
+    struct.pack_into("<H", img, 88, 0x20B)
+    struct.pack_into("<I", img, 88 + 108, 16)
+    struct.pack_into("<II", img, 88 + 128, 0x1000, len(img) - 512)
+    struct.pack_into("<III", img, 88 + 240 + 12, 0x1000, len(img) - 512, 512)
+    for offset, key, pointer in ((0, 16, 0x80000020), (32, 1, 0x80000040), (64, 1033, 96)):
+        struct.pack_into("<HHII", img, 512 + offset + 12, 0, 1, key, pointer)
+    struct.pack_into("<II", img, 512 + 96, 0x1100, len(strings))
+    img[512 + 256:] = strings
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(img)
+
+
+def test_atomic_heart_layout_reads_game_resource_instead_of_bootstrap_or_file_version(tmp_path: Path) -> None:
+    root = tmp_path / "Atomic Heart"
+    exe = root / "AtomicHeart.exe"
+    make_pe_version(exe, "BootstrapPackagedGame", "4.27.2")
+    shipping = root / "AtomicHeart" / "Binaries" / "Win64" / "AtomicHeart-Win64-Shipping.exe"
+    make_pe_version(shipping, "Atomic Heart", "1.14.4.0")
+    assert installed_game_version(exe, {}, game_dir=root, display_name="Atomic Heart") == GameVersion(
+        "product", version="1.14.4.0",
+    )
+    assert installed_game_version(shipping, {}, game_dir=root) == GameVersion("product", version="1.14.4.0")
+    make_pe_version(shipping, "Unreal Engine", "4.27.2")
+    assert installed_game_version(exe, {}, game_dir=root, display_name="Atomic Heart") is None
+    make_pe_version(shipping, "Atomic Heart", "1.0.0.0")
+    assert installed_game_version(exe, {}, game_dir=root, display_name="Atomic Heart") is None
+    shipping.write_bytes(shipping.read_bytes()[:800])
+    assert installed_game_version(exe, {}, game_dir=root, display_name="Atomic Heart") is None
+
+
+def test_unreal_project_version_requires_its_config_section_not_engine_file(tmp_path: Path) -> None:
+    exe = tmp_path / "AtomicHeart.exe"
+    exe.touch()
+    folder = tmp_path / "AtomicHeart" / "Config"
+    folder.mkdir(parents=True)
+    settings = folder / "DefaultGame.ini"
+    settings.write_text('[Engine.Engine]\nProjectVersion=4.27.2\n')
+    assert installed_game_version(exe, {}, game_dir=tmp_path) is None
+    settings.write_text('[/Script/EngineSettings.GeneralProjectSettings]\nProjectVersion="1.3.5"\n')
+    assert installed_game_version(exe, {}, game_dir=tmp_path) == GameVersion("unreal", version="1.3.5")
+    settings.write_text(settings.read_text() + 'ProjectVersion=1.4.5\n')
+    assert installed_game_version(exe, {}, game_dir=tmp_path) is None
+
+
+def test_raw_build_without_product_version_is_not_a_library_label(tmp_path: Path) -> None:
+    exe = tmp_path / "game.exe"
+    exe.touch()
+    (tmp_path / "goggame-12345.info").write_text(json.dumps({"version": "1", "buildId": "58465618714994950"}))
+    game = ExternalLauncherGame("heroic", "Name", exe, tmp_path, None, "wine", installed_version="84042")
+    assert installed_game_version(exe, {}, game_dir=tmp_path) == GameVersion("gog", build="58465618714994950")
+    assert ("version", f"external:heroic:Name:{exe}") not in compute_library_runner_labels(None, [], [], [game])

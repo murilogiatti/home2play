@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Library prefers readable local game versions. It can use Unreal project metadata and matching Windows ProductVersion resources; raw build IDs and generic engine/runtime versions are not shown as game versions.
+
 ## 0.53.4
 
 - The selected Library game's details and tooltip show its local version or build and the source when it can be identified. The app never substitutes a runner version for the game's version.

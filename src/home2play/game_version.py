@@ -12,6 +12,7 @@ from pathlib import Path
 import vdf
 
 from .game_root import infer_game_root_from_exe
+from .pe_product_version import pe_product_versions
 
 _LIMIT = 128 * 1024
 _SAFE = re.compile(r"[\w .+()_-]{1,96}", re.ASCII)
@@ -98,16 +99,58 @@ def steam_builds(executables: Iterable[Path]) -> dict[tuple[Path, str], GameVers
     return {key: info for key, info in versions.items() if key not in ambiguous}
 
 
+_DOTTED = re.compile(r"(?<![0-9])([0-9]+(?:\.[0-9]+){1,4})(?![0-9])", re.ASCII)
+_GAME_INI = re.compile(r"^\s*ProjectVersion\s*=\s*(.*?)\s*$", re.IGNORECASE)
+_PROJECT = "/script/enginesettings.generalprojectsettings"
+_BOOTSTRAP_SUFFIX = re.compile(r"-(?:win64|win32|linux)-(?:shipping|test|development)$", re.IGNORECASE)
+
+
+def _human_version(raw: object, *, ignore_default: bool = False) -> str:
+    value = clean_version(raw)
+    match = _DOTTED.search(value)
+    if not match:
+        return ""
+    if ignore_default and match.group(1) in ("0.0", "0.0.0", "0.0.0.0", "1.0.0", "1.0.0.0"):
+        return ""
+    return value
+
+
+def _project_version(path: Path) -> str:
+    section = ""
+    versions = set()
+    for raw in _read(path).splitlines():
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip().lower()
+        elif section == _PROJECT and (match := _GAME_INI.fullmatch(line)):
+            if version := _human_version(match.group(1).strip('"'), ignore_default=True):
+                versions.add(version)
+    return versions.pop() if len(versions) == 1 else ""
+
+
+def _key(value: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", value.casefold())
+
+
+def _windows_version(exe: Path, display_name: str) -> str:
+    identities = {_key(_BOOTSTRAP_SUFFIX.sub("", exe.stem)), _key(display_name)} - {""}
+    versions = set()
+    for product, raw_version in pe_product_versions(exe):
+        # Reject generic engine/bootstrap names and versions of a different publisher product.
+        if _key(product) in identities and _key(product) not in ("unrealengine", "unity", "bootstrappackagedgame"):
+            if version := _human_version(raw_version, ignore_default=True):
+                versions.add(version)
+    return versions.pop() if len(versions) == 1 else ""
+
+
 def installed_game_version(
     exe: Path, steam: dict[tuple[Path, str], GameVersion], *, game_dir: Path | None = None,
-    launcher_version: str = "",
+    launcher_version: str = "", display_name: str = "",
 ) -> GameVersion | None:
     if not exe.is_absolute() or not exe.is_file():
         return None
     path = exe.resolve()
-    if (location := _steam_location(path)) and location in steam:
-        return steam[location]
-    if version := clean_version(launcher_version):
+    if version := _human_version(launcher_version):
         return GameVersion("heroic", version=version)
 
     # Prefer the explicit game directory when present. Fall back to a bounded root inference.
@@ -119,6 +162,9 @@ def installed_game_version(
             inferred = None
         if inferred and inferred not in candidates:
             candidates.append(inferred)
+    location = _steam_location(path)
+    fallback = steam.get(location) if location is not None else None
+    windows: set[str] = set()
     for root in candidates:
         if not path.is_relative_to(root):
             continue
@@ -129,14 +175,38 @@ def installed_game_version(
             data = _record(info_file)
             declared = data.get("gameId")
             if declared is None or str(declared) == product:
-                version = clean_version(data.get("version") or data.get("versionName"))
+                # Some releases use "version" for their numeric metadata schema.
+                version = _human_version(data.get("versionName")) or _human_version(data.get("gameVersion"))
                 raw_build = str(data.get("buildId", ""))
                 build = raw_build if (raw_build.isascii() and raw_build.isdigit()
                                       and 1 <= len(raw_build) <= 24 and int(raw_build) > 0) else ""
-                if version or build:
+                if version:
                     return GameVersion("gog", version=version, build=build)
+                if build:
+                    fallback = fallback or GameVersion("gog", build=build)
         script = _read(root / "game" / "options.rpy")
-        versions = {clean_version(match.group(1)) for match in _RENPY.finditer(script)} - {""}
+        versions = {_human_version(match.group(1)) for match in _RENPY.finditer(script)} - {""}
         if len(versions) == 1:
             return GameVersion("renpy", version=versions.pop())
-    return None
+        # Also look below the single project stem used by common Unreal packaged layouts.
+        stem = _BOOTSTRAP_SUFFIX.sub("", exe.stem)
+        project_roots = {root, root / stem}
+        for parent in path.parents:
+            if parent.name.lower() == "binaries" and parent.parent.is_relative_to(root):
+                project_roots.add(parent.parent)
+                break
+        project_versions = {_project_version(folder / "Config" / "DefaultGame.ini") for folder in project_roots} - {""}
+        if len(project_versions) == 1:
+            return GameVersion("unreal", version=project_versions.pop())
+        if len(project_versions) > 1:
+            return fallback
+        binaries = (root / stem / "Binaries" / "Win64", root / "Binaries" / "Win64")
+        for folder in binaries:
+            target = folder / f"{stem}-Win64-Shipping.exe"
+            if target != path and (version := _windows_version(target, display_name or stem)):
+                windows.add(version)
+    if len(windows) == 1:  # Prefer the actual packaged game, not the bootstrap executable.
+        return GameVersion("product", version=windows.pop())
+    if not windows and (version := _windows_version(path, display_name)):
+        return GameVersion("product", version=version)
+    return fallback

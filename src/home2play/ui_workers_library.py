@@ -140,20 +140,22 @@ def compute_library_runner_labels(
         + [ext.exe_path for ext in external_games]
     )
 
-    def _version_text(key: str, exe: Path, root: Path | None = None, launcher_version: str = "") -> None:
+    def _version_text(
+        key: str, exe: Path, root: Path | None = None, launcher_version: str = "", *, title: str = "",
+    ) -> None:
         try:
-            found = installed_game_version(exe, steam_versions, game_dir=root, launcher_version=launcher_version)
+            found = installed_game_version(
+                exe, steam_versions, game_dir=root, launcher_version=launcher_version, display_name=title,
+            )
         except (OSError, ValueError, RuntimeError):
             return
-        if found is None:
+        if found is None or not found.version:
             return
-        parts = []
-        if found.version:
-            parts.append(tr("library.game_version", value=found.version))
-        if found.build:
-            parts.append(tr("library.game_build", value=found.build))
-        source = {"steam": "Steam", "gog": "GOG", "heroic": "Heroic / Epic", "renpy": "Ren'Py"}[found.source]
-        labels[("version", key)] = f"{' · '.join(parts)} ({source})"
+        source = {
+            "gog": "GOG", "heroic": "Heroic / Epic", "renpy": "Ren'Py",
+            "unreal": tr("library.game_version_project"), "product": tr("library.game_version_executable"),
+        }[found.source]
+        labels[("version", key)] = f"{tr('library.game_version', value=found.version)} ({source})"
 
 
     def _opti_tag(exe_path: Path) -> str:
@@ -180,7 +182,7 @@ def compute_library_runner_labels(
         problem = exe_problem(Path(exe_clean)) if exe_clean else "exe_missing"
         if exe_clean and not problem:
             runner += _opti_tag(Path(exe_clean))
-            _version_text(f"steam:{entry.appid_u32}", Path(exe_clean))
+            _version_text(f"steam:{entry.appid_u32}", Path(exe_clean), title=entry.app_name)
         if not problem and compat_tool_problem(tool, steam_root):
             problem = "proton_missing"
         labels[("steam", str(entry.appid_u32))] = runner
@@ -190,14 +192,14 @@ def compute_library_runner_labels(
     for game in standalone_games:
         runner = (game.proton_name or default_lbl) + _opti_tag(game.exe_path)
         labels[("standalone", str(game.game_dir))] = runner
-        _version_text(f"standalone:{game.game_dir}", game.exe_path, game.game_dir)
+        _version_text(f"standalone:{game.game_dir}", game.exe_path, game.game_dir, title=game.name)
         if problem := exe_problem(game.exe_path):
             labels[("problem", f"standalone:{game.game_dir}")] = problem
 
     for ext in external_games:
         runner = native_lbl if ext.runner == "linux" else (ext.runner or default_lbl)
         key = f"{ext.source}:{ext.name}:{ext.exe_path}"
-        _version_text(f"external:{key}", ext.exe_path, ext.game_dir, ext.installed_version)
+        _version_text(f"external:{key}", ext.exe_path, ext.game_dir, ext.installed_version, title=ext.name)
         if ext.runner != "linux":
             runner += _opti_tag(ext.exe_path)
         labels[("external", f"{ext.source}:{ext.name}:{ext.exe_path}")] = runner
