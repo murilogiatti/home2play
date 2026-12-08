@@ -24,6 +24,7 @@ from home2play import (  # noqa: E402
     play_monitor,
     runtime_manager,
     save_sources,
+    save_sync_repo,
     scanner,
     standalone,
     steam_paths,
@@ -82,6 +83,8 @@ def _isolated_libraries(tmp_path_factory: pytest.TempPathFactory, monkeypatch: p
     )
     # Other launchers (Hydra, UMU, Nexus) are looked up in an empty home, never the real one.
     monkeypatch.setattr(save_sources, "default_home", lambda: base / "home")
+    # The host's machine-id must not tie tests to this computer (ids stay random, no machine tag).
+    monkeypatch.setattr(save_sync_repo, "_MACHINE_ID_FILES", ())
     # Never read or write the real saved Steam edit queue.
     monkeypatch.setattr(vdf_queue, "default_queue_file", lambda: base / "data" / "vdf_queue.json")
     monkeypatch.setattr(external_actions, "_PRESETS_FALLBACK_FILE", base / "data" / "launch_presets.json")

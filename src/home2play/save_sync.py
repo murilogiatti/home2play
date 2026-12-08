@@ -13,7 +13,7 @@ import time
 import zipfile
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import save_sync_repo as repo
@@ -115,6 +115,8 @@ class SyncPlanItem:
     waiting: int = 0  # revision files still arriving or damaged (never used)
     reason_code: str = ""
     reason_params: tuple[tuple[str, str], ...] = ()
+    local_digest: str = ""  # this device's saves now ("" when not compared)
+    newer_elsewhere: repo.Revision | None = None  # a newer version in another sync folder (LAN copies)
 
 
 @dataclass(frozen=True)
@@ -1327,14 +1329,25 @@ def _sync_base_entry(data: dict[str, object], sync_root: Path, slug: str) -> obj
         if isinstance(mirror, dict) and isinstance(legacy, dict) and legacy != mirror:
             return legacy
         return scoped
-    has_other_device = any(
-        isinstance(k, str)
-        and k.startswith("v2|")
-        and k.endswith(f"|{root_token}|{slug}")
-        and k != scoped_key
-        for k in data
-    )
-    return None if has_other_device else legacy
+    others = [
+        v for k, v in data.items()
+        if isinstance(k, str) and k.startswith("v2|") and k.endswith(f"|{root_token}|{slug}") and k != scoped_key
+    ]
+    if not others:
+        return legacy
+    # Another id recorded on this same computer (its id was lost: "Remove everything", a cleaned
+    # home): that base is this device's. A different computer on a shared microSD never matches
+    # (machine-ids are unique per OS install; a cloned install with a copied one is misconfigured).
+    tag = repo.machine_tag()
+    mine = [v for v in others if tag and isinstance(v, dict) and v.get("machine") == tag]
+    if not mine:
+        return None
+
+    def _recorded_at(entry: dict[str, object]) -> float:
+        at = entry.get("at")
+        return float(at) if isinstance(at, (int, float)) else 0.0
+
+    return max(mine, key=_recorded_at)
 
 
 def _read_sync_base_pair(prefix_dir: Path, sync_root: Path, slug: str) -> tuple[str, str]:
@@ -1522,10 +1535,10 @@ def _record_sync_base(
                 except ValueError:
                     data = {}
             legacy_entry = {"remote": digest, "local": local_digest or digest, "rev": rev_id}
-            data[_sync_base_scoped_key(sync_root, slug)] = {
-                **legacy_entry,
-                "legacy_mirror": legacy_entry,
-            }
+            scoped: dict[str, object] = {**legacy_entry, "legacy_mirror": legacy_entry, "at": time.time()}
+            if tag := repo.machine_tag():
+                scoped["machine"] = tag
+            data[_sync_base_scoped_key(sync_root, slug)] = scoped
             data[_sync_base_key(sync_root, slug)] = legacy_entry
             atomic_write_bytes(state_path, json.dumps(data, indent=2).encode("utf-8"))
     except OSError:
@@ -2275,10 +2288,52 @@ def plan_sync_all(
                 reason=reason,
                 reason_code=reason_code,
                 reason_params=reason_params,
+                local_digest=local_fp.digest if local_fp is not None and has_local else "",
                 **common,  # type: ignore[arg-type]
             )
         )
     return plan
+
+
+def mark_newer_elsewhere(
+    plan: Sequence[SyncPlanItem], sync_root: Path, other_root: Path,
+) -> list[SyncPlanItem]:
+    """Note each game whose copy in other_root (the LAN copies) is newer than every version the
+    plan compared with and differs from this device's saves: the compared folder is behind."""
+    try:
+        if sync_root.resolve() == other_root.resolve() or not (other_root / repo.ROOT_MARKER).is_file():
+            return list(plan)
+        repo.open_sync_root(other_root, initialize=False)
+    except (OSError, repo.SyncFolderUnavailable):
+        return list(plan)
+    out: list[SyncPlanItem] = []
+    for item in plan:
+        newer = _newer_head_in(item, other_root) if item.action != "UNAVAILABLE" else None
+        out.append(replace(item, newer_elsewhere=newer) if newer is not None else item)
+    return out
+
+
+def _newer_head_in(item: SyncPlanItem, other_root: Path) -> repo.Revision | None:
+    _slug, folder, linked_save_id = _game_sync_folder(other_root, item.game_name, item.prefix_dir, item.game_dir)
+    if folder.is_symlink() or not folder.is_dir():
+        return None
+    heads = [h for h in repo.scan_game_folder(folder).distinct_heads() if not h.pruned and h.file_count > 0]
+    if not heads or _identity_problem(heads, linked_save_id, item.steam_appid):
+        return None
+    compared_at = max((h.created_at for h in item.heads), default=0.0)
+    compared = {h.content_digest for h in item.heads}
+    newer = [h for h in heads if h.created_at > compared_at and h.content_digest not in compared]
+    if not newer:
+        return None
+    local = item.local_digest
+    if not local:
+        fp = compute_prefix_saves_fingerprint(
+            item.prefix_dir, game_name=item.game_name, game_dir=item.game_dir,
+            steam_appid=item.steam_appid, extra_dirs=item.extra_dirs,
+        )
+        local = fp.digest if fp.file_count else ""
+    newer = [h for h in newer if h.content_digest != local]
+    return newer[-1] if newer else None  # distinct_heads() is oldest first
 
 
 @dataclass(frozen=True)

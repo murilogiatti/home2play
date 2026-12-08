@@ -55,6 +55,7 @@ from ..save_sync import (
     auto_snapshot,
     list_save_archives,
     list_unlinked_sync_copies,
+    mark_newer_elsewhere,
     newest_save_mtime,
     plan_sync_all,
     preview_sync_operation,
@@ -1249,7 +1250,29 @@ def _localize_sync_reason(
     return text
 
 
-def _ask_conflict_choice(parent: QWidget, item: SyncPlanItem) -> str:
+def _newer_elsewhere_note(item: SyncPlanItem) -> str:
+    """The LAN copies hold a newer version than the folder this plan compared with."""
+    head = item.newer_elsewhere
+    if head is None:
+        return ""
+    return tr(
+        "save_sync.reason_newer_in_lan", device=head.device_label or "?", date=_format_version_date(head.created_at),
+    )
+
+
+def _local_saves_line(item: SyncPlanItem) -> str:
+    """When this device's saves last changed and how big they are, to weigh against the shared ones."""
+    newest = newest_save_mtime(item.prefix_dir, item.game_name, item.game_dir, item.steam_appid, item.extra_dirs)
+    size, files = saves_size(
+        item.prefix_dir, item.extra_dirs, game_name=item.game_name, game_dir=item.game_dir,
+        steam_appid=item.steam_appid,
+    )
+    return tr(
+        "save_sync.local_version_line", date=_format_version_date(newest), size=format_size_bytes(size), files=files,
+    )
+
+
+def _ask_conflict_choice(parent: QWidget, item: SyncPlanItem, local_line: str = "") -> str:
     """Show a vertical conflict-resolution dialog so long device labels never clip inside buttons.
 
     Returns ``"PUSH_RESOLVE"``, ``"PULL:<rev_id>"``, or ``""`` when skipped/cancelled.
@@ -1268,6 +1291,10 @@ def _ask_conflict_choice(parent: QWidget, item: SyncPlanItem) -> str:
     prompt = QLabel(tr("save_sync.conflict_prompt", name=item.game_name, reason=_localize_sync_reason(item)))
     prompt.setWordWrap(True)
     lay.addWidget(prompt)
+    if item.newer_elsewhere is not None:
+        newer = QLabel(_newer_elsewhere_note(item))
+        newer.setWordWrap(True)
+        lay.addWidget(newer)
 
     choose_lbl = QLabel(tr("save_sync.conflict_choose"))
     choose_lbl.setObjectName("MutedText")
@@ -1302,6 +1329,11 @@ def _ask_conflict_choice(parent: QWidget, item: SyncPlanItem) -> str:
     btn_push = QPushButton(tr("save_sync.conflict_keep_local"))
     btn_push.clicked.connect(lambda _checked=False: _pick("PUSH_RESOLVE"))
     lay.addWidget(btn_push)
+    local_detail = QLabel(local_line or _local_saves_line(item))
+    local_detail.setObjectName("MutedText")
+    local_detail.setWordWrap(True)
+    local_detail.setContentsMargins(12, 0, 0, 4)
+    lay.addWidget(local_detail)
 
     lay.addStretch(1)
     foot = QHBoxLayout()
@@ -1446,6 +1478,7 @@ def open_save_sync_dialog(
     current_plan: list[SyncPlanItem] = []
     planned_root: Path | None = None
     plan_summary = ""
+    local_lines: dict[tuple[str, str], str] = {}  # conflicts: this device's saves, read off the UI thread
 
     def _collect_games_for_sync() -> list[SyncGameTarget]:
         return [
@@ -1469,7 +1502,7 @@ def open_save_sync_dialog(
     plan_req = {"id": 0}
 
     class _PlanSyncWorker(QThread):
-        ready = Signal(int, list, list)
+        ready = Signal(int, list, list, dict)
         failed = Signal(int, str)
 
         def __init__(
@@ -1487,9 +1520,16 @@ def open_save_sync_dialog(
                 items = plan_sync_all(self._games, self._sync_root)
                 if self.isInterruptionRequested():
                     return
+                items = mark_newer_elsewhere(items, self._sync_root, saves_dir() / "lan_sync_replica")
+                if self.isInterruptionRequested():
+                    return
                 copies = list_unlinked_sync_copies(self._sync_root, items)
+                lines = {
+                    (item.slug, str(item.prefix_dir)): _local_saves_line(item)
+                    for item in items if item.action == "CONFLICT"
+                }
                 if not self.isInterruptionRequested():
-                    self.ready.emit(self._req_id, items, copies)
+                    self.ready.emit(self._req_id, items, copies, lines)
             except Exception as exc:
                 self.failed.emit(self._req_id, _format_worker_error(exc))
 
@@ -1541,6 +1581,8 @@ def open_save_sync_dialog(
                 order = action_order.get(item.action, len(action_order))
                 action = action_labels.get(item.action, "")
                 localized_reason = _localize_sync_reason(item)
+                if item.newer_elsewhere is not None:
+                    localized_reason += " " + _newer_elsewhere_note(item)
             plan_list.setItem(row, 2, _SortableTableItem(action, sort_key=order))
             reason = QTableWidgetItem(localized_reason)
             reason.setToolTip(localized_reason)
@@ -1567,10 +1609,14 @@ def open_save_sync_dialog(
         worker = _PlanSyncWorker(req_id, games, sync_root)
         win._track_worker(worker)
 
-        def _on_plan_ready(r_id: int, items: list[SyncPlanItem], copies: list[StoredSyncCopy]) -> None:
+        def _on_plan_ready(
+            r_id: int, items: list[SyncPlanItem], copies: list[StoredSyncCopy], lines: dict[tuple[str, str], str],
+        ) -> None:
             nonlocal planned_root
             if not dlg_alive["open"] or win._closing_pending or syncing["active"] or r_id != plan_req["id"]:
                 return
+            local_lines.clear()
+            local_lines.update(lines)
             btn_refresh.setEnabled(True)
             planned_root = sync_root
             _apply_plan_items(items, copies)
@@ -1719,7 +1765,7 @@ def open_save_sync_dialog(
             if item.action in ("PUSH", "PULL"):
                 ops.append((item, item.action))
             elif item.action == "CONFLICT":
-                choice = _ask_conflict_choice(dlg, item)
+                choice = _ask_conflict_choice(dlg, item, local_lines.get((item.slug, str(item.prefix_dir)), ""))
                 if choice:
                     ops.append((item, choice))
 

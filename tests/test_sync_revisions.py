@@ -1057,3 +1057,119 @@ def test_damaged_revision_warning_is_translated_with_plan_reason(two: dict[str, 
     reason = ssd._localize_sync_reason(item)
     assert reason.endswith(note) and reason.count(note) == 1
     assert ssd._localize_sync_reason(item.reason, item.reason_code, item.reason_params) == reason
+
+
+def _machine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, machine_id: str) -> None:
+    path = tmp_path / f"machine-id-{machine_id[:4]}"
+    path.write_text(machine_id + "\n")
+    monkeypatch.setattr(save_sync_repo, "_MACHINE_ID_FILES", (path,))
+
+
+def test_device_id_comes_back_after_the_state_folder_is_lost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _machine(monkeypatch, tmp_path, "1" * 32)
+    first = save_sync_repo.device_id()
+    (save_sync_repo._state_dir() / "device_id").unlink()  # "Remove everything", a cleaned home...
+    assert save_sync_repo.device_id() == first
+    assert "1" * 32 not in first  # the machine-id itself is never used as is
+    _machine(monkeypatch, tmp_path, "2" * 32)
+    assert save_sync_repo.device_id() == first  # an id already saved is kept
+    (save_sync_repo._state_dir() / "device_id").unlink()
+    assert save_sync_repo.device_id() != first  # another computer gets another id
+
+
+def test_device_id_is_random_without_a_machine_id(tmp_path: Path) -> None:
+    first = save_sync_repo.device_id()
+    (save_sync_repo._state_dir() / "device_id").unlink()
+    assert save_sync_repo.device_id() != first
+
+
+def test_base_recorded_under_a_lost_device_id_is_still_this_computers(
+    two: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reported case: the id changed, so a folder this device pushed to read as a conflict."""
+    _machine(monkeypatch, tmp_path, "a" * 32)
+    with mock.patch.object(save_sync, "_device_scope_id", return_value="old-id"):
+        _save(two["a"], b"v1")
+        assert push_game_saves(GAME, two["a"], two["a_root"]) is not None
+    _save(two["a"], b"v2 played later")
+    with mock.patch.object(save_sync, "_device_scope_id", return_value="new-id"):
+        item = _action(two["a"], two["a_root"])
+        assert (item.action, item.reason_code) == ("PUSH", "local_changed")
+        # another computer mounting the same prefix still does not inherit this base
+        _machine(monkeypatch, tmp_path, "b" * 32)
+        assert _action(two["a"], two["a_root"]).reason_code == "no_base"
+
+
+def test_old_bases_without_a_machine_tag_are_not_adopted(
+    two: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with mock.patch.object(save_sync, "_device_scope_id", return_value="old-id"):
+        _save(two["a"], b"v1")
+        assert push_game_saves(GAME, two["a"], two["a_root"]) is not None  # no machine-id: no tag
+    _machine(monkeypatch, tmp_path, "a" * 32)
+    _save(two["a"], b"v2")
+    with mock.patch.object(save_sync, "_device_scope_id", return_value="new-id"):
+        assert _action(two["a"], two["a_root"]).reason_code == "no_base"
+
+
+def test_newer_version_in_the_lan_copies_is_pointed_out(two: dict[str, Path], tmp_path: Path) -> None:
+    """The folder compared with is behind the LAN copies: say so instead of offering only the old one."""
+    folder, lan = two["a_root"], tmp_path / "lan"
+    lan.mkdir()
+    _save(two["a"], b"v1")
+    assert push_game_saves(GAME, two["a"], folder) is not None
+    with mock.patch.object(time, "time", return_value=time.time() + 60):
+        _save(two["b"], b"v2 from the other device")
+        assert push_game_saves(GAME, two["b"], lan) is not None
+
+    plan = save_sync.mark_newer_elsewhere(plan_sync_all([(GAME, two["a"])], folder), folder, lan)
+    assert plan[0].newer_elsewhere is not None
+    note = ssd._newer_elsewhere_note(plan[0])
+    assert "Sync on LAN" in note
+
+    _save(two["a"], b"v2 from the other device")  # once applied here, nothing to point out
+    plan = save_sync.mark_newer_elsewhere(plan_sync_all([(GAME, two["a"])], folder), folder, lan)
+    assert plan[0].newer_elsewhere is None
+    plan = save_sync.mark_newer_elsewhere(plan_sync_all([(GAME, two["a"])], lan), lan, lan)  # same folder
+    assert plan[0].newer_elsewhere is None
+    assert "This device" in ssd._local_saves_line(plan[0])
+
+
+def test_newest_base_of_this_computer_wins_after_several_lost_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _machine(monkeypatch, tmp_path, "a" * 32)
+    pfx, root = tmp_path / "pfx", tmp_path / "sync"
+    pfx.mkdir()
+    root.mkdir()
+    for device, rev, at in (("id-2", "rev-new", 200.0), ("id-1", "rev-old", 100.0)):
+        with mock.patch.object(save_sync, "_device_scope_id", return_value=device), \
+                mock.patch.object(save_sync.time, "time", return_value=at):
+            save_sync._record_sync_base(pfx, root, GAME, "d", rev_id=rev)
+    with mock.patch.object(save_sync, "_device_scope_id", return_value="id-3"):
+        assert save_sync._read_sync_base_rev(pfx, root, GAME) == "rev-new"
+
+
+def test_newer_lan_version_still_pointed_out_when_another_lan_one_matches_here(
+    two: dict[str, Path], tmp_path: Path,
+) -> None:
+    folder, lan, lan_c = two["a_root"], tmp_path / "lan", tmp_path / "lan_c"
+    lan.mkdir()
+    lan_c.mkdir()
+    dev_c = tmp_path / "dev_c"
+    _save(two["a"], b"v1")
+    assert push_game_saves(GAME, two["a"], folder) is not None
+    now = time.time()
+    with mock.patch.object(time, "time", return_value=now + 60):
+        _save(two["b"], b"v2 from B")
+        assert push_game_saves(GAME, two["b"], lan) is not None
+    with mock.patch.object(time, "time", return_value=now + 120):
+        _save(dev_c, b"v3 from C")
+        assert push_game_saves(GAME, dev_c, lan_c) is not None
+    _transport(lan_c, lan)  # two offline branches in the LAN copies
+    _save(two["a"], b"v3 from C")  # this device already has the newest one
+    plan = save_sync.mark_newer_elsewhere(plan_sync_all([(GAME, two["a"])], folder), folder, lan)
+    newer = plan[0].newer_elsewhere
+    assert newer is not None and newer.content_digest != plan[0].local_digest

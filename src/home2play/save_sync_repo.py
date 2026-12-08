@@ -130,8 +130,35 @@ def _state_dir() -> Path:
     return state_dir()
 
 
+_MACHINE_ID_FILES = (Path("/etc/machine-id"), Path("/var/lib/dbus/machine-id"))
+
+
+def _machine_hash(purpose: str) -> str:
+    """An app-specific one-way hash of the OS install's machine-id and this user ("" without one).
+
+    The machine-id itself never leaves this computer (like systemd's app-specific ids); the user
+    id keeps two accounts on one computer apart."""
+    for path in _MACHINE_ID_FILES:
+        try:
+            with path.open("rb") as fh:
+                raw = fh.read(64).decode("ascii").strip()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if len(raw) == 32 and all(c in "0123456789abcdef" for c in raw) and raw.strip("0"):
+            return hashlib.sha256(f"home2play:{purpose}:{raw}:{os.getuid()}".encode()).hexdigest()[:32]
+    return ""
+
+
+def machine_tag() -> str:
+    """Tells this computer apart from another one that mounts the same prefix (microSD)."""
+    return _machine_hash("sync-base")
+
+
 def device_id() -> str:
-    """A random id for this device (no personal data), created once."""
+    """An id for this device (no personal data), created once.
+
+    A new one comes from the machine-id, so losing the state folder ("Remove everything", a
+    cleaned home) gives the same id back and this device keeps its sync history."""
     path = _state_dir() / "device_id"
     try:
         value = path.read_text(encoding="utf-8").strip()
@@ -139,7 +166,7 @@ def device_id() -> str:
             return value
     except OSError:
         pass
-    value = uuid.uuid4().hex
+    value = _machine_hash("device") or uuid.uuid4().hex
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_bytes(path, value.encode())

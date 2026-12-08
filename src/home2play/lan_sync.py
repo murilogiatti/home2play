@@ -430,8 +430,13 @@ def _check_revision_zip(source: BinaryIO) -> None:
 
 
 
-def list_repo_revisions(repo_root: Path) -> dict[str, list[str]]:
-    """List {game_slug: [rev_id, ...]} for valid revision ZIPs in repo_root."""
+def list_repo_pruned(repo_root: Path) -> dict[str, list[str]]:
+    """Revisions this replica's cleanup removed: never fetched or accepted again."""
+    return list_repo_revisions(repo_root, save_sync_repo.PRUNED_SUFFIX)
+
+
+def list_repo_revisions(repo_root: Path, suffix: str = ".zip") -> dict[str, list[str]]:
+    """List {game_slug: [rev_id, ...]} for valid revision ZIPs (or other files by suffix) in repo_root."""
     out: dict[str, list[str]] = {}
     if not repo_root.is_dir() or repo_root.is_symlink():
         return out
@@ -442,9 +447,9 @@ def list_repo_revisions(repo_root: Path) -> dict[str, list[str]]:
         if revs_dir.is_symlink() or not revs_dir.is_dir():
             continue
         revs = sorted(
-            p.stem
-            for p in revs_dir.glob("*.zip")
-            if not p.is_symlink() and p.is_file() and is_safe_id(p.stem)
+            p.name[: -len(suffix)]
+            for p in revs_dir.glob(f"*{suffix}")
+            if not p.is_symlink() and p.is_file() and is_safe_id(p.name[: -len(suffix)])
         )
         if revs:
             out[game_dir.name] = revs
@@ -556,8 +561,9 @@ def _receive_revision(
     target: Path, length: int, declared_sha: str, read_chunk: Callable[[int], bytes],
     *, ready: Callable[[], None] | None = None,
 ) -> bool:
-    if target.exists():
-        return False
+    pruned = target.with_name(target.name[: -len(".zip")] + save_sync_repo.PRUNED_SUFFIX)
+    if target.exists() or pruned.exists():
+        return False  # already here, or cleaned up here: a peer must not bring it back
     revs_dir = target.parent
     if _free_disk_bytes(revs_dir) < length + MIN_FREE_DISK_BYTES:
         raise _RevisionError("disk_full")
@@ -578,6 +584,8 @@ def _receive_revision(
             stream.flush()
             _check_revision_zip(stream)
             os.fsync(stream.fileno())
+        if pruned.exists():
+            return False  # cleaned up here while it was arriving
         return _atomic_write_rev(tmp_path, target, new_dir=new_dir)
     finally:
         tmp_path.unlink(missing_ok=True)
@@ -1464,6 +1472,7 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
                 **revs,
                 "_running": {"slugs": [s for s in running if is_safe_id(s)]},
                 "_names": names,
+                "_pruned": list_repo_pruned(self.server.repo_root),
             }).encode("utf-8")
             self.server.record_activity(
                 state="syncing", peer_device=self._peer_name, peer_id=self._peer_quota_key,
@@ -2260,6 +2269,13 @@ def _run_sync_with_peer(
 
     local_repo_root.mkdir(parents=True, exist_ok=True)
     local_revs = list_repo_revisions(local_repo_root)
+    local_pruned = list_repo_pruned(local_repo_root)
+    raw_pruned = raw_revs.get("_pruned")
+    remote_pruned: dict[str, list[str]] = {
+        g: [r for r in rlist if isinstance(r, str)]
+        for g, rlist in raw_pruned.items()
+        if isinstance(g, str) and isinstance(rlist, list)
+    } if isinstance(raw_pruned, dict) else {}
 
     pulled = 0
     pushed = 0
@@ -2270,7 +2286,7 @@ def _run_sync_with_peer(
     for game, revs in remote_revs.items():
         if not is_safe_id(game):
             continue
-        have = set(local_revs.get(game, []))
+        have = set(local_revs.get(game, [])) | set(local_pruned.get(game, []))
         for rev_id in revs:
             if not is_safe_id(rev_id) or rev_id in have:
                 continue
@@ -2309,7 +2325,7 @@ def _run_sync_with_peer(
     for game, revs in local_revs.items():
         if not is_safe_id(game):
             continue
-        remote_have = set(remote_revs.get(game, []))
+        remote_have = set(remote_revs.get(game, [])) | set(remote_pruned.get(game, []))
         for rev_id in revs:
             if not is_safe_id(rev_id) or rev_id in remote_have:
                 continue

@@ -2199,3 +2199,37 @@ def test_lan_copies_backups_for_games_absent_on_the_other_device(tmp_path: Path)
     assert (left / dell_copy.relative_to(right)).read_bytes() == dell_copy.read_bytes()
     assert (right / deck_copy.relative_to(left)).read_bytes() == deck_copy.read_bytes()
     assert not list(tmp_path.rglob("drive_c"))
+
+
+def test_revision_pruned_on_either_side_is_never_brought_back(tmp_path: Path) -> None:
+    """A revision one replica's cleanup removed (only its .pruned.json is left) is not sent again."""
+    repo_pc, repo_deck = tmp_path / "pc", tmp_path / "deck"
+    _make_rev(repo_pc, "game", "rev-old", b"old-save")  # the PC still has the ZIP
+    _make_rev(repo_pc, "game", "rev-pc-new", b"pc-new")
+    _make_rev(repo_deck, "game", "rev-deck-only", b"deck-zip")
+    (repo_deck / "game" / "revs" / "rev-old.pruned.json").write_text("{}")  # the Deck cleaned it up
+    (repo_pc / "game" / "revs" / "rev-deck-only.pruned.json").write_text("{}")  # and the PC this one
+
+    t_pc, t_deck = tmp_path / "t_pc.json", tmp_path / "t_deck.json"
+    for server_repo, client_repo in ((repo_pc, repo_deck), (repo_deck, repo_pc)):  # either side serving
+        with lan_sync.LanSyncServer(server_repo, "srv", bind_host="127.0.0.1", port=0, trusted_path=t_pc) as srv:
+            peer_id = _pair(srv, t_deck)
+            lan_sync.sync_with_peer(peer_id, client_repo, trusted_path=t_deck)
+        t_pc.unlink()
+        t_deck.unlink()
+
+    assert not (repo_deck / "game" / "revs" / "rev-old.zip").exists()
+    assert not (repo_pc / "game" / "revs" / "rev-deck-only.zip").exists()
+    assert (repo_deck / "game" / "revs" / "rev-pc-new.zip").is_file()  # the rest still flows
+    assert lan_sync.list_repo_pruned(repo_deck) == {"game": ["rev-old"]}
+
+
+def test_receiver_refuses_a_revision_it_pruned(tmp_path: Path) -> None:
+    revs = tmp_path / "game" / "revs"
+    revs.mkdir(parents=True)
+    (revs / "rev-1.pruned.json").write_text("{}")
+    called = []
+    assert not lan_sync._receive_revision(
+        revs / "rev-1.zip", 10, "0" * 64, lambda n: called.append(n) or b"x" * n,
+    )
+    assert not called and not (revs / "rev-1.zip").exists()

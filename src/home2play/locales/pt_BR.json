@@ -1310,6 +1310,8 @@
   "save_sync.reason_identity_save_id": "Os saves compartilhados pertencem a outro histórico de saves (outro jogo com o mesmo nome?)",
   "save_sync.reason_identity_appid": "Os saves compartilhados foram feitos para o AppID {appids} da Steam, não para {steam_appid}",
   "save_sync.reason_sync_root_unavailable": "Pasta de sincronização indisponível: {detail}",
+  "save_sync.reason_newer_in_lan": "Há uma versão mais nova nas cópias da rede local ({device}, {date}): use “Sincronizar na rede local” para trazê-la.",
+  "save_sync.local_version_line": "• Este aparelho: alterados em {date}, {size}, {files} arquivo(s)",
   "save_sync.reason_waiting_note": "({count} arquivo(s) compartilhado(s) ainda chegando ou danificado(s); não usado(s))",
   "ntsync.failed": "Não foi possível ativar o NTSync: {err}",
   "library.problem_exe_missing": "O arquivo do jogo não está mais lá. Ele pode ter sido movido ou apagado.",

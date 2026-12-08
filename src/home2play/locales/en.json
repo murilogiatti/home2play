@@ -1310,6 +1310,8 @@
   "save_sync.reason_identity_save_id": "The shared saves belong to a different save history (another game with the same name?)",
   "save_sync.reason_identity_appid": "The shared saves were made for Steam AppID {appids}, not {steam_appid}",
   "save_sync.reason_sync_root_unavailable": "Sync folder unavailable: {detail}",
+  "save_sync.reason_newer_in_lan": "A newer version is in the LAN copies ({device}, {date}): use “Sync on LAN” to bring it here.",
+  "save_sync.local_version_line": "• This device: changed {date}, {size}, {files} file(s)",
   "save_sync.reason_waiting_note": "({count} shared file(s) still arriving or damaged; not used)",
   "ntsync.failed": "Could not enable NTSync: {err}",
   "library.problem_exe_missing": "The game file is no longer there. It may have been moved or deleted.",
