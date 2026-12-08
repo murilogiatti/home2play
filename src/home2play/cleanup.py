@@ -10,7 +10,9 @@ from __future__ import annotations
 import logging
 import os
 import re
+import stat
 import threading
+import time
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -64,6 +66,7 @@ class CleanupCandidate:
     game_hint: str = ""
     group: str = ""
     review_only: bool = False
+    idle_prefix: Path | None = None
 
 
 GROUP_ORDER = ("games", "runtimes", "launchers", "system")
@@ -946,6 +949,85 @@ def _find_old_app_logs(ctx: _ScanContext) -> Iterator[_Found]:
             yield _plain("App Logs", name, entry, sz), None
 
 
+def _idle_managed_games(ctx: _ScanContext) -> Iterator[StandaloneGame]:
+    games = ctx.custom_home_games if ctx._custom_home else ctx.standalone_games
+    from .play_monitor import running_game_prefixes
+
+    running = running_game_prefixes(game.prefix_dir for game in games)
+    for game in games:
+        if game.prefix_dir not in running:
+            yield game
+
+
+def _find_rotated_game_logs(ctx: _ScanContext) -> Iterator[_Found]:
+    """Offer only older app rotations; keep the current and most recent previous log."""
+    from .standalone import LOG_KEEP, game_logs_root
+
+    root = data_dir(home=ctx.home) / "logs" if ctx._custom_home else game_logs_root()
+    if not _safe_scan_root(root):
+        return
+    cutoff = time.time() - 7 * 24 * 60 * 60
+    for game in _idle_managed_games(ctx):
+        folder = root / game.uid
+        if not game.uid or not _managed_leftover_name(folder, set()) or not _safe_scan_root(folder):
+            continue
+        try:
+            active = (folder / "run.log").lstat()
+            previous = (folder / "run.1.log").lstat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(active.st_mode) or not stat.S_ISREG(previous.st_mode):
+            continue
+        for n in range(2, LOG_KEEP):
+            path = folder / f"run.{n}.log"
+            if ctx.selected_paths is not None and path not in ctx.selected_paths:
+                continue
+            try:
+                st = path.lstat()
+            except OSError:
+                continue
+            if (stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_nlink == 1
+                    and st.st_size > 0 and st.st_mtime <= cutoff):
+                item = _plain("App Logs", f"{game.name} · {path.name}", path, st.st_size)
+                yield replace(item, idle_prefix=game.prefix_dir), None
+
+
+def _find_managed_shader_caches(ctx: _ScanContext) -> Iterator[_Found]:
+    """Only the DXVK and Mesa output folders that the app assigns to a known game."""
+    from . import library as lib
+
+    roots = {item.root for item in ctx.libraries if item.available}
+    if ctx._custom_home:
+        roots.update(ctx.home / name for name in LIBRARY_DIRNAMES)
+    else:
+        roots.add(lib.internal_library_root())
+    seen: set[Path] = set()
+    for game in _idle_managed_games(ctx):
+        cache = game.cache_dir
+        if (cache is None or cache.name != game.uid or cache.parent.name != lib.CACHES
+                or cache.parent.parent not in roots or not _safe_scan_root(cache)):
+            continue
+        for name in ("mesa_shader_cache", "mesa_shader_cache_sf", "mesa_shader_cache_db", "radv_builtin_shaders"):
+            child = cache / "mesa" / name
+            if child not in seen and _safe_scan_root(child):
+                seen.add(child)
+                item = _plain("GPU Shader Cache", f"{game.name} · {name}", child)
+                yield replace(item, idle_prefix=game.prefix_dir), 1
+        dxvk = cache / "dxvk"
+        if _safe_scan_root(dxvk):
+            for child in dxvk.glob("*.dxvk-cache"):
+                if child in seen or child.is_symlink():
+                    continue
+                try:
+                    st = child.lstat()
+                except OSError:
+                    continue
+                if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_nlink == 1 and st.st_size:
+                    seen.add(child)
+                    item = _plain("GPU Shader Cache", f"{game.name} · {child.name}", child, st.st_size)
+                    yield replace(item, idle_prefix=game.prefix_dir), None
+
+
 def _find_library_leftovers(ctx: _ScanContext) -> Iterator[_Found]:
     """Inspect the managed library layout and protect every known game reference."""
     from . import library as lib
@@ -1060,6 +1142,8 @@ RULES: tuple[CleanupRule, ...] = (
     CleanupRule("orphan_shadercache", "games", _find_orphan_shadercache),
     CleanupRule("orphan_game_caches", "games", _find_orphan_game_caches),
     CleanupRule("steam_logs", "system", _find_steam_logs),
+    CleanupRule("rotated_game_logs", "games", _find_rotated_game_logs),
+    CleanupRule("managed_shader_caches", "system", _find_managed_shader_caches, deep=True),
     CleanupRule("old_app_logs", "system", _find_old_app_logs, deep=True),
     CleanupRule("orphan_desktop", "games", _find_orphan_desktop_files),
     CleanupRule("old_compat_tools", "runtimes", _find_old_compat_tools, deep=True),
@@ -1254,6 +1338,11 @@ def _stage_cleanup_item(
     journal: Path, state: dict[str, Any], paths: SteamPaths | None, item: CleanupCandidate, path: Path,
 ) -> None:
     def discard(remove: Callable[[Path], None]) -> None:
+        if item.idle_prefix is not None:
+            from .play_monitor import running_game_prefixes
+
+            if running_game_prefixes((item.idle_prefix,)):
+                raise ValueError(tr("cleanup.wine_running"))
         identity = path_identity(path)
         if identity is None:
             raise FileNotFoundError(path)

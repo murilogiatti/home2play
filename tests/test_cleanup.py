@@ -888,40 +888,6 @@ def test_maint_delete_worker_temp_cache_and_unremoved_item_and_cancel_label(tmp_
     assert remaining == [c_disc]
 
 
-def test_sync_all_external_saves_stops_on_cancel(tmp_path: Path, monkeypatch) -> None:
-    from home2play import steam_prefixes
-    from home2play.steam_vdf import ShortcutEntry
-
-    steam_root = tmp_path / "Steam"
-    userdata = steam_root / "userdata" / "1" / "config"
-    userdata.mkdir(parents=True)
-    paths = SteamPaths(
-        steam_root=steam_root,
-        userdata_dir=steam_root / "userdata" / "1",
-        user_id="1",
-        shortcuts_vdf=userdata / "shortcuts.vdf",
-        grid_dir=userdata / "grid",
-        config_vdf=steam_root / "config" / "config.vdf",
-        compatdata_dir=steam_root / "steamapps" / "compatdata",
-    )
-    entries = [
-        ShortcutEntry(0, 1, "Game1", '"a.exe"', '"/g"', "", ""),
-        ShortcutEntry(1, 2, "Game2", '"b.exe"', '"/g"', "", ""),
-    ]
-    monkeypatch.setattr(steam_prefixes, "load_shortcuts", lambda _p: entries)
-    imported: list[str] = []
-    monkeypatch.setattr(
-        steam_prefixes,
-        "import_external_prefix_saves",
-        lambda **kw: imported.append(kw["game_name"]) or 0,
-    )
-    checked, _copied = steam_prefixes.sync_all_external_saves(
-        paths, extra_external_roots=[], cancelled=lambda: len(imported) >= 1
-    )
-    assert checked == 1
-    assert imported == ["Game1"]
-
-
 def test_preserve_checked_on_cancel_and_single_discover_libraries(tmp_path: Path, monkeypatch) -> None:
     from home2play import ui_maintenance
     from tests.test_ux_cancel_close_scope import _app, _window
@@ -951,3 +917,97 @@ def test_preserve_checked_on_cancel_and_single_discover_libraries(tmp_path: Path
     finally:
         win._force_closing = True
         win.close()
+
+
+def test_rotated_logs_and_shader_cache_cleanup_protects_active_games(tmp_path: Path, monkeypatch) -> None:
+    from home2play import play_monitor
+
+    _home_pa(tmp_path, monkeypatch)
+    lib = library.ensure_library(library.internal_library_root(), internal=True)
+    uid = "ba3221b3-983f-4a8e-9ea7-b15960a71627"
+    game_dir = lib.games_dir / "Alpha"
+    exe = _write_pe_pa(game_dir / "alpha.exe")
+    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+        game = standalone.install_standalone_game(
+            "Alpha", exe, game_dir=game_dir, library=lib, uid=uid,
+            create_desktop_shortcut=False, create_menu_shortcut=False,
+        )
+    assert game.cache_dir is not None
+    orig = game_dir / "save.dat"
+    orig.write_bytes(b"user data")
+    mesa = game.cache_dir / "mesa" / "mesa_shader_cache"
+    mesa.mkdir(parents=True, exist_ok=True)
+    (mesa / "shader").write_bytes(b"shader")
+    (game.cache_dir / "mesa" / "radv_builtin_shaders").symlink_to(game_dir, target_is_directory=True)
+    other = game.cache_dir / "mesa" / "notes.txt"
+    other.write_text("user data")
+    dxvk = game.cache_dir / "dxvk" / "Alpha.dxvk-cache"
+    dxvk.write_bytes(b"shader")
+    (game.cache_dir / "dxvk" / "other.dxvk-cache").symlink_to(orig)
+
+    logs = standalone.game_log_dir(game)
+    logs.mkdir(parents=True, exist_ok=True)
+    for name in ("run.log", "run.1.log", "run.2.log", "run.3.log"):
+        (logs / name).write_text(name)
+    (logs / "run.4.log").symlink_to(orig)
+    for name in ("run.log", "run.1.log", "run.2.log"):
+        os.utime(logs / name, (1, 1))
+
+    running: set[Path] = set()
+    monkeypatch.setattr(play_monitor, "running_game_prefixes", lambda prefixes: set(prefixes) & running)
+
+    def scan(*, deep: bool = True) -> dict[Path, CleanupCandidate]:
+        return {
+            c.path: c for c in find_cleanup_candidates(include_system_caches=deep)
+            if c.category in ("GPU Shader Cache", "App Logs")
+        }
+
+    rotated = logs / "run.2.log"
+    found = scan()
+    assert set(found) == {rotated, mesa, dxvk}
+    assert is_default_checked(found[rotated])
+    assert not is_default_checked(found[mesa])
+    assert set(scan(deep=False)) == {rotated}
+
+    running.add(game.prefix_dir)
+    assert scan() == {}
+    deleted, freed, errors = delete_cleanup_candidates_checked(
+        candidates=list(found.values()), include_system_caches=True,
+    )
+    assert (deleted, freed) == (0, 0)
+    assert len(errors) == 3
+    assert all(p.exists() for p in found)
+
+    running.clear()
+    deleted, _freed, errors = delete_cleanup_candidates_checked(
+        candidates=list(found.values()), include_system_caches=True,
+    )
+    assert deleted == 3
+    assert not errors
+    assert orig.read_bytes() == b"user data"
+    assert other.read_text() == "user data"
+    assert (logs / "run.log").is_file()
+    assert (logs / "run.1.log").is_file()
+    assert (logs / "run.3.log").is_file()
+
+
+def test_safe_cleanup_uses_only_selected_recommended_candidates(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from home2play import ui_maintenance
+
+    safe = CleanupCandidate("App Logs", "rotated log", tmp_path / "rotated", 64, False, group="games")
+    unchecked = CleanupCandidate("App Logs", "unchecked log", tmp_path / "opt-out", 32, False, group="games")
+    cache = CleanupCandidate("GPU Shader Cache", "cache", tmp_path / "shader", 128, False, group="system")
+    win = SimpleNamespace(
+        _maint_active_filter="all",
+        _maint_candidates=[safe, unchecked, cache],
+        _maint_checked={safe.path: True, unchecked.path: False, cache.path: True},
+    )
+    monkeypatch.setattr(ui_maintenance, "_is_wine_game_running", lambda: False)
+    monkeypatch.setattr(ui_maintenance, "_dialog_parent", lambda _win: None)
+    monkeypatch.setattr(ui_maintenance, "ask_yes_no", lambda *_args: True)
+    selected: list[CleanupCandidate] = []
+    monkeypatch.setattr(ui_maintenance, "_run_maint_delete", lambda _win, items: selected.extend(items))
+    ui_maintenance.maint_clean_safe(win)
+    assert selected == [safe]

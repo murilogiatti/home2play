@@ -330,7 +330,10 @@ def _populate_maint_list(win: MainWindow) -> None:
         for row, cand in enumerate(visible):
             win.maint_list.insertRow(row)
             item = QTableWidgetItem(_format_cleanup_candidate_label(cand))
-            item.setToolTip(str(cand.path))
+            tip = str(cand.path)
+            if cand.category == "GPU Shader Cache" and cand.idle_prefix is not None:
+                tip += "\n" + tr("maint.shader_review_hint")
+            item.setToolTip(tip)
             if not cand.review_only:
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             checked = win._maint_checked.get(
@@ -351,12 +354,18 @@ def _populate_maint_list(win: MainWindow) -> None:
     _update_maint_row_actions(win)
 
 
+def _safe_maint_selection(win: MainWindow) -> list[CleanupCandidate]:
+    """The safe button must respect anything the user explicitly unchecked."""
+    return [c for c in _visible_maint_candidates(win) if _cleanup_candidate_auto_check(c)
+            and win._maint_checked.get(c.path, True)]
+
+
 def _update_maint_summary(win: MainWindow) -> None:
     visible = _visible_maint_candidates(win)
     sel_items = [c for c in visible if not c.review_only and win._maint_checked.get(c.path, False)]
     sel_count = len(sel_items)
     sel_size = format_size_bytes(sum(c.size_bytes for c in sel_items))
-    safe_items = [c for c in visible if _cleanup_candidate_auto_check(c)]
+    safe_items = _safe_maint_selection(win)
     safe_size = format_size_bytes(sum(c.size_bytes for c in safe_items))
     win.lbl_maint_summary.setText(
         tr("maint.summary", sel_size=sel_size, sel_count=sel_count, safe_size=safe_size)
@@ -456,7 +465,7 @@ def scan_maintenance_cleanup(win: MainWindow, *, appids: set[int] | None = None)
         prog_dlg.close()
         prog_dlg.deleteLater()
 
-    def _on_found(candidates: list[CleanupCandidate], copied: int) -> None:
+    def _on_found(candidates: list[CleanupCandidate]) -> None:
         _close_prog()
         win._end_busy("maint")
         win.maint_list.clearSpans()
@@ -470,10 +479,7 @@ def scan_maintenance_cleanup(win: MainWindow, *, appids: set[int] | None = None)
                 and item.path.name.split(".", 1)[0] in names
             ]
         _apply_maint_scan_results(win, candidates)
-        win.status_label.setText(
-            tr("cleanup.saves_copied", copied=copied) if copied
-            else tr("cleanup.none_found") if not candidates else tr("status.ready")
-        )
+        win.status_label.setText(tr("cleanup.none_found") if not candidates else tr("status.ready"))
 
     def _on_cancelled() -> None:
         _close_prog()
@@ -505,11 +511,11 @@ def scan_maintenance_cleanup(win: MainWindow, *, appids: set[int] | None = None)
 
 
 def maint_clean_safe(win: MainWindow) -> None:
-    """Confirm and delete all auto-checked safe cleanup candidates."""
+    """Confirm and delete selected safe cleanup candidates."""
     if _is_wine_game_running():
         QMessageBox.warning(_dialog_parent(win), __app_name__, tr("cleanup.wine_running"))
         return
-    safe_items = [c for c in _visible_maint_candidates(win) if _cleanup_candidate_auto_check(c)]
+    safe_items = _safe_maint_selection(win)
     safe_size = format_size_bytes(sum(c.size_bytes for c in safe_items))
     if not safe_items:
         win.notify(tr("maint.safe_clean_empty"), "info")

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import shutil
 import threading
 from collections.abc import Callable
@@ -34,7 +33,6 @@ from .steam_paths import (
 from .steam_prefixes import (
     _prefix_has_unconventional_saves,
     backup_prefix_candidates_to_zip,
-    sync_all_external_saves,
 )
 from .ui_cards import _format_worker_error, _is_wine_game_running
 
@@ -212,10 +210,9 @@ class MaintHealthWorker(QThread):
 
 
 class MaintScanWorker(QThread):
-    """Scan for cleanup candidates including system caches. With Steam, the saves of games kept
-    outside their prefix are copied in first, so prefixes whose saves are kept show as safe."""
+    """Scan for cleanup candidates without copying saves or deleting anything."""
 
-    found = Signal(list, int)  # candidates, saves copied
+    found = Signal(list)
     cancelled = Signal()
     failed = Signal(str)
 
@@ -236,15 +233,6 @@ class MaintScanWorker(QThread):
             if self.is_cancelled():
                 self.cancelled.emit()
                 return
-            copied = 0
-            if self._paths is not None and not _is_wine_game_running():
-                try:
-                    copied = sync_all_external_saves(self._paths, cancelled=self.is_cancelled)[1]
-                except Exception:
-                    logging.exception("Could not copy external saves before the cleanup scan")
-            if self.is_cancelled():
-                self.cancelled.emit()
-                return
             cands = find_cleanup_candidates(
                 self._paths,
                 include_system_caches=True,
@@ -253,7 +241,7 @@ class MaintScanWorker(QThread):
             if self.is_cancelled():
                 self.cancelled.emit()
                 return
-            self.found.emit(cands, copied)
+            self.found.emit(cands)
         except Exception as exc:
             self.failed.emit(_format_worker_error(exc))
 

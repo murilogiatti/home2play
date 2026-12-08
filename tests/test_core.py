@@ -41,7 +41,7 @@ from home2play.scanner import (
     scan_game_folder,
 )
 from home2play.steam_paths import SteamPaths, find_default_proton_name, list_steam_users
-from home2play.steam_prefixes import import_external_prefix_saves, sync_all_external_saves
+from home2play.steam_prefixes import import_external_prefix_saves
 from home2play.steam_vdf import ShortcutEntry, _backup_file, compute_shortcut_appid
 
 _ORIG_UNRAISABLE_HOOK = None
@@ -327,7 +327,7 @@ class CoreTests(unittest.TestCase):
             bak_cand = next(c for c in cands if c.path == bak_with_save)
             self.assertTrue(bak_cand.has_saves)
 
-    def test_sync_all_external_saves_and_verified_cleanup(self) -> None:
+    def test_explicit_import_enables_verified_cleanup(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             steam_root = root / "Steam"
@@ -364,8 +364,22 @@ class CoreTests(unittest.TestCase):
                 self.assertTrue(before[0].has_saves)
                 self.assertFalse(before[0].saves_verified_migrated)
 
-                checked, copied = sync_all_external_saves(paths, extra_external_roots=[ext_root])
-                self.assertEqual(checked, 1)
+                from home2play.ui_workers_maint import MaintScanWorker
+
+                worker = MaintScanWorker(paths)
+                found: list[list] = []
+                worker.found.connect(found.append)
+                with mock.patch("home2play.ui_workers_maint.find_cleanup_candidates",
+                                lambda chosen, **options: find_cleanup_candidates(
+                                    chosen, extra_external_roots=[ext_root], **options,
+                                )):
+                    worker.run()
+                orphan = next(item for item in found[0] if item.path == ext_pfx)
+                self.assertFalse(orphan.saves_verified_migrated)
+                self.assertFalse(list((compat_dir / str(appid_u32) / "pfx").rglob("save.dat")))
+                copied = import_external_prefix_saves(
+                    paths=paths, shortcut_appid_u32=appid_u32, game_name="Hollow Knight", search_roots=[ext_root],
+                )
                 self.assertEqual(copied, 1)
 
                 after = find_cleanup_candidates(paths, extra_external_roots=[ext_root])

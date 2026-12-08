@@ -601,47 +601,6 @@ def _entry_steam_appid(entry: ShortcutEntry) -> int | None:
     return None
 
 
-def sync_all_external_saves(
-    paths: SteamPaths,
-    extra_external_roots: list[Path] | None = None,
-    *,
-    cancelled: Callable[[], bool] | None = None,
-) -> tuple[int, int]:
-    """Import any pending/newer saves from external prefixes into all matching active shortcuts.
-
-    Returns (shortcuts_checked, save_files_copied).
-    """
-    entries = load_shortcuts(paths.shortcuts_vdf)
-    checked = 0
-    copied = 0
-    for entry in entries:
-        if cancelled is not None and cancelled():
-            break
-        exe_clean = _strip_vdf_quotes(entry.exe)
-        if not exe_clean.lower().endswith(".exe") and not (
-            paths.compatdata_dir / str(entry.appid_u32)
-        ).is_dir():
-            continue
-        checked += 1
-        steam_appid = _entry_steam_appid(entry)
-        roots = extra_external_roots
-        if roots is None:
-            roots = external_prefix_roots()
-            if steam_appid and paths.compatdata_dir.is_dir():
-                roots = [*roots, paths.compatdata_dir]
-        try:
-            copied += import_external_prefix_saves(
-                paths=paths,
-                shortcut_appid_u32=entry.appid_u32,
-                game_name=entry.app_name,
-                steam_appid=steam_appid,
-                search_roots=roots,
-            )
-        except Exception as exc:
-            logging.warning("Save sync skipped for %s: %s", entry.app_name, exc)
-    return checked, copied
-
-
 def _add_manifest_prefix(manifest: Path, out: set[Path]) -> None:
     """Add the prefix recorded in a v1/v2 game manifest to out (best effort)."""
     fields = read_manifest_fields(manifest)

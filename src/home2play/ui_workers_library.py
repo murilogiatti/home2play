@@ -15,7 +15,6 @@ from .external_actions import (
 )
 from .extractor import sanitize_folder_name
 from .fsutil import clean_child_env, sleep_inhibit_problem_cached
-from .game_version import installed_game_version, steam_builds
 from .gameinfo import detect_game_tech, save_tech_cache
 from .i18n import tr
 from .launcher_scan import ExternalLauncherGame, scan_external_launcher_games
@@ -134,32 +133,6 @@ def compute_library_runner_labels(
     """Resolve display labels for Proton/Runner + OptiScaler status off the UI thread."""
     labels: dict[tuple[str, str], str] = {}
     compat_map = get_compat_tool_map(paths.config_vdf) if paths is not None else {}
-    steam_versions = steam_builds(
-        [Path(_strip_vdf_quotes(entry.exe)) for entry in entries]
-        + [game.exe_path for game in standalone_games]
-        + [ext.exe_path for ext in external_games]
-    )
-
-    def _version_text(
-        key: str, exe: Path, root: Path | None = None, launcher_version: str = "", *, title: str = "",
-        prefix: Path | None = None,
-    ) -> None:
-        try:
-            found = installed_game_version(
-                exe, steam_versions, game_dir=root, launcher_version=launcher_version,
-                display_name=title, prefix=prefix,
-            )
-        except (OSError, ValueError, RuntimeError):
-            return
-        if found is None or not found.version:
-            return
-        source = {
-            "gog": "GOG", "heroic": "Heroic / Epic", "renpy": "Ren'Py",
-            "unreal": tr("library.game_version_project"), "product": tr("library.game_version_executable"),
-            "registry": tr("library.game_version_registry"),
-        }[found.source]
-        labels[("version", key)] = f"{tr('library.game_version', value=found.version)} ({source})"
-
 
     def _opti_tag(exe_path: Path) -> str:
         try:
@@ -185,8 +158,6 @@ def compute_library_runner_labels(
         problem = exe_problem(Path(exe_clean)) if exe_clean else "exe_missing"
         if exe_clean and not problem:
             runner += _opti_tag(Path(exe_clean))
-            prefix = paths.compatdata_dir / str(entry.appid_u32) / "pfx" if paths is not None else None
-            _version_text(f"steam:{entry.appid_u32}", Path(exe_clean), title=entry.app_name, prefix=prefix)
         if not problem and compat_tool_problem(tool, steam_root):
             problem = "proton_missing"
         labels[("steam", str(entry.appid_u32))] = runner
@@ -196,17 +167,11 @@ def compute_library_runner_labels(
     for game in standalone_games:
         runner = (game.proton_name or default_lbl) + _opti_tag(game.exe_path)
         labels[("standalone", str(game.game_dir))] = runner
-        _version_text(
-            f"standalone:{game.game_dir}", game.exe_path, game.game_dir, title=game.name, prefix=game.prefix_dir,
-        )
         if problem := exe_problem(game.exe_path):
             labels[("problem", f"standalone:{game.game_dir}")] = problem
 
     for ext in external_games:
         runner = native_lbl if ext.runner == "linux" else (ext.runner or default_lbl)
-        key = f"{ext.source}:{ext.name}:{ext.exe_path}"
-        _version_text(f"external:{key}", ext.exe_path, ext.game_dir, ext.installed_version,
-                      title=ext.name, prefix=ext.prefix_dir if ext.runner != "linux" else None)
         if ext.runner != "linux":
             runner += _opti_tag(ext.exe_path)
         labels[("external", f"{ext.source}:{ext.name}:{ext.exe_path}")] = runner

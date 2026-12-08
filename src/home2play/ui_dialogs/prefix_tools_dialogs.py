@@ -651,16 +651,6 @@ def build_optiscaler_panel(
             lbl_progress.setVisible(False)
             _refresh_state_ui()
 
-    def _current_opts() -> str:
-        if isinstance(obj, StandaloneGame):
-            return str(obj.launch_options or "")
-        if kind == "external":
-            from ..external_actions import load_external_launch_presets
-            from ..launcher_scan import ExternalLauncherGame
-
-            return load_external_launch_presets(obj) if isinstance(obj, ExternalLauncherGame) else ""
-        return current_steam_opts
-
     def _current_winedll() -> str:
         if kind == "standalone":
             return str(getattr(obj, "winedlloverrides", "") or "")
@@ -853,6 +843,12 @@ def build_optiscaler_panel(
             enabled=auto_snap_enabled,
         )
 
+    def _on_operation_error(err: str) -> None:
+        win.status_label.setText(tr("status.ready"))
+        _set_busy(False)
+        if not win._closing_pending:
+            QMessageBox.critical(dlg if dlg_alive() else win, __app_name__, tr("optiscaler.error", err=err))
+
     def _start_install(overwrite_existing: bool) -> None:
         if operation["busy"]:
             return
@@ -940,20 +936,10 @@ def build_optiscaler_panel(
             )
             _apply_winedll_update(new_winedll, done_msg, previous_proxy=previous, new_proxy=state.proxy_dll)
 
-        def _on_err(err: str) -> None:
-            win.status_label.setText(tr("status.ready"))
-            _set_busy(False)
-            if not win._closing_pending:
-                QMessageBox.critical(
-                    dlg if dlg_alive() else win,
-                    __app_name__,
-                    tr("optiscaler.error", err=err),
-                )
-
         worker.status.connect(_on_status)
         worker.conflict.connect(_on_conflict)
         worker.finished_ok.connect(_on_ok)
-        worker.failed.connect(_on_err)
+        worker.failed.connect(_on_operation_error)
         worker.start()
 
     def _on_remove() -> None:
@@ -980,18 +966,8 @@ def build_optiscaler_panel(
                 new_winedll, tr("optiscaler.remove_done"), previous_proxy=state.proxy_dll if state is not None else "",
             )
 
-        def _on_err(err: str) -> None:
-            win.status_label.setText(tr("status.ready"))
-            _set_busy(False)
-            if not win._closing_pending:
-                QMessageBox.critical(
-                    dlg if dlg_alive() else win,
-                    __app_name__,
-                    tr("optiscaler.error", err=err),
-                )
-
         worker.finished_ok.connect(_on_ok)
-        worker.failed.connect(_on_err)
+        worker.failed.connect(_on_operation_error)
         worker.start()
 
     btn_install.clicked.connect(lambda: _start_install(False))

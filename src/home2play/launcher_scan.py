@@ -25,7 +25,6 @@ class ExternalLauncherGame:
     runtime: str = ""  # runner version as the launcher names it (e.g. "GE-Proton9-20"), if known
     store: str = ""  # "epic", "gog", "amazon" for Heroic stores
     game_id: str = ""  # launcher id: Heroic app name, Lutris database id
-    installed_version: str = ""  # publisher-reported game version, not the Wine runtime
 
 
 def _can_open_quote(text: str, idx: int) -> bool:
@@ -587,7 +586,6 @@ def _heroic_build_game(
     executable: str,
     platform: str,
     store: str = "",
-    installed_version: str = "",
 ) -> ExternalLauncherGame | None:
     """Construct ExternalLauncherGame from a Heroic installed entry + GamesConfig."""
     game_cfg = _heroic_game_config(config_root, app_name)
@@ -637,7 +635,6 @@ def _heroic_build_game(
         runtime=runtime,
         store=store,
         game_id=app_name,
-        installed_version=installed_version,
     )
 
 
@@ -683,7 +680,6 @@ def _scan_heroic(home: Path) -> list[ExternalLauncherGame]:
                         executable=str(entry.get("executable") or ""),
                         platform=str(entry.get("platform") or ""),
                         store="epic",
-                        installed_version=str(entry.get("version") or ""),
                     )
                 )
 

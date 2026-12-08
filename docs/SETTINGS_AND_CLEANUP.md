@@ -44,19 +44,19 @@ The old `DECKINSTALL_` names are no longer read.
 
 ![The Cleanup card after a scan](screenshots/settings_cleanup.png)
 
-1. Click **Scan Now** to find candidates across the groups below. If Steam is configured and no Wine game is running, home2play first tries to copy saves from matching external launcher prefixes to their Steam counterparts.
+1. Click **Scan Now** to find candidates across the groups below. The scan does not copy or delete saves; use the explicit backup action if a prefix needs review.
 2. Use **All** or a group filter to narrow the list. The largest items are shown first. Click a column header to change the sort.
 3. Select a row to use **Open folder** or **Back up saves (.zip)** below the table. **Open folder** opens the containing folder for file entries. The backup button is available when the selected prefix is flagged as containing saves. It creates a ZIP and shows where it was saved.
-4. Use **1-Click Safe Clean** to review the size and remove the items in the current filter eligible for automatic cleanup. Use **Delete Selected** to review and remove the items you checked. Both **Scan Now** and cleanup deletion show progress and can be canceled. Destructive confirmations default to *No*, so `Enter` and `Esc` never delete anything. **Select All in Filter** and **Deselect All in Filter** change only the checks for selectable items in the current view.
+4. Use **1-Click Safe Clean** to review the size and remove the checked items in the current filter eligible for automatic cleanup. Use **Delete Selected** to review and remove the items you checked. Both **Scan Now** and cleanup deletion show progress and can be canceled. Destructive confirmations default to *No*, so `Enter` and `Esc` never delete anything. **Select All in Filter** and **Deselect All in Filter** change only the checks for selectable items in the current view.
 
 | Filter | What it finds |
 |---|---|
 | Games | Empty game folders, orphaned Steam `compatdata` and `shadercache`, leftover desktop entries, caches and logs of removed games, verified imported save backups and duplicate save snapshots. Unregistered game folders or prefixes can also appear for inspection. |
 | Runtimes | Old Proton or runtime builds, plus leftover download and extraction folders. Builds in use or kept for rollback are protected. |
 | Other launchers' leftovers | Unused prefixes from other launchers. If a launcher scan fails, home2play leaves this group empty. |
-| Game caches and logs | Temporary files, game and GPU caches, Steam logs, app caches and trash. |
+| Game caches and logs | Temporary files, verified regenerable Mesa/DXVK caches, Steam logs, app caches and trash. Old per-game log rotations over seven days may appear; the current log and most recent rotation are kept. |
 
-Inspection-only rows cannot be selected for deletion. **1-Click Safe Clean** skips prefixes with unverified saves. If you explicitly select one of those prefixes and click **Delete Selected**, you can back up its saves first with **Back up saves (.zip) & delete**, choose **Delete anyway**, or cancel. home2play rechecks candidates under the cleanup and Steam transaction locks before deleting them.
+Inspection-only rows cannot be selected for deletion. Regenerable GPU caches are opt-in under Delete Selected, and the next launch may rebuild them. **1-Click Safe Clean** skips prefixes with unverified saves. If you explicitly select one of those prefixes and click **Delete Selected**, you can back up its saves first with **Back up saves (.zip) & delete**, choose **Delete anyway**, or cancel. home2play rechecks candidates under the cleanup and Steam transaction locks before deleting them.
 
 After you confirm, home2play moves each eligible item to a hidden discard folder on the same filesystem, then deletes it. On the next launch, it finishes deleting items already in discard. Items that cannot be moved are deleted directly after the same safety checks and marked accordingly in the receipt. If a disk is unavailable, reconnect it and reopen home2play to retry recovery.
 

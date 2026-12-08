@@ -254,6 +254,7 @@ jobs:
         run: |
           APPDIR="build/home2play.AppDir"
           mv build/main.dist "$APPDIR"
+          python tools/prune-appdir-qt.py "$APPDIR"
           cp assets/home2play.desktop "$APPDIR/home2play.desktop"
           desktop-file-validate "$APPDIR/home2play.desktop"
           cp assets/icon.png "$APPDIR/home2play.png"
