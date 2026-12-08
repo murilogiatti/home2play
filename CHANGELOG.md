@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.53.4
 
 - The selected Library game's details and tooltip show its local version or build and the source when it can be identified. The app never substitutes a runner version for the game's version.
 - A local GOG patch warns when the selected game's GOG registration is missing or points elsewhere, and offers to run the original offline setup in the same prefix after confirmation.
