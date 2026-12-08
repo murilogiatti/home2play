@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
@@ -22,9 +23,11 @@ from PySide6.QtWidgets import (
 )
 
 from . import __app_name__
+from .app_paths import saves_dir
 from .cleanup import GROUP_ORDER, CleanupCandidate
 from .i18n import tr
 from .operations import read_receipts
+from .save_sync import sync_dir
 from .ui_cards import (
     FlowLayout,
     _BusyGuardedDialog,
@@ -48,6 +51,7 @@ from .ui_workers_maint import (
     MaintDeleteWorker,
     MaintHealthWorker,
     MaintScanWorker,
+    OldSaveNotice,
 )
 
 if TYPE_CHECKING:
@@ -93,6 +97,11 @@ def build_maintenance_page(win: MainWindow) -> QWidget:
     win.lbl_maint_disk.setWordWrap(True)
     win.lbl_maint_disk.setVisible(False)
     clean_layout.addWidget(win.lbl_maint_disk)
+    old_saves = QWidget()
+    old_saves.setObjectName("maintOldSaveNotices")
+    QVBoxLayout(old_saves).setContentsMargins(0, 0, 0, 0)
+    old_saves.setVisible(False)
+    clean_layout.addWidget(old_saves)
 
     pills_flow = FlowLayout(spacing=6)
     win._maint_filter_group = QButtonGroup(win)
@@ -434,6 +443,39 @@ def offer_maintenance_review(
     return False
 
 
+def _show_old_save_notices(win: MainWindow, notices: list[OldSaveNotice]) -> None:
+    box = win.findChild(QWidget, "maintOldSaveNotices")
+    if box is None or not isinstance(layout := box.layout(), QVBoxLayout):
+        return
+    while layout.count():
+        item = layout.takeAt(0)
+        if item is not None and (widget := item.widget()) is not None:
+            widget.deleteLater()
+    folders = {"maint.old_saves_lan": tr("maint.old_saves_lan"),
+               "maint.old_saves_folder": tr("maint.old_saves_folder")}
+    for notice in notices:
+        row = QWidget(box)
+        line = QHBoxLayout(row)
+        line.setContentsMargins(0, 0, 0, 0)
+        label = QLabel(tr("maint.old_saves_notice", count=notice.count, folder=folders.get(notice.kind, notice.kind),
+                          size=format_size_bytes(notice.size_bytes, small_units=True)), row)
+        label.setWordWrap(True)
+        label.setToolTip(str(notice.root))
+        button = QPushButton(tr("maint.old_saves_review"), row)
+        button.clicked.connect(lambda _checked=False, root=notice.root: _review_old_saves(win, root))
+        line.addWidget(label, 1)
+        line.addWidget(button)
+        layout.addWidget(row)
+    box.setVisible(bool(notices))
+
+
+def _review_old_saves(win: MainWindow, root: Path) -> None:
+    # Open the existing confirmation flow; never delete revisions via general cleanup.
+    from .ui_dialogs.save_sync_dialog import open_save_sync_dialog
+
+    open_save_sync_dialog(win, folder_override=root, review_old_versions=True)
+
+
 def scan_maintenance_cleanup(win: MainWindow, *, appids: set[int] | None = None) -> None:
     """Scan for cleanup candidates in the background."""
     win._begin_busy("maint")
@@ -501,7 +543,13 @@ def scan_maintenance_cleanup(win: MainWindow, *, appids: set[int] | None = None)
         win.status_label.setText(msg)
         QMessageBox.critical(_dialog_parent(win), __app_name__, msg)
 
-    worker = MaintScanWorker(win.paths)
+    default_sync = str(sync_dir())
+    configured_sync = Path(str(win.settings.value("save_sync/folder", default_sync) or default_sync)).expanduser()
+    roots = (("maint.old_saves_lan", saves_dir() / "lan_sync_replica"), ("maint.old_saves_folder", configured_sync))
+    worker = MaintScanWorker(win.paths, save_roots=roots if not appids else ())
+    if not appids:
+        worker.old_saves_found.connect(lambda notices: _show_old_save_notices(win, notices)
+                                       if not win._closing_pending else None)
     prog_dlg.canceled.connect(worker.cancel)
     win._track_worker(worker)
     worker.found.connect(_on_found)

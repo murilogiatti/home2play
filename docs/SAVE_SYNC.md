@@ -78,6 +78,8 @@ home2play reads and writes a folder it can access on each device. Syncthing can 
 
 **Copy ready in folder** means the local saves match the copy in the folder. The source column identifies who wrote the copy, not who received or applied it. If you only saved locally, the other device may still need to receive the folder and apply the copy.
 
+Use **Saves → View network backups…** to open the local copy of the LAN/Tailscale save folder without connecting. **Backup stored** means the folder has a save for a game that does not have a matching local installation. It remains a backup and is not applied until the game can be matched locally.
+
 If a folder you used before is unavailable or loses its marker, check the mount or wait for the marker to arrive. home2play leaves the missing sync folder alone.
 
 ### Review conflicts and changes safely
@@ -91,6 +93,8 @@ Select a game in the review and click **Preview (Dry-Run)** to inspect the files
 - If the newest shared revisions (the remote heads) change while you are reviewing, click **Reload** and review the new plan before confirming, especially before choosing a conflict winner. A push can stop if it encounters an unexpected shared version, and a pull of a specific version can stop if that version is no longer current.
 
 ### Free space in the sync folder
+
+**Settings → Cleanup → Scan Now** also shows when old save versions can be removed from the local network backup or the configured sync folder. Use **Review old saves…** to see the same confirmation. No saves are removed by a scan.
 
 Old shared revisions stay until you choose **Clean up old versions…** and confirm. Cleanup keeps each current revision, two generations of its ancestors, and small history markers for the older ZIPs it removes. A tool that mirrors deletions can remove those ZIPs from the other devices too.
 

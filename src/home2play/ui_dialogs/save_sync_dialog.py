@@ -8,10 +8,11 @@ import time
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Mapping
+from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from PySide6.QtCore import QSettings, Qt, QThread, QUrl, Signal
+from PySide6.QtCore import QSettings, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -43,6 +44,7 @@ from ..save_sync import (
     ExtraDirs,
     SaveArchiveEntry,
     SteamCloudAppMismatch,
+    StoredSyncCopy,
     SyncDryRunPreview,
     SyncGameTarget,
     SyncPlanItem,
@@ -52,6 +54,7 @@ from ..save_sync import (
     archive_has_steamcloud,
     auto_snapshot,
     list_save_archives,
+    list_unlinked_sync_copies,
     newest_save_mtime,
     plan_sync_all,
     preview_sync_operation,
@@ -434,9 +437,14 @@ def build_saves_page(win: MainWindow) -> QWidget:
     win.btn_save_lan_sync.clicked.connect(lambda: open_lan_sync_dialog(win))
     action_row(grid, 0, win.btn_save_sync, tr("saves.sync_hint"))
     action_row(grid, 1, win.btn_save_lan_sync, tr("saves.lan_sync_hint"))
+    btn_network_backups = QPushButton(tr("saves.btn_network_backups"))
+    btn_network_backups.clicked.connect(
+        lambda: open_save_sync_dialog(win, folder_override=saves_dir() / "lan_sync_replica")
+    )
+    action_row(grid, 2, btn_network_backups, tr("saves.network_backups_hint"))
     win.btn_save_import = QPushButton(tr("saves.btn_import"))
     win.btn_save_import.clicked.connect(lambda: _ludusavi_pick(win, export=False))
-    action_row(grid, 2, win.btn_save_import, tr("saves.import_hint"))
+    action_row(grid, 3, win.btn_save_import, tr("saves.import_hint"))
     all_layout.addLayout(grid)
     layout.addWidget(all_card)
 
@@ -1327,8 +1335,9 @@ def _confirm_sync_game(
 
 def open_save_sync_dialog(
     win: MainWindow, *, folder_override: Path | None = None, peer_running: Mapping[str, str] | None = None,
+    review_old_versions: bool = False,
 ) -> None:
-    """Open the folder-based Save Sync dialog."""
+    """Open the folder-based Save Sync dialog, optionally starting the existing cleanup review."""
     dlg_alive = {"open": True}
     syncing = {"active": False}
 
@@ -1460,7 +1469,7 @@ def open_save_sync_dialog(
     plan_req = {"id": 0}
 
     class _PlanSyncWorker(QThread):
-        ready = Signal(int, list)
+        ready = Signal(int, list, list)
         failed = Signal(int, str)
 
         def __init__(
@@ -1478,17 +1487,19 @@ def open_save_sync_dialog(
                 items = plan_sync_all(self._games, self._sync_root)
                 if self.isInterruptionRequested():
                     return
-                self.ready.emit(self._req_id, items)
+                copies = list_unlinked_sync_copies(self._sync_root, items)
+                if not self.isInterruptionRequested():
+                    self.ready.emit(self._req_id, items, copies)
             except Exception as exc:
                 self.failed.emit(self._req_id, _format_worker_error(exc))
 
-    def _plan_item_origin(item: SyncPlanItem) -> str:
+    def _plan_item_origin(item: SyncPlanItem | StoredSyncCopy) -> str:
         devices = list(
             dict.fromkeys((h.device_label or "").strip() for h in item.heads if (h.device_label or "").strip())
         )
         return " / ".join(devices) if devices else "—"
 
-    def _apply_plan_items(items: list[SyncPlanItem]) -> None:
+    def _apply_plan_items(items: list[SyncPlanItem], copies: list[StoredSyncCopy]) -> None:
         nonlocal plan_summary
         plan_list.setSortingEnabled(False)
         plan_list.clearSpans()
@@ -1500,8 +1511,10 @@ def open_save_sync_dialog(
             "save_sync.plan_summary",
             pull=counts["PULL"], push=counts["PUSH"], conflict=counts["CONFLICT"], ok=counts["IN_SYNC"],
         ) + "\n" + tr("save_sync.plan_safety")
+        if copies:
+            plan_summary += "\n" + tr("save_sync.backups_without_install", count=len(copies))
         lbl_status.setText(plan_summary)
-        if not items:
+        if not items and not copies:
             plan_list.setRowCount(1)
             plan_list.setSpan(0, 0, 1, 4)
             empty = QTableWidgetItem(tr("save_sync.no_games"))
@@ -1510,25 +1523,32 @@ def open_save_sync_dialog(
             btn_sync.setEnabled(False)
             btn_preview.setEnabled(False)
             return
-        for row, item in enumerate(items):
+        rows: list[SyncPlanItem | StoredSyncCopy] = [*items, *copies]
+        for row, item in enumerate(rows):
             plan_list.insertRow(row)
             it = QTableWidgetItem(item.game_name)
             it.setData(Qt.ItemDataRole.UserRole, item)
             plan_list.setItem(row, 0, it)
             origin_text = _plan_item_origin(item)
             origin_cell = QTableWidgetItem(origin_text)
-            origin_cell.setToolTip(origin_text)
+            origin_cell.setToolTip(f"<qt>{escape(origin_text)}</qt>")
             plan_list.setItem(row, 1, origin_cell)
-            order = action_order.get(item.action, len(action_order))
-            plan_list.setItem(row, 2, _SortableTableItem(action_labels.get(item.action, ""), sort_key=order))
-            localized_reason = _localize_sync_reason(item)
+            if isinstance(item, StoredSyncCopy):
+                order = len(action_order) + 1
+                action = tr("save_sync.action_backup_only")
+                localized_reason = tr("save_sync.reason_backup_only")
+            else:
+                order = action_order.get(item.action, len(action_order))
+                action = action_labels.get(item.action, "")
+                localized_reason = _localize_sync_reason(item)
+            plan_list.setItem(row, 2, _SortableTableItem(action, sort_key=order))
             reason = QTableWidgetItem(localized_reason)
             reason.setToolTip(localized_reason)
             plan_list.setItem(row, 3, reason)
         plan_list.horizontalHeader().setSortIndicator(2, Qt.SortOrder.AscendingOrder)
         plan_list.setSortingEnabled(True)
         btn_sync.setEnabled(any(counts[action] for action in action_order))
-        btn_preview.setEnabled(True)
+        btn_preview.setEnabled(bool(items))
 
     def _refresh_plan() -> None:
         nonlocal planned_root
@@ -1547,13 +1567,13 @@ def open_save_sync_dialog(
         worker = _PlanSyncWorker(req_id, games, sync_root)
         win._track_worker(worker)
 
-        def _on_plan_ready(r_id: int, items: list[SyncPlanItem]) -> None:
+        def _on_plan_ready(r_id: int, items: list[SyncPlanItem], copies: list[StoredSyncCopy]) -> None:
             nonlocal planned_root
             if not dlg_alive["open"] or win._closing_pending or syncing["active"] or r_id != plan_req["id"]:
                 return
             btn_refresh.setEnabled(True)
             planned_root = sync_root
-            _apply_plan_items(items)
+            _apply_plan_items(items, copies)
 
         def _on_plan_err(r_id: int, err: str) -> None:
             if not dlg_alive["open"] or win._closing_pending or syncing["active"] or r_id != plan_req["id"]:
@@ -1775,6 +1795,9 @@ def open_save_sync_dialog(
         req_id = plan_req["id"]
         cur_item = plan_list.item(plan_list.currentRow(), 0)
         selected_plan = cur_item.data(Qt.ItemDataRole.UserRole) if cur_item is not None else None
+        if isinstance(selected_plan, StoredSyncCopy):
+            QMessageBox.information(dlg, __app_name__, tr("save_sync.reason_backup_only"))
+            return
         if isinstance(selected_plan, SyncPlanItem):
             targets = [selected_plan]
         else:
@@ -1930,5 +1953,7 @@ def open_save_sync_dialog(
     btn_sync.clicked.connect(_on_sync_now)
     sync_dir_edit.editingFinished.connect(_refresh_plan)
     _refresh_plan()
+    if review_old_versions:
+        QTimer.singleShot(0, dlg, _cleanup_old_versions)
     dlg.exec()
     dlg.deleteLater()

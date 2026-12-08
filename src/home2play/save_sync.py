@@ -2281,6 +2281,44 @@ def plan_sync_all(
     return plan
 
 
+@dataclass(frozen=True)
+class StoredSyncCopy:
+    """A copy in this replica without a matching local game target; not an apply operation."""
+
+    game_name: str
+    heads: tuple[repo.Revision, ...]
+
+
+def list_unlinked_sync_copies(sync_root: Path, plan: Sequence[SyncPlanItem]) -> list[StoredSyncCopy]:
+    """List stored revision heads separately from the installed games' push/pull plan."""
+    marker = sync_root / repo.ROOT_MARKER
+    if sync_root.is_symlink() or marker.is_symlink() or not marker.is_file():
+        return []
+    installed = {item.slug for item in plan}
+    try:
+        # The plan checks the format, and a backup-only result must also validate an empty plan's root.
+        repo.open_sync_root(sync_root, initialize=False)
+        children = sorted(sync_root.iterdir())
+    except (OSError, repo.SyncFolderUnavailable):
+        return []
+    copies = []
+    for game_dir in children:
+        slug = game_dir.name
+        if slug in installed or not re.fullmatch(r"[a-zA-Z0-9_-]{1,150}", slug):
+            continue
+        if game_dir.is_symlink() or not game_dir.is_dir():
+            continue
+        # A history-only marker with the same digest must not hide a usable ZIP.
+        by_digest = {head.content_digest: head for head in repo.scan_game_folder(game_dir).heads()
+                     if not head.pruned and head.file_count > 0}
+        heads = tuple(sorted(by_digest.values(), key=lambda head: (head.created_at, head.rev_id)))
+        if not heads:
+            continue
+        name = "".join(ch for ch in heads[-1].game_name[:160] if ch.isprintable()).strip() or slug
+        copies.append(StoredSyncCopy(name, heads))
+    return copies
+
+
 def _ancestry_still_arriving(state: repo.RepoState, ids: Iterable[str]) -> bool:
     """True when a revision names a parent that is not here yet (and can still arrive).
 

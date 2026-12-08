@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import threading
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from zipfile import ZipFile
 
 from PySide6.QtCore import QThread, Signal
 
+from . import save_sync_repo
 from .cleanup import CleanupCandidate, delete_cleanup_candidates_checked, find_cleanup_candidates
 from .i18n import tr
 from .library import discover_libraries
@@ -209,16 +211,68 @@ class MaintHealthWorker(QThread):
         )
 
 
+@dataclass(frozen=True)
+class OldSaveNotice:
+    kind: str
+    root: Path
+    count: int
+    size_bytes: int
+
+
+def find_old_save_notices(
+    roots: tuple[tuple[str, Path], ...], *, cancelled: Callable[[], bool],
+) -> list[OldSaveNotice]:
+    """Preview prunable revisions only in existing, recognized sync folders; never write."""
+    notices: list[OldSaveNotice] = []
+    seen: set[Path] = set()
+    for kind, root in roots:
+        if cancelled():
+            break
+        try:
+            if root.is_symlink():
+                continue
+            resolved = root.resolve(strict=True)
+            if resolved in seen or not resolved.is_dir():
+                continue
+            seen.add(resolved)
+            marker = resolved / save_sync_repo.ROOT_MARKER
+            if not marker.is_file() or marker.is_symlink():
+                continue
+            with marker.open("rb") as handle:
+                data = handle.read(4097)
+            if len(data) > 4096:
+                continue
+            info = json.loads(data)
+            if not isinstance(info, dict) or info.get("format") != save_sync_repo.FORMAT:
+                continue
+            count = size = 0
+            for game in resolved.iterdir():
+                if cancelled():
+                    return []
+                if game.name.startswith(".") or game.is_symlink() or not game.is_dir():
+                    continue
+                plan = save_sync_repo.plan_cleanup(game)
+                count += len(plan.remove)
+                size += plan.freed_bytes
+            if count:
+                notices.append(OldSaveNotice(kind, resolved, count, size))
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return notices
+
+
 class MaintScanWorker(QThread):
     """Scan for cleanup candidates without copying saves or deleting anything."""
 
     found = Signal(list)
+    old_saves_found = Signal(list)
     cancelled = Signal()
     failed = Signal(str)
 
-    def __init__(self, paths: SteamPaths | None) -> None:
+    def __init__(self, paths: SteamPaths | None, *, save_roots: tuple[tuple[str, Path], ...] = ()) -> None:
         super().__init__()
         self._paths = paths
+        self._save_roots = save_roots
         self._cancel_event = threading.Event()
 
     def cancel(self) -> None:
@@ -238,9 +292,11 @@ class MaintScanWorker(QThread):
                 include_system_caches=True,
                 cancelled=self.is_cancelled,
             )
+            notices = find_old_save_notices(self._save_roots, cancelled=self.is_cancelled)
             if self.is_cancelled():
                 self.cancelled.emit()
                 return
+            self.old_saves_found.emit(notices)
             self.found.emit(cands)
         except Exception as exc:
             self.failed.emit(_format_worker_error(exc))

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Reviewing received saves keeps LAN/Tailscale sharing available. Closing the share promptly releases active connections; a refused connection shows how to reconnect.
+- Show transferred backups even when the game is not installed on this device. Settings cleanup can flag old save revisions without deleting them automatically.
 
 ## 0.53.6
 

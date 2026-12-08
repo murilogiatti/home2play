@@ -594,3 +594,70 @@ def test_folder_sync_dialog_does_not_claim_another_device_synced(tmp_path: Path,
     finally:
         i18n.set_language(previous)
         win.close()
+
+
+def test_folder_sync_shows_received_backup_without_a_local_game(tmp_path: Path, monkeypatch) -> None:
+    from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QTableWidget
+
+    from home2play import save_sync_repo
+
+    win = _make_offscreen_window(tmp_path, monkeypatch)
+    prefix = tmp_path / "only-on-deck"
+    save = prefix / "drive_c/users/steamuser/Documents/NewGame/save.dat"
+    save.parent.mkdir(parents=True)
+    save.write_bytes(b"Keep a copy without installing this game")
+    folder = tmp_path / "replica"
+    monkeypatch.setattr(save_sync_repo, "device_label", lambda: "Steam Deck")
+    assert save_sync.push_game_saves("Only on Deck", prefix, folder) is not None
+    monkeypatch.setattr(save_sync_dialog, "collect_save_targets", lambda _win: [])
+    before = {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+    previous = i18n.get_language()
+    rendered = []
+
+    def inspect_dialog(dialog: QDialog) -> int:
+        table = dialog.findChild(QTableWidget)
+        assert table is not None
+        for _ in range(100):
+            if table.rowCount() and table.item(0, 3) is not None:
+                break
+            QTest.qWait(20)
+        assert table.rowCount() == 1
+        assert table.item(0, 0).text() == "Only on Deck"
+        assert table.item(0, 1).text() == "Steam Deck"
+        assert table.item(0, 2).text() == "Backup guardado"
+        assert "não foi aplicada" in table.item(0, 3).text()
+        assert any("1 jogo(s) com backup guardado" in label.text() for label in dialog.findChildren(QLabel))
+        for key in ("save_sync.btn_sync_now", "save_sync.btn_preview"):
+            btn = next(b for b in dialog.findChildren(QPushButton) if b.text() == i18n.tr(key))
+            assert not btn.isEnabled()
+        rendered.append(True)
+        return 0
+
+    monkeypatch.setattr(QDialog, "exec", inspect_dialog)
+    try:
+        i18n.set_language("pt_BR")
+        save_sync_dialog.open_save_sync_dialog(win, folder_override=folder)
+        assert rendered == [True]
+        assert before == {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+    finally:
+        i18n.set_language(previous)
+        win.close()
+
+
+def test_saves_can_open_existing_network_backups_without_starting_a_share(tmp_path: Path, monkeypatch) -> None:
+    from PySide6.QtWidgets import QPushButton
+
+    win = _make_offscreen_window(tmp_path, monkeypatch)
+    open_review = mock.Mock()
+    monkeypatch.setattr(save_sync_dialog, "open_save_sync_dialog", open_review)
+    monkeypatch.setattr(save_sync_dialog, "saves_dir", lambda: tmp_path)
+    share = mock.Mock()
+    monkeypatch.setattr("home2play.ui_dialogs.lan_sync_dialog.open_lan_sync_dialog", share)
+    try:
+        button = next(b for b in win.findChildren(QPushButton) if b.text() == i18n.tr("saves.btn_network_backups"))
+        button.click()
+        open_review.assert_called_once_with(win, folder_override=tmp_path / "lan_sync_replica")
+        share.assert_not_called()
+        assert not (tmp_path / "lan_sync_replica").exists()
+    finally:
+        win.close()
