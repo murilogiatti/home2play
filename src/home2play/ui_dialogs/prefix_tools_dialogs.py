@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -45,6 +45,7 @@ from ..optiscaler import (
     swap_proxy_override,
     uninstall_optiscaler_for_game,
 )
+from ..prefix_program import validate_prefix_file
 from ..runtime_manager import (
     WINDOWS_VERSIONS,
     WINE_TOOLS,
@@ -132,6 +133,11 @@ def run_exe_in_prefix_dialog(
         if not exe_path_str or win._closing_pending:
             return
         exe_path = Path(exe_path_str)
+        try:
+            validate_prefix_file(exe_path)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(_dialog_parent(win), __app_name__, str(exc))
+            return
         patch = identify_gog_patch(exe_path)
         if patch is not None:
             registration = gog_registration(prefix_dir, game_exe)
@@ -176,7 +182,9 @@ def run_exe_in_prefix_dialog(
             )
             if ans != QMessageBox.StandardButton.Yes:
                 return
-        worker = RunExeInPrefixWorker(prefix_dir, exe_path, proton_dir=proton_dir, steam_target=steam_target)
+        worker = RunExeInPrefixWorker(
+            prefix_dir, exe_path, proton_dir=proton_dir, steam_target=steam_target, capture_details=True,
+        )
         win._track_worker(worker)
         worker.status.connect(win.status_label.setText)
 
@@ -192,8 +200,18 @@ def run_exe_in_prefix_dialog(
                 QMessageBox.information(_dialog_parent(win), __app_name__, msg)
 
         def _err(err: str) -> None:
-            if not win._closing_pending:
-                QMessageBox.critical(_dialog_parent(win), __app_name__, tr("run_exe.error", err=err))
+            if win._closing_pending:
+                return
+            dlg = QMessageBox(_dialog_parent(win))
+            dlg.setIcon(QMessageBox.Icon.Critical)
+            dlg.setWindowTitle(__app_name__)
+            dlg.setTextFormat(Qt.TextFormat.PlainText)
+            dlg.setText(tr("run_exe.error", err=err))
+            if worker.exited_nonzero:
+                dlg.setInformativeText(tr("run_exe.installer_hint"))
+            if worker.diagnostic_output:
+                dlg.setDetailedText(worker.diagnostic_output)
+            dlg.exec()
 
         worker.finished_ok.connect(_ok)
         worker.failed.connect(_err)

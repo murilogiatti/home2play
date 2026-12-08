@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import requests
 from PySide6.QtCore import QThread, Signal
 
 from . import classify
@@ -33,6 +36,8 @@ from .fsutil import CopyCancelledError, folder_keys
 from .game_root import infer_game_root_from_exe
 from .i18n import tr
 from .library import Library
+from .play_monitor import running_game_prefixes
+from .prefix_program import validate_prefix_file
 from .runtime_manager import (
     _load_versions,
     check_runtime_updates,
@@ -693,6 +698,8 @@ class RunExeInPrefixWorker(QThread):
     status = Signal(str)
     finished_ok = Signal()
     failed = Signal(str)
+    _active_prefixes: set[Path] = set()
+    _prefix_lock = threading.Lock()
 
     def __init__(
         self,
@@ -701,6 +708,7 @@ class RunExeInPrefixWorker(QThread):
         proton_dir: Path | None = None,
         allow_download: bool = True,
         steam_target: SteamPatchTarget | None = None,
+        capture_details: bool = False,
     ) -> None:
         super().__init__()
         self.prefix_dir = prefix_dir
@@ -708,13 +716,41 @@ class RunExeInPrefixWorker(QThread):
         self.proton_dir = proton_dir
         self.allow_download = allow_download
         self.steam_target = steam_target
+        self.capture_details = capture_details
+        self.diagnostic_output = ""
+        self.exited_nonzero = False
 
     def run(self) -> None:
+        self.exited_nonzero = False
+        self.diagnostic_output = ""
+        active: Path | None = None
+        lines: deque[str] | None = None
         try:
+            lines = deque(maxlen=12)
+
+            def collect(line: str) -> None:
+                # In-memory and local only. Strip control codes and signed-URL query parameters.
+                cleaned = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", line)
+                cleaned = re.sub(r"(https?://[^?\s]+)\?\S+", r"\1?[redacted]", cleaned)
+                printable = "".join(c for c in cleaned if c.isprintable()).strip()
+                if printable and lines is not None:
+                    lines.append(printable[:400])
+
+            on_line = collect if self.capture_details else None
+            if self.capture_details:
+                validate_prefix_file(self.exe_path)
+                key = self.prefix_dir.resolve()
+                with self._prefix_lock:
+                    if key in self._active_prefixes:
+                        raise RuntimeError(tr("run_exe.steam_prefix_busy"))
+                    self._active_prefixes.add(key)
+                    active = key
+                if self.steam_target is None and running_game_prefixes([self.prefix_dir]):
+                    raise RuntimeError(tr("run_exe.steam_prefix_busy"))
             self.status.emit(tr("run_exe.running", exe=self.exe_path.name))
             if self.steam_target is not None:
                 rc = run_steam_patch(
-                    self.steam_target, self.exe_path, cancel_flag=self.isInterruptionRequested,
+                    self.steam_target, self.exe_path, cancel_flag=self.isInterruptionRequested, on_line=on_line,
                 )
             else:
                 kwargs: dict[str, Any] = {
@@ -723,13 +759,37 @@ class RunExeInPrefixWorker(QThread):
                 }
                 if not self.allow_download:
                     kwargs["allow_download"] = False
+                if on_line is not None:
+                    kwargs["on_line"] = on_line
                 rc = run_exe_in_prefix(self.exe_path, self.prefix_dir, **kwargs)
             if isinstance(rc, int) and rc != 0:
+                self.exited_nonzero = True
+                self.diagnostic_output = "\n".join(lines or ())
                 self.failed.emit(tr("run_exe.exit_code", name=self.exe_path.name, code=rc))
                 return
             self.finished_ok.emit()
-        except Exception as exc:
+        except requests.HTTPError as exc:
+            response = exc.response
+            if self.capture_details and response is not None and (
+                response.status_code == 429 or
+                (response.status_code == 403 and response.headers.get("X-RateLimit-Remaining") == "0")
+            ):
+                self.failed.emit(tr("run_exe.runtime_rate_limit"))
+                return
+            if self.capture_details and response is not None:
+                self.failed.emit(tr("run_exe.runtime_http", code=response.status_code))
+                return
             self.failed.emit(_format_worker_error(exc))
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            msg = tr("run_exe.runtime_network") if self.capture_details else _format_worker_error(exc)
+            self.failed.emit(msg)
+        except Exception as exc:
+            self.diagnostic_output = "\n".join(lines or ())
+            self.failed.emit(_format_worker_error(exc))
+        finally:
+            if active is not None:
+                with self._prefix_lock:
+                    self._active_prefixes.discard(active)
 
 
 from .ui_workers_library import (  # noqa: E402, F401

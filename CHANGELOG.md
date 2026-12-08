@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Library prefers readable local game versions. It can use Unreal project metadata and matching Windows ProductVersion resources; raw build IDs and generic engine/runtime versions are not shown as game versions.
+- Running a local update in a prefix now explains verified file/runtime failures and can display a short local diagnostic. Windows Installer packages and .msp patches are dispatched to msiexec; missing innoextract is described as optional.
 
 ## 0.53.4
 

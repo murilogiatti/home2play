@@ -7,13 +7,14 @@ import os
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 
 import vdf
 
 from .fsutil import clean_child_env
 from .i18n import tr
 from .play_monitor import running_game_prefixes
+from .prefix_program import prefix_program_args, validate_prefix_file
 from .runtime_manager import drain_stream_lines
 from .steam_compat import get_compat_tool_map
 from .steam_paths import SteamPaths, _list_steam_library_roots, list_installed_protons, resolve_proton_dir
@@ -104,12 +105,11 @@ def run_steam_patch(
     exe_path: Path,
     *,
     cancel_flag: Callable[[], bool] | None = None,
+    on_line: Callable[[str], None] | None = None,
 ) -> int:
     if cancel_flag and cancel_flag():
         raise RuntimeError(tr("run_exe.cancelled"))
-    suffix = exe_path.suffix.lower()
-    if suffix not in (".exe", ".msi") or not exe_path.is_file():
-        raise RuntimeError(tr("run_exe.invalid_local_file"))
+    validate_prefix_file(exe_path)
     exe_path = exe_path.resolve()
     prefix = target.prefix
     if not (prefix / "system.reg").is_file() or not (prefix / "drive_c").is_dir():
@@ -127,9 +127,7 @@ def run_steam_patch(
     env["STEAM_COMPAT_INSTALL_PATH"] = str(target.game_exe.parent if target.game_exe else exe_path.parent)
     env["SteamAppId"] = str(target.appid)
     # runinprefix uses the existing Wine prefix without reconfiguring it as a new game launch.
-    args = [str(exe_path)] if suffix == ".exe" else [
-        "msiexec", "/i", str(PureWindowsPath("Z:/", *exe_path.parts[1:])),
-    ]
+    args = prefix_program_args(exe_path)
     if cancel_flag and cancel_flag():
         raise RuntimeError(tr("run_exe.cancelled"))
     proc = subprocess.Popen(
@@ -137,4 +135,4 @@ def run_steam_patch(
         cwd=exe_path.parent, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, start_new_session=True,
     )
-    return drain_stream_lines(proc, cancel_flag, logging.debug, tr("run_exe.cancelled"))
+    return drain_stream_lines(proc, cancel_flag, on_line or logging.debug, tr("run_exe.cancelled"))

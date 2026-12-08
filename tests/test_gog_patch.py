@@ -87,6 +87,7 @@ def test_missing_registration_offers_full_setup_after_explicit_confirmation(tmp_
         mock.patch.object(dialog, "RunExeInPrefixWorker") as worker,
     ):
         dialog.run_exe_in_prefix_dialog(win, "steam", obj)
+        (tmp_path / NAME).touch()
         actions[0](str(tmp_path / NAME))
         assert len(actions) == 2
         text = dlg.setText.call_args.args[0]

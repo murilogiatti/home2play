@@ -174,6 +174,10 @@ def show_runtime_health(win: MainWindow, data: dict) -> None:
         "7z": tr("runtimes.tool_7z"),
         "innoextract": tr("runtimes.tool_innoextract"),
     }
-    win.lbl_rt_tools.setText("  ·  ".join(
-        f"{'✓' if ok else '✗'} {name} ({uses.get(name, '')})" for name, ok in tools.items()
-    ))
+    messages = []
+    for name, ok in tools.items():
+        if name == "innoextract" and not ok:
+            messages.append(tr("runtimes.inno_optional"))
+        else:
+            messages.append(f"{'✓' if ok else '✗'} {name} ({uses.get(name, '')})")
+    win.lbl_rt_tools.setText("  ·  ".join(messages))

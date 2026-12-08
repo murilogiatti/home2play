@@ -37,7 +37,7 @@ def local_steam(tmp_path: Path) -> tuple[SteamPatchTarget, Path, Path]:
     return target, binary, runtime
 
 
-@pytest.mark.parametrize("extension", ["exe", "msi"])
+@pytest.mark.parametrize("extension", ["exe", "msi", "msp"])
 def test_steam_patch_passes_existing_prefix_and_never_selects_umu(
     local_steam: tuple[SteamPatchTarget, Path, Path],
     tmp_path: Path,
@@ -64,7 +64,7 @@ def test_steam_patch_passes_existing_prefix_and_never_selects_umu(
     if extension == "exe":
         assert proof["args"][1:] == [str(patch)]
     else:
-        assert proof["args"][1:3] == ["msiexec", "/i"]
+        assert proof["args"][1:3] == ["msiexec", "/p" if extension == "msp" else "/i"]
         assert proof["args"][3].startswith("Z:")
         assert proof["args"][3].endswith(patch.name)
     assert proof["compatdata"] == str(target.prefix.parent)
@@ -128,6 +128,7 @@ def test_configure_steam_never_offers_or_checks_for_umu(
     win = mock.Mock(paths=target.paths, _closing_pending=False)
     win._warn_if_win32_prefix.return_value = False
     patch = tmp_path / "GOG patch.exe"
+    patch.touch()
     with (
         mock.patch.object(dialog, "_dialog_parent", return_value=None),
         mock.patch.object(dialog, "_pick_file_async") as pick,

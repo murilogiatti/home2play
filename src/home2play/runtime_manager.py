@@ -46,6 +46,7 @@ from .fsutil import (
 )
 from .i18n import tr
 from .modes import is_immutable_os
+from .prefix_program import prefix_program_args
 from .steam_paths import dir_size_bytes as _dir_size_bytes
 
 if TYPE_CHECKING:
@@ -2636,6 +2637,7 @@ def run_exe_in_prefix(
     *,
     cancel_flag: Callable[[], bool] | None = None,
     idle_timeout: float | None = None,
+    on_line: Callable[[str], None] | None = None,
 ) -> int:
     """Run a Windows executable via umu-run.
 
@@ -2658,7 +2660,7 @@ def run_exe_in_prefix(
                 resolved_proton = steam_proton.parent
             else:
                 raise RuntimeError(
-                    "No UMU-Proton or official Steam Proton installation found. Install Proton first."
+                    tr("run_exe.runtime_proton_missing")
                 )
 
     if allow_download:
@@ -2666,11 +2668,11 @@ def run_exe_in_prefix(
     else:
         umu_run = find_system_umu_run() or get_umu_run_path()
         if not umu_run.is_file():
-            raise RuntimeError("umu-run is not installed.")
+            raise RuntimeError(tr("run_exe.runtime_umu_missing"))
     prefix_dir.mkdir(parents=True, exist_ok=True)
     env = build_umu_env(prefix_dir, resolved_proton, game_id=game_id)
     builtin = str(exe_path) in WINE_TOOLS
-    cmd = [str(umu_run), str(exe_path)]
+    cmd = [str(umu_run), *prefix_program_args(exe_path)]
     # A Wine tool runs from the prefix, so a same-named file in the app's folder is never picked.
     cwd = str(prefix_dir) if builtin else (str(exe_path.parent) if exe_path.parent.is_dir() else None)
 
@@ -2682,7 +2684,7 @@ def run_exe_in_prefix(
             stderr=subprocess.STDOUT, start_new_session=True,
         )
         return drain_stream_lines(
-            proc, cancel_flag, logging.debug, tr("run_exe.cancelled"), idle_timeout=idle_timeout,
+            proc, cancel_flag, on_line or logging.debug, tr("run_exe.cancelled"), idle_timeout=idle_timeout,
         )
 
     subprocess.Popen(
