@@ -271,3 +271,19 @@ def test_var_home_and_var_mnt_symlink_compatibility(tmp_path: Path) -> None:
         gdir.mkdir(parents=True)
         detected = library.library_for_path(gdir)
         assert detected is not None and detected.internal is True
+
+
+def test_runtime_fallback_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import tempfile
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "missing"))
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    folder = tmp_path / f"home2play-{os.geteuid()}"
+    folder.mkdir()
+    (folder / "home2play.lock").write_text(str(os.getppid()))
+    assert library._another_window_open()
+    target = folder.rename(tmp_path / "target")
+    folder.symlink_to(target)
+    assert not library._another_window_open()
+    with mock.patch.object(os, "geteuid", return_value=os.geteuid() + 1):
+        assert not library._another_window_open(target)

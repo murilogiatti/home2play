@@ -39,3 +39,9 @@ def test_playtime_adds_sessions_and_skips_failed_starts() -> None:
     assert le.format_duration(59) == "0 min"
     s.data[le.PLAYTIME_KEY] = "not json"
     assert le.playtime(s, "k") == (0.0, 0.0)
+
+
+def test_playtime_rejects_invalid_numbers() -> None:
+    settings = _Settings()
+    settings.setValue(le.PLAYTIME_KEY, '{"a":[true,1],"b":[2,false],"c":[NaN,1],"d":[1,Infinity],"ok":[3,4.5]}')
+    assert le.playtime_table(settings) == {"ok": [3.0, 4.5]}

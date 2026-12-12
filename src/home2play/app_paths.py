@@ -66,6 +66,15 @@ def cache_dir(*, home: Path | None = None) -> Path:
     return _app_dir(_base(_CACHE, home))
 
 
+def _default_runtime_dir() -> Path:
+    xdg = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    if xdg:
+        base = Path(xdg)
+        if base.is_dir():
+            return runtime_dir(base)
+    return Path(tempfile.gettempdir()) / f"home2play-{os.geteuid()}"
+
+
 def runtime_dir(base: Path) -> Path:
     return base / __app_name__
 

@@ -7,6 +7,7 @@ its own play time for Steam shortcuts, so only games home2play starts itself are
 from __future__ import annotations
 
 import json
+import math
 import time
 from typing import Any, Protocol
 
@@ -53,8 +54,14 @@ def playtime_table(settings: _Settings) -> dict[str, list[float]]:
         return {}
     out: dict[str, list[float]] = {}
     for key, row in data.items():
-        if isinstance(row, list) and len(row) == 2 and all(isinstance(x, (int, float)) for x in row):
-            out[str(key)] = [float(row[0]), float(row[1])]
+        if not isinstance(row, list) or len(row) != 2 or not all(type(x) in (int, float) for x in row):
+            continue
+        try:
+            values = [float(x) for x in row]
+        except OverflowError:
+            continue
+        if all(map(math.isfinite, values)):
+            out[str(key)] = values
     return out
 
 

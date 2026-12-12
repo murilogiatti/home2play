@@ -732,7 +732,7 @@ def snapshot_steamcloud_appid(snapshot_zip: Path) -> str | None:
 
 def archive_has_steamcloud(archive_path: Path) -> bool:
     """True when a snapshot zip holds Steam cloud ("steamcloud") files."""
-    with zipfile.ZipFile(archive_path, "r") as zf:
+    with repo._open_revision_zip(archive_path) as zf:
         for info in zf.infolist()[:_RESTORE_MAX_ENTRIES]:
             parsed = None if info.is_dir() else _parse_sync_zip_entry(info.filename)
             if parsed is not None and parsed[0] == "steamcloud":
@@ -1155,7 +1155,7 @@ def restore_prefix_state_snapshot(snapshot_zip: Path, prefix_dir: Path) -> tuple
     staged_by_target: dict[Path, tuple[Path, str]] = {}
     total_bytes = 0
     try:
-        with zipfile.ZipFile(snapshot_zip, "r") as zf:
+        with repo._open_revision_zip(snapshot_zip) as zf:
             infolist = zf.infolist()
             if len(infolist) > _RESTORE_MAX_ENTRIES:
                 raise RuntimeError(
@@ -2003,7 +2003,7 @@ def _validate_restore_archive(
     enforce_game_roots: bool = True,
 ) -> None:
     """Validate archive limits and fail-closed game/ save-root restrictions before any write."""
-    with zipfile.ZipFile(archive_path, "r") as zf:
+    with repo._open_revision_zip(archive_path) as zf:
         _validate_open_zip(
             zf,
             game_name=game_name,
@@ -2037,7 +2037,7 @@ def _restore_saves_archive(
     verified_targets: set[Path] = set()
 
     try:
-        with zipfile.ZipFile(archive_path, "r") as zf:
+        with repo._open_revision_zip(archive_path) as zf:
             infolist = _validate_open_zip(
                 zf,
                 game_name=game_name,
@@ -2516,7 +2516,7 @@ def preview_sync_operation(
         preview_heads = repo.scan_game_folder(preview_dir).distinct_heads() if preview_dir.is_dir() else []
         latest_zip = preview_heads[-1].path if preview_heads else None
         if latest_zip is not None and latest_zip.is_file() and not latest_zip.is_symlink():
-            with zipfile.ZipFile(latest_zip, "r") as zf:
+            with repo._open_revision_zip(latest_zip) as zf:
                 infos = [i for i in zf.infolist() if i.filename != repo.REV_MANIFEST]
                 if len(infos) > _RESTORE_MAX_ENTRIES:
                     raise ValueError(

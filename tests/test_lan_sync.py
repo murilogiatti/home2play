@@ -514,6 +514,7 @@ def test_reveal_requires_the_committed_nonce_and_original_certificate(tmp_path: 
         assert not server.activity.pending_sas
         wrong_nonce = {"pair_id": reply["pair_id"], "nonce": (b"x" * 32).hex()}
         assert _post_pair(server, wrong_nonce, _credentials(original)[1])[0] == 400
+        assert _post_pair(server, dict(good_offer))[0] == 403
         assert not server.activity.pending_pair_id
         assert server.activity.pairing_open
         assert set(lan_sync.list_trusted_peers(host_state)) == {lan_sync.get_self_device_id(other)}
@@ -548,6 +549,8 @@ def test_pairing_slot_reopens_during_same_window(tmp_path: Path, release: str) -
         assert server.activity.pairing_open
         assert not server.activity.pending_pair_id
         assert server._httpd.pairing_until == until
+        assert _post_pair(server, dict(offer))[0] == 403  # same IP: a cancel cannot re-take the slot either
+        server.open_pairing()
         assert lan_sync.pair_with_peer(_address(server), _confirm_codes(server), trusted_path=second) == server.device_id
         assert set(lan_sync.list_trusted_peers(host_state)) == {lan_sync.get_self_device_id(second)}
 
@@ -2257,3 +2260,42 @@ def test_receiver_refuses_a_revision_it_pruned(tmp_path: Path) -> None:
         revs / "rev-1.zip", 10, "0" * 64, lambda n: called.append(n) or b"x" * n,
     )
     assert not called and not (revs / "rev-1.zip").exists()
+
+
+@pytest.mark.parametrize("failure", ["refuse", "expire", "nonce"])
+def test_pair_block_by_offer_ip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    host = tmp_path / "host.json"
+    server = lan_sync.LanSyncServer(tmp_path, trusted_path=host)
+    monkeypatch.setattr(lan_sync.http.server.ThreadingHTTPServer, "__init__", lambda *args: None)
+    server._httpd = srv = lan_sync._SyncHTTPServer(
+        ("127.0.0.1", 0), tmp_path, "Host", server.device_id, lan_sync._ensure_device_tls(host), host,
+    )
+    handler = object.__new__(lan_sync._SyncRequestHandler)
+    handler.server = srv
+    handler.client_address = ("192.0.2.1", 1234)
+    nonce = b"x" * 32
+    offer = _offer(tmp_path / "client.json", nonce)
+    monkeypatch.setattr(handler, "_client_fingerprint", lambda: offer["cert_fp"])
+    server.open_pairing()
+    status, reply = handler._pair_reply(dict(offer))
+    assert status == 200
+    pair_id = reply["pair_id"]
+    if failure == "expire":
+        assert srv.pending_pair
+        srv.pending_pair.expires_at = 0
+    elif failure == "nonce":
+        assert handler._pair_reply({"pair_id": pair_id, "nonce": "00" * 32})[0] == 400
+    else:
+        assert handler._pair_reply({"pair_id": pair_id, "nonce": nonce.hex()})[0] == 200
+        assert server.confirm_pairing(pair_id, False)
+    assert handler._pair_reply(dict(offer))[0] == 403
+    handler.client_address = ("192.0.2.2", 1234)
+    assert handler._pair_reply(dict(offer))[0] == 200
+    server.open_pairing()
+    handler.client_address = ("192.0.2.1", 1234)
+    status, reply = handler._pair_reply(dict(offer))
+    assert status == 200
+    pair_id = reply["pair_id"]
+    assert handler._pair_reply({"pair_id": pair_id, "nonce": nonce.hex()})[0] == 200
+    assert server.confirm_pairing(pair_id, True)
+    assert handler._pair_reply({"pair_id": pair_id, "accepted": True})[0] == 200

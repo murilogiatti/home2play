@@ -79,7 +79,10 @@ def search_steam_games(query: str, limit: int = 8) -> list[SteamMatch]:
         params={"term": query.strip(), "l": "english", "cc": "us"},
         headers={"User-Agent": USER_AGENT},
         timeout=12,
+        allow_redirects=False,
     )
+    if 300 <= resp.status_code < 400:
+        return []
     resp.raise_for_status()
     try:
         payload = resp.json()
@@ -95,6 +98,7 @@ def search_steam_games(query: str, limit: int = 8) -> list[SteamMatch]:
     return matches
 
 
+_STEAMGRIDDB_IMAGE_HOSTS = frozenset({"cdn2.steamgriddb.com", "cdn.steamgriddb.com"})
 _ALLOWED_ARTWORK_HOSTS = frozenset({
     "shared.fastly.steamstatic.com",
     "shared.akamai.steamstatic.com",
@@ -103,7 +107,7 @@ _ALLOWED_ARTWORK_HOSTS = frozenset({
     "cdn.akamai.steamstatic.com",
     "cdn.fastly.steamstatic.com",
     "steamcdn-a.akamaihd.net",
-    "cdn2.steamgriddb.com",
+    *_STEAMGRIDDB_IMAGE_HOSTS,
 })
 
 

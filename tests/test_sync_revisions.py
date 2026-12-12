@@ -1173,3 +1173,16 @@ def test_newer_lan_version_still_pointed_out_when_another_lan_one_matches_here(
     plan = save_sync.mark_newer_elsewhere(plan_sync_all([(GAME, two["a"])], folder), folder, lan)
     newer = plan[0].newer_elsewhere
     assert newer is not None and newer.content_digest != plan[0].local_digest
+
+
+@pytest.mark.parametrize("size,count", [(0xfffffffe, 1), (0, 20002)])
+def test_zip_limits_before_open(tmp_path: Path, size: int, count: int) -> None:
+    import struct
+
+    path = tmp_path / "save.zip"
+    path.write_bytes(struct.pack("<4s4H2IH", b"PK\x05\x06", 0, 0, count, count, size, 0, 0))
+    with mock.patch.object(zipfile, "ZipFile", side_effect=AssertionError("opened before checking limits")):
+        with pytest.raises(repo.RevisionInvalid):
+            repo.read_revision(path)
+        with pytest.raises(zipfile.BadZipFile):
+            save_sync.archive_has_steamcloud(path)

@@ -333,3 +333,11 @@ def test_stopping_the_runner_stops_the_game(tmp_path: Path) -> None:
     assert stopped.read_text(encoding="utf-8").strip() == "bye"  # the game got the signal and quit
     log = (standalone.game_log_dir(game) / "run.log").read_text(encoding="utf-8")
     assert f"exit code {rc}" in log  # the runner lived on to record it
+
+
+@pytest.mark.parametrize("flag", ["--version", "--doctor"])
+def test_run_forwards_app_flags(flag: str) -> None:
+    with mock.patch.object(game_runner, "run_game", return_value=0) as run_game, mock.patch.object(os, "umask"), \
+            mock.patch("home2play.doctor.main", return_value=0), pytest.raises(SystemExit):
+        cli.run(["run", "game", flag])
+    run_game.assert_called_once_with("game", [flag])

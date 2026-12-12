@@ -303,7 +303,7 @@ class LibraryFlow:
                 labels.get(("external", f"{ext.source}:{ext.name}:{ext.exe_path}"), default_runner),
                 str(ext.exe_path),
                 ("external", ext),
-                f"external:{ext.source}:{ext.name}:{ext.exe_path}",
+                self._play_key("external", ext),
             )
             for ext in external_games
             if not _inside_any(ext.exe_path, standalone_dirs)  # adopted: the home2play row is the game
@@ -801,7 +801,9 @@ class LibraryFlow:
 
     @staticmethod
     def _play_key(kind: str, obj: object) -> str:
-        """One Play state per game: Steam shortcuts by app id, the others by their folder."""
+        """One Play state per library entry."""
+        if isinstance(obj, ExternalLauncherGame):
+            return f"external:{obj.source}:{obj.name}:{obj.exe_path}"
         if isinstance(obj, ShortcutEntry):
             return f"steam:{obj.appid_u32}"
         return f"{kind}:{getattr(obj, 'game_dir', '') or getattr(obj, 'name', '')}"

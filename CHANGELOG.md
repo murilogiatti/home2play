@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.54.1
+
+- Save sync checks the size of a ZIP's index before opening any revision or snapshot, so an oversized file in a synced folder can't exhaust memory.
+- LAN pairing: a device whose offer was refused, cancelled, failed or expired can't take the pairing slot again until pairing is reopened.
+- `home2play run <uid> --version` (or `--doctor`) now starts the game and passes the option to it.
+- Each external launcher game has its own Play state, even when two games share a name.
+- SteamGridDB covers from both of its image servers load again; Steam store search no longer follows redirects.
+- Smaller hardening: the AppArmor fix runs with a clean environment, the "another window open" check reads the same lock folder as the app, and invalid playtime values are ignored.
+
 ## 0.54.0
 
 - Installers that run through `umu-run` (no Steam Proton on the computer) now run in a container that can't see your home folder, with throwaway copies of Proton and the Steam Runtime, so an installer can't read your files or plant changes in the Proton your games use. Preparing the copies takes a few seconds per install. A folder with `:` in its name is refused instead of running without the container.

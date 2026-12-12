@@ -546,3 +546,12 @@ def test_sizes_are_measured_off_the_gui_thread_and_old_results_are_dropped(mon) 
     newer = _phase_run(mon)  # the game was launched again before the answer came
     collect(4.0)
     assert newer.base_shader is None and mon.activity("g") == ("", 0)
+
+
+def test_external_play_identity(tmp_path: Path) -> None:
+    from home2play.launcher_scan import ExternalLauncherGame
+    from home2play.ui_flow_library import LibraryFlow
+
+    for source, exe in (("heroic", "a"), ("lutris", "a"), ("lutris", "b")):
+        game = ExternalLauncherGame(source, "Game", tmp_path / exe, tmp_path, None, "linux")
+        assert LibraryFlow._play_key("external", game) == f"external:{source}:Game:{game.exe_path}"

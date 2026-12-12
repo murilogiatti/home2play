@@ -147,13 +147,6 @@ def run(argv: list[str] | None = None) -> NoReturn:
     """
     initialize_paths()
     args = sys.argv[1:] if argv is None else list(argv)
-    if "--version" in args:
-        print(f"{__app_name__} {__version__}")
-        raise SystemExit(0)
-    if "--doctor" in args:
-        from .doctor import main as doctor_main
-
-        raise SystemExit(doctor_main(args))
     if args and args[0] == "run":
         if len(args) < 2 or not args[1].strip():
             print("Usage: home2play run <uid> [args...]", file=sys.stderr)
@@ -162,6 +155,14 @@ def run(argv: list[str] | None = None) -> NoReturn:
 
         os.umask(0o077)  # caches, stamps and logs the runner creates stay private, as with launch.sh
         raise SystemExit(run_game(args[1], args[2:]))
+
+    if "--version" in args:
+        print(f"{__app_name__} {__version__}")
+        raise SystemExit(0)
+    if "--doctor" in args:
+        from .doctor import main as doctor_main
+
+        raise SystemExit(doctor_main(args))
 
     configure_logging()
     if not env("LIBRARY_DIR").strip():  # a library chosen by hand is left where it is

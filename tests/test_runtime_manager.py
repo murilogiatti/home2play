@@ -694,9 +694,11 @@ def test_fix_bwrap_userns_confirmed_omits_sysctl_userns_disable(monkeypatch: pyt
     """fix_bwrap_userns(confirmed=True) installs an AppArmor bwrap profile and never disables kernel userns restriction."""
     monkeypatch.setattr(rm.shutil, "which", lambda name: "/usr/bin/pkexec" if name == "pkexec" else None)
 
+    monkeypatch.setattr(rm, "clean_child_env", lambda: {"LANG": "C"})
     captured_cmds: list[list[str]] = []
 
     def fake_run(cmd: list[str], **_kwargs):
+        assert _kwargs["env"] == {"LANG": "C"}
         captured_cmds.append(cmd)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 

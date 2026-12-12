@@ -546,12 +546,14 @@ def _library_in_use(roots: tuple[str, ...], proc: Path = Path("/proc")) -> bool:
 
 def _another_window_open(runtime: Path | None = None) -> bool:
     """True when another home2play window holds the single-instance lock (it may be using the library)."""
-    from .app_paths import runtime_dir
+    from .app_paths import _default_runtime_dir
 
     if runtime is None:
-        xdg = os.environ.get("XDG_RUNTIME_DIR", "").strip()
-        runtime = runtime_dir(Path(xdg)) if xdg else Path("/tmp") / f"home2play-{os.geteuid()}"
+        runtime = _default_runtime_dir()
     try:
+        st = runtime.lstat()
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
+            return False
         pid = int((runtime / "home2play.lock").read_text(encoding="utf-8", errors="replace").split()[0])
     except (OSError, ValueError, IndexError):
         return False

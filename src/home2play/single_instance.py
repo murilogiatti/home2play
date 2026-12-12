@@ -16,19 +16,10 @@ from pathlib import Path
 from PySide6.QtCore import QLockFile, QObject
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
-from .app_paths import runtime_dir
+from .app_paths import _default_runtime_dir
 
 _ACTIVATE_CMD = b"ACTIVATE\n"
 _ACK_REPLY = b"OK\n"
-
-
-def _default_runtime_dir() -> Path:
-    xdg = os.environ.get("XDG_RUNTIME_DIR", "").strip()
-    if xdg:
-        base = Path(xdg)
-        if base.is_dir():
-            return runtime_dir(base)
-    return Path(tempfile.gettempdir()) / f"home2play-{os.geteuid()}"
 
 
 class SingleInstanceGuard(QObject):

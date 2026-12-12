@@ -30,10 +30,11 @@ import time
 import uuid
 import zipfile
 import zlib
-from collections.abc import Iterable
-from contextlib import AbstractContextManager
+from collections.abc import Iterable, Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import BinaryIO
 
 from .app_paths import cache_dir, state_dir
 from .fsutil import atomic_write_bytes, file_lock
@@ -46,6 +47,7 @@ STAGING_DIR = ".staging"
 # On-disk name shared with earlier releases.
 REV_MANIFEST = "deckinstall-revision.json"
 _MANIFEST_MAX = 64 * 1024
+MAX_ZIP_DIRECTORY_BYTES = 96 * 1024 * 1024
 _DEFAULT_MAX_ENTRIES = 20_000
 _DEFAULT_MAX_FILE_BYTES = 512 * 1024 * 1024
 _DEFAULT_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
@@ -350,12 +352,31 @@ def _valid_parent_id(rev_id: str) -> bool:
     return _is_hex(rev_id, 32)
 
 
+class _ZipDirectoryTooLarge(zipfile.BadZipFile):
+    """The central directory exceeds the preflight budget."""
+
+
+@contextmanager
+def _open_revision_zip(source: Path | BinaryIO) -> Iterator[zipfile.ZipFile]:
+    # ZipFile loads the entire central directory on open. Check the same handle first.
+    with (source.open("rb") if isinstance(source, Path) else nullcontext(source)) as stream:
+        end = zipfile._EndRecData(stream)  # type: ignore[attr-defined]
+        if end is None:
+            raise zipfile.BadZipFile("Missing end of central directory")
+        directory_bytes = end[zipfile._ECD_SIZE]  # type: ignore[attr-defined]
+        entry_count = end[zipfile._ECD_ENTRIES_TOTAL]  # type: ignore[attr-defined]
+        if directory_bytes > MAX_ZIP_DIRECTORY_BYTES or entry_count > _DEFAULT_MAX_ENTRIES + 1:
+            raise _ZipDirectoryTooLarge("ZIP central directory too large")
+        with zipfile.ZipFile(stream) as zf:
+            yield zf
+
+
 def read_revision(path: Path) -> Revision:
     """Read a revision's manifest (cheap: no CRC pass). Raises RevisionInvalid."""
     if path.is_symlink() or not path.is_file():
         raise RevisionInvalid("not a regular file")
     try:
-        with zipfile.ZipFile(path) as zf:
+        with _open_revision_zip(path) as zf:
             return _revision_from_manifest(_read_manifest(zf), path)
     except (zipfile.BadZipFile, zlib.error, OSError, EOFError) as exc:
         raise RevisionInvalid(f"not a complete ZIP yet: {exc}") from exc
@@ -474,7 +495,7 @@ def apply_cleanup(plan: CleanupPlan) -> int:
             try:
                 if not rev.path.resolve().is_relative_to(revs_resolved):
                     continue
-                with zipfile.ZipFile(rev.path) as zf:
+                with _open_revision_zip(rev.path) as zf:
                     manifest = zf.read(REV_MANIFEST)
                 marker = rev.path.with_name(rev.rev_id + PRUNED_SUFFIX)
                 atomic_write_bytes(marker, manifest)
@@ -571,7 +592,7 @@ def verified_local_copy(
     copy = Path(name)
     try:
         shutil.copyfile(rev.path, copy)
-        with zipfile.ZipFile(copy) as zf:
+        with _open_revision_zip(copy) as zf:
             _check_zip_limits(
                 zf,
                 max_entries=max_entries,
@@ -704,7 +725,7 @@ def read_revision_at(
     max_total_bytes: int = _DEFAULT_MAX_TOTAL_BYTES,
 ) -> Revision:
     """Fully check a just-written staging file before it is published."""
-    with zipfile.ZipFile(path) as zf:
+    with _open_revision_zip(path) as zf:
         _check_zip_limits(
             zf,
             max_entries=max_entries,

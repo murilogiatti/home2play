@@ -15,12 +15,11 @@ from typing import Any
 import requests
 
 from .app_paths import config_dir, env
-from .artwork import USER_AGENT, _download_first, _validate_appid
+from .artwork import _STEAMGRIDDB_IMAGE_HOSTS, USER_AGENT, _download_first, _validate_appid
 from .fsutil import atomic_write_text
 
 API_BASE = "https://www.steamgriddb.com/api/v2"
 KEY_ENV = "HOME2PLAY_STEAMGRIDDB_KEY"
-_IMAGE_HOSTS = frozenset({"cdn2.steamgriddb.com", "cdn.steamgriddb.com"})
 
 # kind -> (API collection, query, grid file stem suffix). Steam names the files <appid><suffix>.<ext>.
 _KINDS: dict[str, tuple[str, dict[str, str], str]] = {
@@ -89,7 +88,7 @@ def _first_image_url(collection: str, owner: str, key: str, params: dict[str, st
     for item in data if isinstance(data, list) else []:
         url = str(item.get("url") or "") if isinstance(item, dict) else ""
         parsed = urllib.parse.urlparse(url)
-        if parsed.scheme == "https" and (parsed.hostname or "") in _IMAGE_HOSTS:
+        if parsed.scheme == "https" and (parsed.hostname or "") in _STEAMGRIDDB_IMAGE_HOSTS:
             return url
     return ""
 

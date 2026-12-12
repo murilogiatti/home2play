@@ -70,3 +70,19 @@ def test_steam_appid_uses_the_steam_platform(tmp_path: Path) -> None:
     with mock.patch.object(sg.requests, "get", side_effect=fake_get):
         assert sg.fill_missing_artwork(7, tmp_path, name="Indie", steam_appid=570, key="k") == {}
     assert urls and all("/steam/570" in u for u in urls)
+
+
+def test_steam_search_rejects_redirects() -> None:
+    from home2play import artwork
+
+    with mock.patch.object(artwork.requests, "get") as get:
+        get.return_value.status_code = 302
+        get.return_value.json.return_value = {"items": [{"id": 1, "name": "Game"}]}
+        assert artwork.search_steam_games("Game") == []
+        assert get.call_args.kwargs["allow_redirects"] is False
+
+
+def test_both_grid_cdns_allowed() -> None:
+    from home2play import artwork
+
+    assert {"cdn2.steamgriddb.com", "cdn.steamgriddb.com"} <= artwork._ALLOWED_ARTWORK_HOSTS

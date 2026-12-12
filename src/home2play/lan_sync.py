@@ -66,7 +66,7 @@ MAX_ZIP_ENTRIES = save_sync_repo._DEFAULT_MAX_ENTRIES
 MAX_ZIP_UNCOMPRESSED_BYTES = save_sync_repo._DEFAULT_MAX_TOTAL_BYTES
 MAX_ZIP_FILE_BYTES = save_sync_repo._DEFAULT_MAX_FILE_BYTES
 # Allow for two copies of archive paths, ZIP64 headers, and deflate overhead.
-MAX_ZIP_DIRECTORY_BYTES = 96 * 1024 * 1024
+MAX_ZIP_DIRECTORY_BYTES = save_sync_repo.MAX_ZIP_DIRECTORY_BYTES
 MAX_REV_BYTES = MAX_ZIP_UNCOMPRESSED_BYTES + 2 * MAX_ZIP_DIRECTORY_BYTES
 TRANSFER_CHUNK_BYTES = 1024 * 1024
 TLS_RECORD_BYTES = 16 * 1024
@@ -202,6 +202,7 @@ class _PendingPair:
     cert_pem: str
     cert_fp: str
     ip: str
+    offer_ip: str
     port: int
     commitment: str
     server_nonce: str
@@ -396,21 +397,9 @@ def is_safe_id(value: str) -> bool:
     return bool(SAFE_ID_RE.fullmatch(value)) and value not in (".", "..") and ".." not in value
 
 
-def _open_revision_zip(source: BinaryIO) -> zipfile.ZipFile:
-    # ZipFile loads the entire central directory on open. Bound it before allocating.
-    end = zipfile._EndRecData(source)  # type: ignore[attr-defined]
-    if end is None:
-        raise _RevisionError("invalid_zip")
-    directory_bytes = end[zipfile._ECD_SIZE]  # type: ignore[attr-defined]
-    entry_count = end[zipfile._ECD_ENTRIES_TOTAL]  # type: ignore[attr-defined]
-    if directory_bytes > MAX_ZIP_DIRECTORY_BYTES or entry_count > MAX_ZIP_ENTRIES + 1:
-        raise _RevisionError("too_large")
-    return zipfile.ZipFile(source)
-
-
 def _check_revision_zip(source: BinaryIO) -> None:
     try:
-        with _open_revision_zip(source) as zf:
+        with save_sync_repo._open_revision_zip(source) as zf:
             for info in zf.infolist():
                 name = info.filename.replace("\\", "/")
                 if name.startswith("/") or ".." in Path(name).parts:
@@ -432,6 +421,8 @@ def _check_revision_zip(source: BinaryIO) -> None:
                 with zf.open(info) as member:
                     while member.read(TRANSFER_CHUNK_BYTES):
                         pass
+    except save_sync_repo._ZipDirectoryTooLarge as exc:
+        raise _RevisionError("too_large") from exc
     except (zipfile.BadZipFile, EOFError, ValueError, RuntimeError, zlib.error) as exc:
         raise _RevisionError("invalid_zip") from exc
 
@@ -486,7 +477,7 @@ def _game_names(repo_root: Path, revisions: dict[str, list[str]]) -> dict[str, s
             with _name_cache_lock:
                 cached = _name_cache.get(key)
             if cached is None:
-                with os.fdopen(open_regular_fd(path), "rb") as source, _open_revision_zip(source) as zf:
+                with os.fdopen(open_regular_fd(path), "rb") as source, save_sync_repo._open_revision_zip(source) as zf:
                     name = save_sync_repo._read_manifest(zf).get("game_name")
                 cached = _clean_game_name(name) if isinstance(name, str) else ""
                 with _name_cache_lock:
@@ -1055,6 +1046,7 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         self.active_requests = 0
         self.revision_hashes: dict[tuple[str, int, int, int, int], str] = {}
         self.lock = threading.Lock()
+        self.blocked_pair_ips: set[str] = set()
         self.pending_pair: _PendingPair | None = None
         self.completed_pair: _PendingPair | None = None
         self.completed_until = 0.0
@@ -1140,7 +1132,9 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
             if authenticated and self.activity_state == "syncing":
                 self.activity_updated_at = time.monotonic()
 
-    def _clear_pair(self) -> None:
+    def _clear_pair(self, *, block: bool = False) -> None:
+        if block and self.pending_pair is not None:
+            self.blocked_pair_ips.add(self.pending_pair.offer_ip)
         self.pending_pair = None
         self.pair_tls_context = None
 
@@ -1148,7 +1142,7 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         pair = self.pending_pair
         if pair is not None and now >= min(pair.expires_at, self.pairing_until):
             logging.info("LAN pairing expired for %s (%s)", pair.device, pair.ip)
-            self._clear_pair()
+            self._clear_pair(block=True)
             return None
         return pair
 
@@ -1694,6 +1688,8 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             if now >= srv.pairing_until:
                 return 403, {}
             if "pair_id" not in msg:
+                if self.client_address[0] in srv.blocked_pair_ips:
+                    return 403, {}
                 if pair is not None:
                     return 409, {"error": "pair_busy"}
                 return self._pair_offer(msg, now)
@@ -1701,14 +1697,14 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
                 return 403, {}
             if msg.get("accepted") is False:
                 logging.info("LAN pairing declined by %s (%s)", pair.device, pair.ip)
-                srv._clear_pair()
+                srv._clear_pair(block=True)  # else cancel-and-reoffer keeps the only slot taken
                 return 403, {}
             if "nonce" in msg:
                 nonce = _pair_field(msg, "nonce", CERT_FP_RE)
                 if not nonce or not hmac.compare_digest(
                     hashlib.sha256(bytes.fromhex(nonce)).hexdigest(), pair.commitment,
                 ):
-                    srv._clear_pair()
+                    srv._clear_pair(block=True)
                     return 400, {}
                 if not pair.sas:
                     pair.ip = self.client_address[0]
@@ -1757,7 +1753,8 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
         pair = _PendingPair(
             pair_id=secrets.token_hex(16), peer_id=peer_id, cert_pem=pem, cert_fp=fp,
             device="".join(c for c in name if c.isprintable())[:64] or peer_id[:8],
-            ip=self.client_address[0], port=port, commitment=commitment, server_nonce=secrets.token_hex(32),
+            offer_ip=self.client_address[0], ip=self.client_address[0], port=port,
+            commitment=commitment, server_nonce=secrets.token_hex(32),
             expires_at=min(srv.pairing_until, now + PAIR_REVEAL_SECS),
         )
         srv.pending_pair = pair
@@ -1817,6 +1814,7 @@ class LanSyncServer:
         if (httpd := self._httpd) is not None:
             with httpd.lock:
                 httpd._clear_pair()
+                httpd.blocked_pair_ips.clear()
                 httpd.pairing_until = time.monotonic() + PAIR_TIMEOUT_SECS
             logging.info("LAN pairing mode opened")
 
@@ -1838,7 +1836,7 @@ class LanSyncServer:
                 pair.accepted = True
             else:
                 logging.info("LAN pairing declined for %s (%s)", pair.device, pair.ip)
-                httpd._clear_pair()
+                httpd._clear_pair(block=True)
             return True
 
     def start(self) -> None:

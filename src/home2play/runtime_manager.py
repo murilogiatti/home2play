@@ -2279,6 +2279,7 @@ def fix_bwrap_userns(confirmed: bool = False) -> tuple[bool, str]:
             text=True,
             check=False,
             timeout=120,
+            env=clean_child_env(),
         )
     except subprocess.TimeoutExpired:
         return (False, "Timed out applying AppArmor bwrap profile.")
