@@ -297,6 +297,8 @@ def _read_manifest(zf: zipfile.ZipFile) -> dict[str, object]:
         raise RevisionInvalid("no revision manifest") from exc
     if info.file_size > _MANIFEST_MAX:
         raise RevisionInvalid("revision manifest too large")
+    if info.compress_type not in _ALLOWED_COMPRESSION:
+        raise RevisionInvalid("archive uses an unsupported compression method")
     try:
         raw = json.loads(zf.read(info).decode("utf-8"))
     except (ValueError, zipfile.BadZipFile, OSError) as exc:
@@ -512,6 +514,9 @@ def save_entries_digest(zf: zipfile.ZipFile) -> tuple[str, int, int]:
     return (h.hexdigest() if any_file else ""), count, total
 
 
+_ALLOWED_COMPRESSION = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+
+
 def _check_zip_limits(
     zf: zipfile.ZipFile,
     *,
@@ -521,6 +526,10 @@ def _check_zip_limits(
 ) -> None:
     """Enforce entry-count and uncompressed size budgets before testzip()/decompression."""
     entries = zf.infolist()
+    # home2play only writes stored/deflated members. BZIP2 and LZMA can allocate before the
+    # size checks below see a byte, so an archive using them is refused unopened.
+    if any(info.compress_type not in _ALLOWED_COMPRESSION for info in entries):
+        raise RevisionInvalid("archive uses an unsupported compression method")
     manifests = [info for info in entries if info.filename == REV_MANIFEST]
     if len(manifests) > 1:  # duplicates would escape the entry budget
         raise RevisionInvalid("archive has more than one revision manifest")

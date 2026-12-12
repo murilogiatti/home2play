@@ -845,9 +845,27 @@ def _validate_allowed_url(
     cleaned = url.strip()
     parsed = urllib.parse.urlparse(cleaned)
     host = (parsed.hostname or "").lower()
-    if parsed.scheme.lower() != "https" or host not in allowed_hosts:
+    if (
+        parsed.scheme.lower() != "https"
+        or host not in allowed_hosts
+        or not _unambiguous_url(cleaned, parsed)
+    ):
         raise ValueError(f"Disallowed URL for {label} (must be HTTPS on allowlisted host): {url!r}")
     return cleaned
+
+
+def _unambiguous_url(cleaned: str, parsed: urllib.parse.ParseResult) -> bool:
+    """False when HTTP clients could read the URL's host differently from urlparse.
+
+    A backslash, a control/space character or user:password@ in the authority is parsed one way
+    here and another way by urllib3 or a redirect target, so such URLs are refused outright.
+    """
+    return not (
+        "\\" in cleaned
+        or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in cleaned)
+        or parsed.username is not None
+        or parsed.password is not None
+    )
 
 
 def _validate_github_url(url: str) -> str:

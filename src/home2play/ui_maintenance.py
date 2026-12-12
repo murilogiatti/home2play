@@ -30,6 +30,7 @@ from .operations import read_receipts
 from .save_sync import sync_dir
 from .ui_cards import (
     FlowLayout,
+    PlainMessageBox,
     _BusyGuardedDialog,
     _cleanup_candidate_auto_check,
     _dialog_guard,
@@ -423,6 +424,7 @@ def offer_maintenance_review(
     if win._closing_pending:
         return False
     box = QMessageBox(parent or _dialog_parent(win))
+    box.setTextFormat(Qt.TextFormat.PlainText)
     box.setIcon(QMessageBox.Icon.Information)
     box.setWindowTitle(__app_name__)
     box.setText(tr("cleanup.offer_review"))
@@ -541,7 +543,7 @@ def scan_maintenance_cleanup(win: MainWindow, *, appids: set[int] | None = None)
             return
         msg = tr("cleanup.scan_error", err=err)
         win.status_label.setText(msg)
-        QMessageBox.critical(_dialog_parent(win), __app_name__, msg)
+        PlainMessageBox.critical(_dialog_parent(win), __app_name__, msg)
 
     default_sync = str(sync_dir())
     configured_sync = Path(str(win.settings.value("save_sync/folder", default_sync) or default_sync)).expanduser()
@@ -561,7 +563,7 @@ def scan_maintenance_cleanup(win: MainWindow, *, appids: set[int] | None = None)
 def maint_clean_safe(win: MainWindow) -> None:
     """Confirm and delete selected safe cleanup candidates."""
     if _is_wine_game_running():
-        QMessageBox.warning(_dialog_parent(win), __app_name__, tr("cleanup.wine_running"))
+        PlainMessageBox.warning(_dialog_parent(win), __app_name__, tr("cleanup.wine_running"))
         return
     safe_items = _safe_maint_selection(win)
     safe_size = format_size_bytes(sum(c.size_bytes for c in safe_items))
@@ -578,7 +580,7 @@ def maint_clean_safe(win: MainWindow) -> None:
 def maint_delete_selected(win: MainWindow) -> None:
     """Confirm and delete currently checked cleanup candidates."""
     if _is_wine_game_running():
-        QMessageBox.warning(_dialog_parent(win), __app_name__, tr("cleanup.wine_running"))
+        PlainMessageBox.warning(_dialog_parent(win), __app_name__, tr("cleanup.wine_running"))
         return
     selected = [
         c
@@ -593,6 +595,7 @@ def maint_delete_selected(win: MainWindow) -> None:
         if len(unverified) > 5:
             preview_lines += f"\n• ... (+{len(unverified) - 5})"
         box = QMessageBox(_dialog_parent(win))
+        box.setTextFormat(Qt.TextFormat.PlainText)
         box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle(__app_name__)
         box.setText(
@@ -694,7 +697,7 @@ def _run_maint_delete(
             win.lbl_maint_result.setText(summary_line)
             win.maint_result_bar.setVisible(True)
         if errs:
-            QMessageBox.warning(_dialog_parent(win), __app_name__, msg)
+            PlainMessageBox.warning(_dialog_parent(win), __app_name__, msg)
         else:
             win.notify(msg, "success")
 
@@ -705,7 +708,7 @@ def _run_maint_delete(
             return
         msg = tr("cleanup.delete_error", err=err)
         win.status_label.setText(msg)
-        QMessageBox.critical(_dialog_parent(win), __app_name__, msg)
+        PlainMessageBox.critical(_dialog_parent(win), __app_name__, msg)
 
     worker = MaintDeleteWorker(
         win.paths,
@@ -782,7 +785,7 @@ def maint_backup_selected_saves(win: MainWindow) -> None:
         win.status_label.setText(tr("status.ready"))
         if win._closing_pending:
             return
-        QMessageBox.critical(
+        PlainMessageBox.critical(
             _dialog_parent(win), __app_name__, tr("maint.backup_error", err=err)
         )
 
@@ -887,10 +890,10 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
                 if (cell := tbl.item(r, 0)) is not None and cell.checkState() == Qt.CheckState.Checked
             ]
             if not chosen:
-                QMessageBox.information(dlg, __app_name__, tr("proton_bulk.none_selected"))
+                PlainMessageBox.information(dlg, __app_name__, tr("proton_bulk.none_selected"))
                 return
             if _is_wine_game_running():
-                QMessageBox.warning(dlg, __app_name__, tr("runtime.uninstall_game_running"))
+                PlainMessageBox.warning(dlg, __app_name__, tr("runtime.uninstall_game_running"))
                 return
             listing = "\n".join(
                 f"• {i.name} ({format_size_bytes(i.size_bytes)})"
@@ -1008,12 +1011,12 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
                         )
                         if not win.enqueue_vdf_edit(edit):
                             return
-                        QMessageBox.information(
+                        PlainMessageBox.information(
                             msg_parent, __app_name__, tr("runtime.uninstall_steam_queued", count=len(affected))
                         )
                         return
                     if (
-                        QMessageBox.question(
+                        PlainMessageBox.question(
                             msg_parent,
                             __app_name__,
                             tr("runtime.uninstall_clean_steam", count=len(affected)),
@@ -1046,7 +1049,9 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
                         def _clean_err(cerr: str) -> None:
                             win._end_busy()
                             if not win._closing_pending:
-                                QMessageBox.critical(_dialog_parent(win), __app_name__, tr("runtime.error", err=cerr))
+                                PlainMessageBox.critical(
+                                    _dialog_parent(win), __app_name__, tr("runtime.error", err=cerr)
+                                )
 
                         cleaner.finished_ok.connect(_cleaned)
                         cleaner.failed.connect(_clean_err)
@@ -1075,7 +1080,7 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
 
                 if not dlg_alive():
                     if not win._closing_pending:
-                        QMessageBox.information(_dialog_parent(win), __app_name__, msg)
+                        PlainMessageBox.information(_dialog_parent(win), __app_name__, msg)
                         _cleanup_steam_mappings()
                         _review()
                     return
@@ -1085,7 +1090,7 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
                         tbl.removeRow(row)
                 for b in (btn_all, btn_none, btn_remove, btn_close):
                     b.setEnabled(True)
-                QMessageBox.information(dlg, __app_name__, msg)
+                PlainMessageBox.information(dlg, __app_name__, msg)
                 if not errors and not was_cancelled:
                     dlg.accept()
                 _cleanup_steam_mappings()
@@ -1098,11 +1103,11 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
                 win._end_busy("maint_write")
                 if not dlg_alive():
                     if not win._closing_pending:
-                        QMessageBox.critical(_dialog_parent(win), __app_name__, tr("runtime.error", err=err))
+                        PlainMessageBox.critical(_dialog_parent(win), __app_name__, tr("runtime.error", err=err))
                     return
                 for b in (btn_all, btn_none, btn_remove, btn_close):
                     b.setEnabled(True)
-                QMessageBox.critical(dlg, __app_name__, tr("runtime.error", err=err))
+                PlainMessageBox.critical(dlg, __app_name__, tr("runtime.error", err=err))
 
             worker.finished_ok.connect(_done)
             worker.failed.connect(_fail)
@@ -1119,7 +1124,7 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
         win._end_busy("maint")
         win.status_label.setText(tr("status.ready"))
         if not win._closing_pending:
-            QMessageBox.critical(_dialog_parent(win), __app_name__, tr("runtime.error", err=err))
+            PlainMessageBox.critical(_dialog_parent(win), __app_name__, tr("runtime.error", err=err))
 
     loader.finished_ok.connect(_show)
     loader.failed.connect(_err)

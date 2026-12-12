@@ -25,7 +25,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
-    QMessageBox,
     QProgressBar,
     QPushButton,
     QRadioButton,
@@ -43,7 +42,7 @@ from ..fsutil import unique_dir
 from ..i18n import tr
 from ..modes import STEAM, feature_note
 from ..steam_paths import SteamPaths, is_gamescope_session
-from ..ui_cards import FlowLayout, _pick_dir_async, _pick_file_async, format_size_bytes, shortcut_check
+from ..ui_cards import FlowLayout, PlainMessageBox, _pick_dir_async, _pick_file_async, format_size_bytes, shortcut_check
 from ..ui_workers_adopt import AdoptPlanWorker, AdoptScanWorker, AdoptWorker
 
 TrackFn = Callable[[QThread], None]
@@ -823,7 +822,7 @@ class AdoptWizard(QDialog):
         plans = [it.plan for it in self.items if it.ready and it.plan is not None]
         moves = [move for plan in plans for move in plan.moves]
         if not ad._adoption_space(moves)[1]:
-            QMessageBox.warning(self, self.windowTitle(), blocker_text(ad.B_NO_SPACE))
+            PlainMessageBox.warning(self, self.windowTitle(), blocker_text(ad.B_NO_SPACE))
             return
         taken: set[Path] = set()
         for plan in plans:

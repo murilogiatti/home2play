@@ -16,6 +16,7 @@ from . import __app_name__
 from .app_paths import env
 from .i18n import tr
 from .ui_cards import (
+    PlainMessageBox,
     _dialog_parent,
 )
 
@@ -39,7 +40,7 @@ def copy_diagnostics(win: MainWindow) -> None:
     def _err(err: str) -> None:
         win.btn_copy_diag.setEnabled(True)
         if not win._closing_pending:
-            QMessageBox.warning(_dialog_parent(win), __app_name__, err)
+            PlainMessageBox.warning(_dialog_parent(win), __app_name__, err)
 
     win._run_pkexec(lambda: (True, shareable_text(collect_report())), on_result=_done, on_error=_err)
 
@@ -61,7 +62,7 @@ def offer_steam_sandbox_access(win: MainWindow, steam_root: Path, folders: list[
         return
     win._sandbox_prompt_open = True
     try:
-        ans = QMessageBox.question(
+        ans = PlainMessageBox.question(
             _dialog_parent(win), __app_name__, tr("steam_sandbox.flatpak_body", folders=listing),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.Yes,
@@ -92,7 +93,7 @@ def offer_steam_sandbox_access(win: MainWindow, steam_root: Path, folders: list[
         if ok:
             win.notify(tr("steam_sandbox.granted"), "success")
         else:
-            QMessageBox.warning(_dialog_parent(win), __app_name__, tr("steam_sandbox.failed", err=out))
+            PlainMessageBox.warning(_dialog_parent(win), __app_name__, tr("steam_sandbox.failed", err=out))
 
     win._run_pkexec(_grant, on_result=_done, on_error=lambda err: _done(False, err))
 
@@ -103,11 +104,11 @@ def remove_everything(win: MainWindow) -> None:
     from .ui_dialogs.remove_all_dialog import RemoveAllDialog
 
     if win._busy_count or win._play._runs:  # another operation, or a game is running
-        QMessageBox.information(_dialog_parent(win), __app_name__, tr("remove_all.busy"))
+        PlainMessageBox.information(_dialog_parent(win), __app_name__, tr("remove_all.busy"))
         return
     parts = ra.plan()
     if not parts:
-        QMessageBox.information(_dialog_parent(win), __app_name__, tr("remove_all.nothing"))
+        PlainMessageBox.information(_dialog_parent(win), __app_name__, tr("remove_all.nothing"))
         return
     games = len(getattr(win, "_standalone_games", []) or [])
     kept = [str(p) for p in ra.unknown_data_entries()]
@@ -132,7 +133,7 @@ def remove_everything(win: MainWindow) -> None:
 
     def _done(ok: bool, text: str) -> None:
         win._end_busy()
-        show = QMessageBox.information if ok else QMessageBox.warning
+        show = PlainMessageBox.information if ok else PlainMessageBox.warning
         show(_dialog_parent(win), __app_name__, text)
         if quits:
             # Settings were removed: leave without QSettings writing them back on the way out.
@@ -143,7 +144,7 @@ def remove_everything(win: MainWindow) -> None:
 
     def _err(err: str) -> None:
         win._end_busy()
-        QMessageBox.critical(_dialog_parent(win), __app_name__, err)
+        PlainMessageBox.critical(_dialog_parent(win), __app_name__, err)
 
     win._run_pkexec(_job, on_result=_done, on_error=_err)
 
@@ -160,7 +161,7 @@ def set_steamgriddb_key(win: MainWindow) -> None:
     try:
         save_api_key(text)
     except OSError as exc:
-        QMessageBox.warning(_dialog_parent(win), __app_name__, str(exc))
+        PlainMessageBox.warning(_dialog_parent(win), __app_name__, str(exc))
         return
     win.status_label.setText(tr("sgdb.saved") if text.strip() else tr("sgdb.removed"))
     from .ui_pages import update_sgdb_state

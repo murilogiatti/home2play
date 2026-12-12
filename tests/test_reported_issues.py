@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from home2play import optiscaler, save_sync, standalone
+from home2play.ui_cards import PlainMessageBox
 from home2play.ui_dialogs import save_sync_dialog
 
 
@@ -595,7 +596,7 @@ class UiUxSimplificationTests(unittest.TestCase):
                     self.assertEqual(win.add_name.text(), "CoolGameSetup")
                     self.assertFalse(win.extract_details_box.isHidden())
 
-                    with mock.patch("PySide6.QtWidgets.QMessageBox.information") as info_box:
+                    with mock.patch.object(PlainMessageBox, "information") as info_box:
                         win._set_extract_source(str(zip_file))
                         for worker in list(win._active_workers):
                             self.assertTrue(worker.wait(5000))

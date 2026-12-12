@@ -141,7 +141,7 @@ def test_notify_uses_the_bar_and_a_box_only_over_our_open_dialog() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         win = _window(app, tmp)
         try:
-            with mock.patch.object(ui.QMessageBox, "information") as box:
+            with mock.patch.object(ui.PlainMessageBox, "information") as box:
                 win.notify("Backup done", "success")
                 box.assert_not_called()
             assert win.message_bar.text() == "Backup done" and win.message_bar.level() == "success"
@@ -154,7 +154,7 @@ def test_notify_uses_the_bar_and_a_box_only_over_our_open_dialog() -> None:
             app.processEvents()
             with (
                 mock.patch.object(ui, "_dialog_parent", return_value=dlg),
-                mock.patch.object(ui.QMessageBox, "information") as box,
+                mock.patch.object(ui.PlainMessageBox, "information") as box,
             ):
                 win.notify("Saved", "success")
                 assert box.call_args.args[0] is dlg  # never hidden behind our own dialog
@@ -312,7 +312,7 @@ def test_close_hides_at_once_when_only_read_only_work_runs() -> None:
                 win._track_worker(worker)
                 worker.start()
                 with (
-                    mock.patch.object(ui.QMessageBox, "question") as asked,
+                    mock.patch.object(ui.PlainMessageBox, "question") as asked,
                     mock.patch.object(ui.QCoreApplication, "quit") as quit_app,
                 ):
                     win.close()

@@ -388,7 +388,7 @@ def test_backup_sync_page_lists_games_and_snapshots_now(tmp_path: Path) -> None:
             assert win.btn_save_snapshot_now.isEnabled()
             assert not win.btn_save_restore_selected.isEnabled()  # nothing to restore yet
 
-            with mock.patch.object(ssd.QMessageBox, "information") as info:
+            with mock.patch.object(ssd.PlainMessageBox, "information") as info:
                 ssd._snapshot_now(win)
                 _wait(app, lambda: win._busy_count == 0 and info.called)
                 assert tr("saves.snapshot_done", name="Page Game", path="").split("\n")[0] in info.call_args[0][2]

@@ -1160,7 +1160,10 @@ def test_slowloris_header_deadline_closes_slow_connection(
             tls.close()
 
 
-def test_per_ip_connection_limit_rejects_fifth_connection(tmp_path: Path) -> None:
+def test_per_ip_connection_limit_rejects_fifth_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(lan_sync, "MAX_ANON_CONNS", lan_sync.MAX_CONNS_PER_IP + 1)
 
     repo_host = tmp_path / "host"
     repo_host.mkdir()
@@ -1198,9 +1201,16 @@ def test_per_ip_connection_limit_rejects_fifth_connection(tmp_path: Path) -> Non
                 s.close()
 
 
-def test_preauth_limit_preserves_paired_capacity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    reading_pair_body: Queue[int] = Queue()
-    release_pair_bodies = threading.Event()
+@pytest.mark.parametrize("anonymous", [False, True], ids=["preauth_pool", "anonymous_pool"])
+def test_connection_limits_preserve_paired_capacity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, anonymous: bool,
+) -> None:
+    if anonymous:
+        monkeypatch.setattr(lan_sync, "MAX_CONCURRENT_CONNS", 1)
+        monkeypatch.setattr(lan_sync, "MAX_HANDSHAKES", 1)
+    capacity = lan_sync.MAX_ANON_CONNS if anonymous else lan_sync.MAX_PREAUTH_CONNS
+    request_waiting: Queue[int] = Queue()
+    release_requests = threading.Event()
     trusted_path = tmp_path / "trusted.json"
     peer_id, peer_state = "a" * 32, tmp_path / "peer.json"
     peer_cert, _, _ = lan_sync._ensure_device_tls(peer_state)
@@ -1226,44 +1236,58 @@ def test_preauth_limit_preserves_paired_capacity(tmp_path: Path, monkeypatch: py
     )
     monkeypatch.setattr(server, "_ssl_context", lambda: tls)
 
-    def request(path: str, source: int, *, slow_body: bool = False) -> int | None:
+    def request(
+        path: str, source: int, *, slow_body: bool = False, fail_tls: bool = False,
+    ) -> int | None:
         method, body = ("POST", b"[]") if path == "/pair" else ("GET", b"")
+        paired = not anonymous or path == "/manifest"
+        peer_header = f"X-Peer-Id: {peer_id}\r\n" if paired else ""
         headers = (
             f"{method} {path} HTTP/1.0\r\nContent-Length: {len(body)}\r\n"
-            f"X-home2play-Protocol: {lan_sync.PROTO_VERSION}\r\nX-Peer-Id: {peer_id}\r\n\r\n"
+            f"X-home2play-Protocol: {lan_sync.PROTO_VERSION}\r\n{peer_header}\r\n"
         ).encode()
 
         def slow_stream():
-            yield headers
-            reading_pair_body.put(source)
-            release_pair_bodies.wait(timeout=10)
-            yield body
+            split = len(headers) - 2 if anonymous else len(headers)
+            yield headers[:split]
+            request_waiting.put(source)
+            release_requests.wait(timeout=10)
+            yield headers[split:] + body
             yield b""
 
         response = io.BytesIO()
         sock = Mock()
         sock.sendall.side_effect = response.write
-        sock.getpeercert.return_value = peer_der
+        sock.getpeercert.return_value = peer_der if paired else None
+        if fail_tls:
+            sock.do_handshake.side_effect = ssl.SSLError("handshake failed")
         if slow_body:
             sock.makefile.return_value.read1.side_effect = slow_stream()
         else:
             sock.makefile.return_value = io.BytesIO(headers + body)
         server.process_request(sock, (f"127.0.0.{source}", 12345))
+        sock.close.assert_called()
         wire = response.getvalue()
         return int(wire.split(maxsplit=2)[1]) if wire else None
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    if anonymous:
+        assert request("/info", 2, fail_tls=True) is None
+        assert server.active_ip_conns == {}
+        assert server.active_tls_sockets == set()
+
+    with ThreadPoolExecutor(max_workers=capacity) as pool:
         pending = []
         try:
-            for index in range(8):
-                source = 2 + index // 4
+            for index in range(capacity):
+                source = 2 + index // lan_sync.MAX_CONNS_PER_IP
                 pending.append(pool.submit(request, "/pair", source, slow_body=True))
-                assert reading_pair_body.get(timeout=3) == source
-            assert request("/pair", 4) == 503
-            assert request("/info", 4) == 503
+                assert request_waiting.get(timeout=3) == source
+            expected_overflow = None if anonymous else 503
+            assert request("/pair", 4) == expected_overflow
+            assert request("/info", 4) == expected_overflow
             assert request("/manifest", 4) == 200
         finally:
-            release_pair_bodies.set()
+            release_requests.set()
         assert all(future.result(timeout=5) == 400 for future in pending)
         assert request("/info", 4) == 200
 

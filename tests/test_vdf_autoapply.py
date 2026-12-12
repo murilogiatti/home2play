@@ -108,7 +108,7 @@ def test_failed_apply_pauses_instead_of_looping() -> None:
         win._vdf_queue.apply_all = lambda paths: SimpleNamespace(applied=0, errors=["Game: boom"])  # type: ignore[method-assign]
         with (
             mock.patch.object(ui, "is_steam_running", return_value=False),
-            mock.patch.object(ui.QMessageBox, "warning"),
+            mock.patch.object(ui.PlainMessageBox, "warning"),
             mock.patch.object(win, "_refresh_shortcuts"),
         ):
             win._auto_apply_vdf_queue()
@@ -278,7 +278,7 @@ def test_enqueue_that_cannot_be_saved_warns_and_is_not_pending(tmp_path: Path) -
         win.paths = None
         with (
             mock.patch.object(win._vdf_queue, "enqueue", side_effect=VdfQueueSaveError(28, "disk full")),
-            mock.patch.object(ui.QMessageBox, "warning") as warn,
+            mock.patch.object(ui.PlainMessageBox, "warning") as warn,
         ):
             assert win.enqueue_vdf_edit(_edit()) is False
         warn.assert_called_once()

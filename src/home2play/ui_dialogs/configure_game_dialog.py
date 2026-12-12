@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QInputDialog,
     QLabel,
-    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -71,6 +70,7 @@ from ..steam_compat import get_shortcut_proton, remove_compat_tool, set_shortcut
 from ..steam_paths import list_installed_protons
 from ..steam_vdf import ShortcutEntry, load_shortcuts, update_shortcut_launch_options
 from ..ui_cards import (
+    PlainMessageBox,
     _BusyGuardedDialog,
     _dialog_guard,
     _dialog_parent,
@@ -357,7 +357,7 @@ def _launcher_checkboxes(win: MainWindow, dlg: QDialog, game: StandaloneGame, st
             try:
                 set_game_launcher(game, w, checked)
             except (OSError, ValueError) as exc:
-                QMessageBox.warning(dlg, __app_name__, tr("configure.launcher_failed", err=str(exc)))
+                PlainMessageBox.warning(dlg, __app_name__, tr("configure.launcher_failed", err=str(exc)))
                 c.blockSignals(True)
                 c.setChecked(not checked)
                 c.blockSignals(False)
@@ -406,7 +406,7 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     kind, obj = sel
     if _is_native_linux_game(kind, obj):
         name = obj.app_name if isinstance(obj, ShortcutEntry) else str(getattr(obj, "name", ""))
-        QMessageBox.warning(_dialog_parent(win), __app_name__, tr("library.native_not_supported", name=name))
+        PlainMessageBox.warning(_dialog_parent(win), __app_name__, tr("library.native_not_supported", name=name))
         return
     is_steam = kind == "steam" and isinstance(obj, ShortcutEntry)
     is_standalone = kind == "standalone" and isinstance(obj, StandaloneGame)
@@ -502,7 +502,7 @@ def open_configure_game_dialog(win: MainWindow) -> None:
             try:
                 updated = change_standalone_exe(game_obj.game_dir, new_exe)
             except (OSError, ValueError) as exc:
-                QMessageBox.warning(dlg, __app_name__, tr("configure.exe_switch_failed", err=str(exc)))
+                PlainMessageBox.warning(dlg, __app_name__, tr("configure.exe_switch_failed", err=str(exc)))
                 exe_combo.setCurrentIndex(exe_combo.findData(str(game_obj.exe_path)))
                 return
             game_obj.exe_path = updated.exe_path
@@ -1031,7 +1031,7 @@ def open_configure_game_dialog(win: MainWindow) -> None:
                         _set_proton_controls_enabled(True)
                         _start_config_loader()
                         _set_saving(False)
-                        QMessageBox.critical(dlg, __app_name__, tr("proton.error", err=err))
+                        PlainMessageBox.critical(dlg, __app_name__, tr("proton.error", err=err))
 
                 worker.finished_ok.connect(_sa_ok)
                 worker.failed.connect(_sa_err)
@@ -1152,7 +1152,7 @@ def open_configure_game_dialog(win: MainWindow) -> None:
                             _start_config_loader()
                             _set_saving(False)
                         if not win._closing_pending:
-                            QMessageBox.critical(
+                            PlainMessageBox.critical(
                                 dlg if dlg_alive() else win, __app_name__, tr("proton.error", err=err),
                             )
 
@@ -1227,7 +1227,7 @@ def open_configure_game_dialog(win: MainWindow) -> None:
                 return
 
             if _is_wine_game_running():
-                QMessageBox.warning(dlg, __app_name__, tr("cleanup.wine_running"))
+                PlainMessageBox.warning(dlg, __app_name__, tr("cleanup.wine_running"))
                 return
             operation["migrating"] = True
             btn_compat_migrate.setEnabled(False)
@@ -1262,7 +1262,7 @@ def open_configure_game_dialog(win: MainWindow) -> None:
                 win.status_label.setText(msg)
                 if dlg_alive():
                     _start_config_loader()
-                    QMessageBox.information(dlg, __app_name__, msg)
+                    PlainMessageBox.information(dlg, __app_name__, msg)
 
             def _cm_err(err: str) -> None:
                 operation["migrating"] = False
@@ -1272,7 +1272,7 @@ def open_configure_game_dialog(win: MainWindow) -> None:
                 if dlg_alive():
                     _start_config_loader()
                 if not win._closing_pending:
-                    QMessageBox.critical(dlg if dlg_alive() else win, __app_name__, err)
+                    PlainMessageBox.critical(dlg if dlg_alive() else win, __app_name__, err)
 
             cm_worker.finished_ok.connect(_cm_ok)
             cm_worker.failed.connect(_cm_err)

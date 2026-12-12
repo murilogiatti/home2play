@@ -305,7 +305,7 @@ def test_offer_existing_saves_restores_the_newest_when_accepted(tmp_path: Path) 
         mock.patch.object(ssd, "list_save_archives", return_value=[old, new]),
         mock.patch.object(ssd, "game_log_dir", return_value=tmp_path / "logs"),
         mock.patch.object(ssd, "_dialog_parent", return_value=None),
-        mock.patch.object(ssd.QMessageBox, "question", return_value=ssd.QMessageBox.StandardButton.No) as ask,
+        mock.patch.object(ssd.PlainMessageBox, "question", return_value=ssd.QMessageBox.StandardButton.No) as ask,
         mock.patch.object(ssd, "_run") as run,
     ):
         ssd.offer_existing_saves(win, game)
@@ -329,7 +329,7 @@ def test_restore_offer_shows_origin_size_file_and_defaults_to_no(tmp_path: Path)
         mock.patch.object(ssd, "list_save_archives", return_value=[entry]),
         mock.patch.object(ssd, "game_log_dir", return_value=tmp_path / "logs"),
         mock.patch.object(ssd, "_dialog_parent", return_value=None),
-        mock.patch.object(ssd.QMessageBox, "question", return_value=ssd.QMessageBox.StandardButton.No) as ask,
+        mock.patch.object(ssd.PlainMessageBox, "question", return_value=ssd.QMessageBox.StandardButton.No) as ask,
         mock.patch.object(ssd, "_run"),
     ):
         ssd.offer_existing_saves(win, game)

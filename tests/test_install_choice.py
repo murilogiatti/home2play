@@ -366,7 +366,7 @@ def test_add_failure_or_cancellation_keeps_the_install_draft() -> None:
             with (
                 mock.patch.object(ui_flow_install, "StandaloneInstallWorker", return_value=worker),
                 mock.patch.object(win, "_track_worker"),
-                mock.patch.object(ui_flow_install.QMessageBox, "critical"),
+                mock.patch.object(ui_flow_install.PlainMessageBox, "critical"),
             ):
                 win.btn_install.click()
                 worker.start.assert_called_once_with()

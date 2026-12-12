@@ -43,6 +43,7 @@ from home2play.scanner import (
 from home2play.steam_paths import SteamPaths, find_default_proton_name, list_steam_users
 from home2play.steam_prefixes import import_external_prefix_saves
 from home2play.steam_vdf import ShortcutEntry, _backup_file, compute_shortcut_appid
+from home2play.ui_cards import PlainMessageBox
 
 _ORIG_UNRAISABLE_HOOK = None
 _UNRAISABLE_ERRORS: list[str] = []
@@ -1317,7 +1318,7 @@ class CoreTests(unittest.TestCase):
             self.assertIn("GITHUB_REF_NAME", wf_text)
             self.assertIn("format('v{0}', steps.meta.outputs.version)", wf_text)
             try:
-                from PySide6.QtWidgets import QApplication, QMessageBox
+                from PySide6.QtWidgets import QApplication
             except ImportError:
                 pass
             else:
@@ -1347,7 +1348,7 @@ class CoreTests(unittest.TestCase):
                         app.processEvents()
                         self.assertTrue(win._vdf_corrupt)
                         self.assertFalse(win.vdf_error_banner.isHidden())
-                        with mock.patch.object(QMessageBox, "critical") as crit:
+                        with mock.patch.object(PlainMessageBox, "critical") as crit:
                             win.btn_mode_steam.setChecked(True)
                             win._install_selected()  # Steam mode refuses while shortcuts.vdf is unreadable
                         crit.assert_called_once()

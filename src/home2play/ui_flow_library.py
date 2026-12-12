@@ -60,6 +60,7 @@ from .standalone import (
 from .steam_paths import SteamPaths, find_steam_root
 from .steam_vdf import ShortcutEntry, _strip_vdf_quotes, load_shortcuts, shortcuts_for_exe
 from .ui_cards import (
+    PlainMessageBox,
     _dialog_parent,
     _is_wine_game_running,
     _pick_file_async,
@@ -657,7 +658,7 @@ class LibraryFlow:
             return
         ext = sel[1]
         if ext.runner == "linux":
-            QMessageBox.warning(
+            PlainMessageBox.warning(
                 _dialog_parent(cast("MainWindow", self)), __app_name__, tr("install.native_not_supported")
             )
             return
@@ -665,7 +666,7 @@ class LibraryFlow:
         launch_opts = load_external_launch_presets(ext)
         existing = shortcuts_for_exe(list(getattr(self, "_steam_shortcuts", []) or []), ext.exe_path)
         if existing:
-            ans = QMessageBox.question(
+            ans = PlainMessageBox.question(
                 _dialog_parent(cast("MainWindow", self)), __app_name__,
                 tr("library.ext_steam_duplicate", name=ext.name, existing=", ".join(e.app_name for e in existing)),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -722,7 +723,7 @@ class LibraryFlow:
             def _err(err: str) -> None:
                 self._end_busy()
                 if not self._closing_pending:
-                    QMessageBox.critical(_dialog_parent(cast("MainWindow", self)), __app_name__, err)
+                    PlainMessageBox.critical(_dialog_parent(cast("MainWindow", self)), __app_name__, err)
 
             worker.finished_ok.connect(_ok)
             worker.failed.connect(_err)
@@ -765,7 +766,7 @@ class LibraryFlow:
             return
         target_label, target_pfx = targets[labels.index(picked)]
         if _is_wine_game_running():
-            QMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, tr("saves.game_running"))
+            PlainMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, tr("saves.game_running"))
             return
         self._begin_busy()
         worker = ExtImportSavesWorker(
@@ -783,7 +784,7 @@ class LibraryFlow:
         def _err(err: str) -> None:
             self._end_busy()
             if not self._closing_pending:
-                QMessageBox.critical(_dialog_parent(cast("MainWindow", self)), __app_name__, err)
+                PlainMessageBox.critical(_dialog_parent(cast("MainWindow", self)), __app_name__, err)
 
         worker.finished_ok.connect(_ok)
         worker.failed.connect(_err)
@@ -915,7 +916,7 @@ class LibraryFlow:
         msg = tr("play.steam_timeout", name=name) if steam else tr("play.timeout", name=name)
         self.status_label.setText(msg)
         if not steam:
-            QMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, msg)
+            PlainMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, msg)
 
     def _close_stale_instance(
         self,
@@ -960,6 +961,7 @@ class LibraryFlow:
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 _dialog_parent(cast("MainWindow", self)),
             )
+            box.setTextFormat(Qt.TextFormat.PlainText)
             box.button(QMessageBox.StandardButton.Yes).setText(tr("play.stale_close_and_play"))
             box.setDefaultButton(QMessageBox.StandardButton.Cancel)  # it kills processes
             answer = box.exec()
@@ -1122,6 +1124,7 @@ class LibraryFlow:
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             _dialog_parent(cast("MainWindow", self)),
         )
+        box.setTextFormat(Qt.TextFormat.PlainText)
         box.button(QMessageBox.StandardButton.Yes).setText(tr("play.low_memory_play"))
         box.setDefaultButton(QMessageBox.StandardButton.Cancel)
         answer = box.exec()
@@ -1167,10 +1170,10 @@ class LibraryFlow:
                 self._warn_if_win32_prefix(obj.prefix_dir)
                 return
             if status == "warn":
-                QMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, msg_or_fallback)
+                PlainMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, msg_or_fallback)
                 return
             if status == "error":
-                QMessageBox.critical(
+                PlainMessageBox.critical(
                     _dialog_parent(cast("MainWindow", self)), __app_name__, tr("play.error", err=msg_or_fallback)
                 )
                 return
@@ -1228,18 +1231,18 @@ class LibraryFlow:
             return
         blocked = self.mode_env.mode_note(target)
         if blocked:
-            QMessageBox.warning(parent, __app_name__, blocked)
+            PlainMessageBox.warning(parent, __app_name__, blocked)
             return
         if self.paths is not None and self._vdf_corrupt:
-            QMessageBox.critical(
+            PlainMessageBox.critical(
                 parent, __app_name__, self.vdf_error_banner.text() or tr("library.vdf_error", err="shortcuts.vdf"),
             )
             return
         if self.should_queue_vdf_edits():
-            QMessageBox.warning(parent, __app_name__, tr("mode.switch_gaming_mode"))
+            PlainMessageBox.warning(parent, __app_name__, tr("mode.switch_gaming_mode"))
             return
         if _is_wine_game_running() or self._play.state(self._play_key("standalone", game)) in (LOADING, RUNNING):
-            QMessageBox.warning(parent, __app_name__, tr("cleanup.wine_running"))
+            PlainMessageBox.warning(parent, __app_name__, tr("cleanup.wine_running"))
             return
         if target == STEAM and self._warn_if_win32_prefix(game.prefix_dir):
             return
@@ -1295,7 +1298,7 @@ class LibraryFlow:
             def _err(err: str) -> None:
                 self._end_busy()
                 if not self._closing_pending:
-                    QMessageBox.critical(parent, __app_name__, tr("mode.switch_failed", err=err))
+                    PlainMessageBox.critical(parent, __app_name__, tr("mode.switch_failed", err=err))
 
             worker.finished_ok.connect(_ok)
             worker.failed.connect(_err)
@@ -1365,7 +1368,7 @@ class LibraryFlow:
                 self._end_busy()
                 self.status_label.setText(done_msg or tr("status.ready"))
                 if not self._closing_pending:
-                    QMessageBox.critical(_dialog_parent(cast("MainWindow", self)), __app_name__, err)
+                    PlainMessageBox.critical(_dialog_parent(cast("MainWindow", self)), __app_name__, err)
 
             worker.done.connect(_on_removed)
             worker.failed.connect(_on_remove_err)
@@ -1382,7 +1385,7 @@ class LibraryFlow:
     ) -> None:
         """Plan the uninstall in the background, let the user pick the parts, then remove them."""
         if _is_wine_game_running() or self._play.state(self._play_key("standalone", sa)) in (LOADING, RUNNING):
-            QMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, tr("cleanup.wine_running"))
+            PlainMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, tr("cleanup.wine_running"))
             return
         self._begin_busy()
         self.status_label.setText(tr("uninstall.planning", name=sa.name))
@@ -1393,7 +1396,7 @@ class LibraryFlow:
             self._end_busy()
             self.status_label.setText(tr("status.ready"))
             if not self._closing_pending:
-                QMessageBox.critical(_dialog_parent(cast("MainWindow", self)), __app_name__, err)
+                PlainMessageBox.critical(_dialog_parent(cast("MainWindow", self)), __app_name__, err)
 
         def _on_planned(plan: object) -> None:
             self._end_busy()
@@ -1429,7 +1432,7 @@ class LibraryFlow:
             self._refresh_shortcuts()
             self.status_label.setText(msg if not result.errors or result.removed else tr("status.ready"))
             if result.errors:
-                QMessageBox.warning(
+                PlainMessageBox.warning(
                     _dialog_parent(cast("MainWindow", self)),
                     __app_name__,
                     tr("uninstall.errors", errors="\n".join(result.errors)),
@@ -1466,7 +1469,7 @@ class LibraryFlow:
                 if GAME_FILES in value.removed:
                     self._refresh_games()
                 if value.errors:
-                    QMessageBox.warning(
+                    PlainMessageBox.warning(
                         _dialog_parent(cast("MainWindow", self)),
                         __app_name__,
                         tr("uninstall.errors", errors="\n".join(value.errors)),

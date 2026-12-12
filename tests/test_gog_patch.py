@@ -84,6 +84,7 @@ def test_missing_registration_offers_full_setup_after_explicit_confirmation(tmp_
         mock.patch.object(dialog, "gog_registration", return_value="missing") as inspect,
         mock.patch.object(dialog, "is_gog_installer", return_value=True),
         mock.patch.object(dialog, "QMessageBox", mb),
+        mock.patch.object(dialog, "PlainMessageBox", mb),
         mock.patch.object(dialog, "RunExeInPrefixWorker") as worker,
     ):
         dialog.run_exe_in_prefix_dialog(win, "steam", obj)

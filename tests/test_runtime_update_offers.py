@@ -11,6 +11,7 @@ import pytest
 from PySide6.QtWidgets import QMessageBox
 
 from home2play.optiscaler import OptiScalerCompatibility, OptiScalerState
+from home2play.ui_cards import PlainMessageBox
 from home2play.ui_dialogs import optiscaler_bulk_dialog as obd
 from home2play.ui_dialogs import proton_bulk_dialog as pbd
 
@@ -47,7 +48,7 @@ def _win() -> SimpleNamespace:
 @pytest.fixture(autouse=True)
 def _no_boxes(monkeypatch: pytest.MonkeyPatch) -> Mock:
     info = Mock(return_value=QMessageBox.StandardButton.Ok)
-    monkeypatch.setattr(QMessageBox, "information", info)
+    monkeypatch.setattr(PlainMessageBox, "information", info)
     return info
 
 

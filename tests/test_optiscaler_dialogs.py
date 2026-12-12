@@ -174,8 +174,8 @@ def test_repeated_click_and_stale_inspection_cannot_start_parallel_operations(tm
             mock.patch.object(tools, "resolve_game_prefix", return_value=(tmp_path, None)),
             mock.patch.object(tools, "install_optiscaler_for_game", side_effect=install) as installer,
             mock.patch.object(tools, "update_standalone_launch_options", return_value=game),
-            mock.patch.object(tools.QMessageBox, "critical"),
-            mock.patch.object(tools.QMessageBox, "information"),
+            mock.patch.object(tools.PlainMessageBox, "critical"),
+            mock.patch.object(tools.PlainMessageBox, "information"),
         ):
             def close_when_done():
                 if stages["value"] == 3 and buttons[tr("optiscaler.btn_install")].isEnabled():

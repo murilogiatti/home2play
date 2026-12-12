@@ -88,7 +88,7 @@ from .steam_paths import (
 )
 from .steam_vdf import ShortcutEntry, load_shortcuts, start_steam
 from .touch_scroll import install_touch_scroll
-from .ui_cards import MessageBar, _dialog_parent, _resolve_asset_path, ask_yes_no
+from .ui_cards import MessageBar, PlainMessageBox, _dialog_parent, _resolve_asset_path, ask_yes_no
 from .ui_dialogs.save_sync_dialog import save_row_buttons
 from .ui_flow_install import InstallFlow
 from .ui_flow_library import LibraryFlow
@@ -439,7 +439,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             return
         parent = _dialog_parent(self)
         if parent is not self:
-            box = QMessageBox.warning if level in ("warning", "error") else QMessageBox.information
+            box = PlainMessageBox.warning if level in ("warning", "error") else PlainMessageBox.information
             box(parent, __app_name__, text)
             return
         timeout = self._NOTIFY_SUCCESS_MS if level == "success" else 0
@@ -648,6 +648,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             and not is_gamescope_session()
         ):
             box = QMessageBox(self)
+            box.setTextFormat(Qt.TextFormat.PlainText)
             box.setIcon(QMessageBox.Icon.Question)
             box.setWindowTitle(__app_name__)
             box.setText(tr("vdf_queue.close_prompt", count=self._vdf_queue.pending_count()))
@@ -663,7 +664,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
                 return
             if clicked == btn_apply:
                 if self.paths is None:
-                    QMessageBox.warning(_dialog_parent(self), __app_name__, tr("add.steam_missing"))
+                    PlainMessageBox.warning(_dialog_parent(self), __app_name__, tr("add.steam_missing"))
                     event.ignore()
                     return
                 event.ignore()
@@ -1024,6 +1025,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             tr("standalone.offline_runtime_missing", missing=" + ".join(missing_parts)),
             QMessageBox.StandardButton.Cancel, _dialog_parent(self),
         )
+        box.setTextFormat(Qt.TextFormat.PlainText)
         proceed = box.addButton(tr("standalone.offline_continue"), QMessageBox.ButtonRole.AcceptRole)
         box.setDefaultButton(QMessageBox.StandardButton.Cancel)
         box.exec()
@@ -1066,7 +1068,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             msg = tr("vdf_queue.save_failed", name=edit.label or str(edit.appid_u32), err=str(exc))
             self.status_label.setText(msg.splitlines()[0])
             if not self._closing_pending:
-                QMessageBox.warning(_dialog_parent(self), __app_name__, msg)
+                PlainMessageBox.warning(_dialog_parent(self), __app_name__, msg)
             return False
         self._vdf_auto_paused = False
         self._update_vdf_queue_banner()
@@ -1213,7 +1215,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
                 msg = tr("vdf_queue.applied_errors", applied=applied, errs="\n".join(errors))
                 self.status_label.setText(msg.splitlines()[0])
                 if not self._closing_pending:
-                    QMessageBox.warning(_dialog_parent(self), __app_name__, msg)
+                    PlainMessageBox.warning(_dialog_parent(self), __app_name__, msg)
                 return
             self.status_label.setText(tr("vdf_queue.applied_auto", applied=applied))
             if applied and should_offer_restart:
@@ -1260,6 +1262,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         box = QMessageBox(
             QMessageBox.Icon.Warning, __app_name__, tr("steam.restart_failed"), QMessageBox.StandardButton.Ok, self
         )
+        box.setTextFormat(Qt.TextFormat.PlainText)
         box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         box.open()
 
@@ -1276,6 +1279,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             self,
         )
+        box.setTextFormat(Qt.TextFormat.PlainText)
         box.setDefaultButton(QMessageBox.StandardButton.No)
         box.setEscapeButton(QMessageBox.StandardButton.No)
         box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -1301,7 +1305,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         try:
             self._vdf_queue.clear()
         except VdfQueueSaveError as exc:
-            QMessageBox.warning(_dialog_parent(self), __app_name__, tr("vdf_queue.clear_failed", err=str(exc)))
+            PlainMessageBox.warning(_dialog_parent(self), __app_name__, tr("vdf_queue.clear_failed", err=str(exc)))
             return
         self._update_vdf_queue_banner()
         self.status_label.setText(tr("vdf_queue.cleared"))
@@ -1353,7 +1357,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
                     msg = tr("vdf_queue.applied_errors", applied=applied, errs="\n".join(errors))
                     self.status_label.setText(msg.splitlines()[0])
                     if not self._closing_pending:
-                        QMessageBox.warning(_dialog_parent(self), __app_name__, msg)
+                        PlainMessageBox.warning(_dialog_parent(self), __app_name__, msg)
                     if on_done is not None:
                         on_done(False)
                 else:
@@ -1369,7 +1373,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
                 self._end_busy()
                 self._update_vdf_queue_banner()
                 if not self._closing_pending:
-                    QMessageBox.critical(_dialog_parent(self), __app_name__, err)
+                    PlainMessageBox.critical(_dialog_parent(self), __app_name__, err)
                 if on_done is not None:
                     on_done(False)
 
@@ -1385,7 +1389,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     def _warn_if_win32_prefix(self, prefix_dir: Path | None) -> bool:
         """Warn and return True if prefix_dir is an unsupported 32-bit Wine prefix."""
         if prefix_dir is not None and is_win32_prefix(prefix_dir):
-            QMessageBox.warning(
+            PlainMessageBox.warning(
                 _dialog_parent(self),
                 __app_name__,
                 tr("prefix.win32_unsupported", path=str(prefix_dir)),

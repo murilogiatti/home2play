@@ -17,7 +17,9 @@ from .fsutil import atomic_write_text, file_lock, open_regular_fd, remove_path_o
 from .manifest import new_uid, now_iso
 
 # On-disk name shared with earlier releases.
-_EXTRACTION_PREFIXES = (".deckinstall_stage_", "deckinstall_pfx_", ".deckinstall-prefix-", "deckinstall_gog_")
+_EXTRACTION_PREFIXES = (
+    ".deckinstall_stage_", "deckinstall_pfx_", ".deckinstall-prefix-", "deckinstall_gog_", "home2play_tools_",
+)
 _RECEIPT_KINDS = ("install", "cleanup", "uninstall")
 _RECEIPT_ACTIONS = ("moved", "registered", "removed", "removed_directly", "source_not_removed")
 

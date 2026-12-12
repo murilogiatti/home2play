@@ -75,6 +75,7 @@ from ..standalone import StandaloneGame, game_log_dir
 from ..steam_paths import SteamPaths, invalidate_process_cache, is_steam_running
 from ..steam_vdf import shutdown_steam
 from ..ui_cards import (
+    PlainMessageBox,
     _dialog_parent,
     _format_worker_error,
     _is_wine_game_running,
@@ -711,7 +712,7 @@ def _run(
         win.status_label.setText(tr("status.ready"))
         refresh_saves_page(win, after_play=False)
         if not win._closing_pending:
-            QMessageBox.critical(_dialog_parent(win), __app_name__, tr("saves.error", err=err))
+            PlainMessageBox.critical(_dialog_parent(win), __app_name__, tr("saves.error", err=err))
 
     worker.finished_ok.connect(_done)
     worker.failed.connect(_err)
@@ -719,7 +720,7 @@ def _run(
     worker.start()
 def _info(win: MainWindow, msg: str) -> None:
     win.status_label.setText(msg.splitlines()[0])
-    QMessageBox.information(_dialog_parent(win), __app_name__, msg)
+    PlainMessageBox.information(_dialog_parent(win), __app_name__, msg)
 
 
 def _snapshot_now(win: MainWindow) -> None:
@@ -785,7 +786,7 @@ def _restore_selected(win: MainWindow) -> None:
             )
     if t.source == "nexus":
         if is_nexus_running():
-            QMessageBox.warning(_dialog_parent(win), __app_name__, tr("saves.nexus_running"))
+            PlainMessageBox.warning(_dialog_parent(win), __app_name__, tr("saves.nexus_running"))
             return
         question += "\n\n" + tr("saves.nexus_cloud_warning")
     if not ask_yes_no(_dialog_parent(win), question):
@@ -805,6 +806,7 @@ def _restore_selected(win: MainWindow) -> None:
 
 def _confirm_steam_restore(parent: QWidget | None) -> bool:
     box = QMessageBox(QMessageBox.Icon.Warning, __app_name__, tr("saves.steam_running"), parent=parent)
+    box.setTextFormat(Qt.TextFormat.PlainText)
     close = box.addButton(tr("saves.close_steam_and_continue"), QMessageBox.ButtonRole.AcceptRole)
     cancel = box.addButton(QMessageBox.StandardButton.Cancel)
     box.setDefaultButton(cancel)
@@ -825,7 +827,7 @@ def _run_snapshot_restore(
     if need_steam_closed and not _confirm_steam_restore(_dialog_parent(win)):
         return
     if not need_steam_closed and _is_wine_game_running():
-        QMessageBox.warning(_dialog_parent(win), __app_name__, tr("saves.game_running"))
+        PlainMessageBox.warning(_dialog_parent(win), __app_name__, tr("saves.game_running"))
         return
     _run(
         win, tr("saves.restore_running", name=t.name), lambda: _restore_and_verify_job(t, entry), on_ok,
@@ -916,7 +918,7 @@ def _import_to_snapshots(win: MainWindow, root: Path) -> None:
             return
         games: list[tuple[str, Path]] = res if isinstance(res, list) else []
         if not games:
-            QMessageBox.warning(_dialog_parent(win), __app_name__, tr("saves.import_none_found", path=root))
+            PlainMessageBox.warning(_dialog_parent(win), __app_name__, tr("saves.import_none_found", path=root))
             return
         if len(games) > 1:
             labels = [tr("saves.import_all", count=len(games))] + [name for name, _ in games]
@@ -955,7 +957,7 @@ def _import_to_snapshots(win: MainWindow, root: Path) -> None:
         win._end_busy()
         win.status_label.setText(tr("status.ready"))
         if not win._closing_pending:
-            QMessageBox.critical(_dialog_parent(win), __app_name__, tr("saves.error", err=err))
+            PlainMessageBox.critical(_dialog_parent(win), __app_name__, tr("saves.error", err=err))
 
     scan_worker.finished_ok.connect(_on_scanned)
     scan_worker.failed.connect(_on_scan_err)
@@ -985,7 +987,7 @@ def show_import_result(win: MainWindow, results: list[tuple[str, int, int, bool]
     summary, details = import_result_text(results)
     win.status_label.setText(summary.splitlines()[0])
     if not details:
-        QMessageBox.information(_dialog_parent(win), __app_name__, summary)
+        PlainMessageBox.information(_dialog_parent(win), __app_name__, summary)
         return
     show_text_dialog(win, tr("saves.import_result_title"), summary, tr("saves.import_snapshot_done") + "\n\n" + details)
 
@@ -1080,7 +1082,7 @@ def offer_existing_saves(win: MainWindow, game: StandaloneGame) -> None:
             origin=snapshot_origin_label(newest.path.name), size=format_size_bytes(newest.size_bytes),
             file=newest.path.name, appid=tr("saves.offer_appid", appid=appid) if appid else "",
         )
-        if QMessageBox.question(
+        if PlainMessageBox.question(
             parent, __app_name__, text,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,  # never restore on a stray press
@@ -1185,6 +1187,7 @@ def _ludusavi_pick(win: MainWindow, *, export: bool) -> None:
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 _dialog_parent(win),
             )
+            box.setTextFormat(Qt.TextFormat.PlainText)
             box.setDefaultButton(QMessageBox.StandardButton.No)
             answer = box.exec()
             box.deleteLater()
@@ -1772,7 +1775,7 @@ def open_save_sync_dialog(
         if not dlg_alive["open"] or win._closing_pending or req_id != plan_req["id"]:
             return
         if not ops:
-            QMessageBox.information(dlg, __app_name__, tr("save_sync.nothing_to_sync"))
+            PlainMessageBox.information(dlg, __app_name__, tr("save_sync.nothing_to_sync"))
             return
 
         keep = snapshot_keep(win.settings)
@@ -1802,9 +1805,9 @@ def open_save_sync_dialog(
             lbl_status.setText(msg.splitlines()[0])
             _refresh_plan()
             if errors:
-                QMessageBox.warning(dlg, __app_name__, msg)
+                PlainMessageBox.warning(dlg, __app_name__, msg)
             else:
-                QMessageBox.information(dlg, __app_name__, msg)
+                PlainMessageBox.information(dlg, __app_name__, msg)
 
         def _err(err: str) -> None:
             _finish_sync_state()
@@ -1814,7 +1817,7 @@ def open_save_sync_dialog(
                 w.setEnabled(True)
             btn_preview.setEnabled(bool(current_plan))
             lbl_status.setText(tr("save_sync.error", err=err))
-            QMessageBox.critical(dlg, __app_name__, tr("save_sync.error", err=err))
+            PlainMessageBox.critical(dlg, __app_name__, tr("save_sync.error", err=err))
 
         def _on_sync_status(m: str) -> None:
             if dlg_alive["open"]:
@@ -1842,7 +1845,7 @@ def open_save_sync_dialog(
         cur_item = plan_list.item(plan_list.currentRow(), 0)
         selected_plan = cur_item.data(Qt.ItemDataRole.UserRole) if cur_item is not None else None
         if isinstance(selected_plan, StoredSyncCopy):
-            QMessageBox.information(dlg, __app_name__, tr("save_sync.reason_backup_only"))
+            PlainMessageBox.information(dlg, __app_name__, tr("save_sync.reason_backup_only"))
             return
         if isinstance(selected_plan, SyncPlanItem):
             targets = [selected_plan]
@@ -1851,7 +1854,7 @@ def open_save_sync_dialog(
             if not targets:
                 targets = list(current_plan)
         if not targets:
-            QMessageBox.information(dlg, __app_name__, tr("save_sync.nothing_to_sync"))
+            PlainMessageBox.information(dlg, __app_name__, tr("save_sync.nothing_to_sync"))
             return
 
         btn_preview.setEnabled(False)
@@ -1931,7 +1934,7 @@ def open_save_sync_dialog(
                 return
             btn_preview.setEnabled(True)
             lbl_status.setText(tr("save_sync.error", err=err))
-            QMessageBox.critical(dlg, __app_name__, tr("save_sync.error", err=err))
+            PlainMessageBox.critical(dlg, __app_name__, tr("save_sync.error", err=err))
 
         p_worker.ready.connect(_on_prev_ok)
         p_worker.failed.connect(_on_prev_err)
@@ -1966,11 +1969,11 @@ def open_save_sync_dialog(
             freed = sum(pl.freed_bytes for pl in plans)
             count = sum(len(pl.remove) for pl in plans)
             if not count:
-                QMessageBox.information(
+                PlainMessageBox.information(
                     dlg, __app_name__, tr("save_sync.cleanup_nothing", used=format_size_bytes(used))
                 )
                 return
-            ans = QMessageBox.question(
+            ans = PlainMessageBox.question(
                 dlg, __app_name__,
                 tr("save_sync.cleanup_confirm", used=format_size_bytes(used), count=count,
                    games=len(plans), freed=format_size_bytes(freed), keep=repo.KEEP_ANCESTORS),

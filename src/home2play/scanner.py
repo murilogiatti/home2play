@@ -15,10 +15,24 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .app_paths import save_dir_pair
+from .fsutil import open_regular_fd, unescape_mount
 from .fsutil import read_mountinfo as _read_mountinfo
-from .fsutil import unescape_mount
 from .gameinfo import detect_game_tech, is_unreal_binary_name
 from .library import LIBRARY_DIRNAMES_LOWER
+
+# AppID hint files are a few bytes; a game folder from anywhere must not make the scan read gigabytes.
+_HINT_FILE_MAX_BYTES = 64 * 1024
+
+
+def _read_hint_text(path: Path) -> str:
+    """Read a regular file of at most _HINT_FILE_MAX_BYTES without following a final symlink.
+
+    A larger file is no hint: it reads as empty rather than truncated.
+    """
+    with os.fdopen(open_regular_fd(path), "rb") as fh:
+        data = fh.read(_HINT_FILE_MAX_BYTES + 1)
+    return "" if len(data) > _HINT_FILE_MAX_BYTES else data.decode("utf-8-sig", errors="ignore")
+
 
 IGNORED_EXE_PATTERNS = (
     "unins",
@@ -206,7 +220,7 @@ def detect_steam_appid(game_dir: Path) -> int | None:
         if not path.is_file():
             return None
         try:
-            text = path.read_text(encoding="utf-8-sig", errors="ignore").strip()
+            text = _read_hint_text(path).strip()
         except OSError:
             return None
         return _parse_valid_appid(text)
@@ -245,7 +259,7 @@ def detect_steam_appid(game_dir: Path) -> int | None:
     for ini_name in ("steam_emu.ini", "rune.ini", "tenoke.ini", "flt.ini"):
         for match in ini_files[ini_name]:
             try:
-                content = match.read_text(encoding="utf-8-sig", errors="ignore")
+                content = _read_hint_text(match)
             except OSError:
                 continue
             pattern = (
@@ -385,7 +399,7 @@ def _extract_steam_appid(
     """Parse Steam AppID from collected steam_appid.txt or emulator .ini files."""
     for appid_file in appid_files:
         try:
-            text = appid_file.read_text(encoding="utf-8-sig", errors="ignore").strip()
+            text = _read_hint_text(appid_file).strip()
         except OSError:
             continue
         parsed = _parse_valid_appid(text)
@@ -400,7 +414,7 @@ def _extract_steam_appid(
         )
         for match in ini_files[ini_name]:
             try:
-                content = match.read_text(encoding="utf-8-sig", errors="ignore")
+                content = _read_hint_text(match)
             except OSError:
                 continue
             m = re.search(pattern, content, re.MULTILINE | re.IGNORECASE)

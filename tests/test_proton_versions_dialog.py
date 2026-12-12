@@ -17,6 +17,7 @@ from home2play.manifest import MANIFEST_V2
 from home2play.standalone import StandaloneGame
 from home2play.steam_paths import SteamPaths
 from home2play.steam_vdf import ShortcutEntry
+from home2play.ui_cards import PlainMessageBox
 from home2play.ui_dialogs import proton_bulk_dialog
 from home2play.ui_dialogs import proton_bulk_dialog as pbd
 
@@ -279,7 +280,7 @@ def test_bulk_proton_steamos_defaults_no_download_confirm_and_single_row_update(
         mock.patch.object(pbd, "ensure_newest_default_proton") as m_dl,
         mock.patch.object(steam_vdf, "is_steam_running", return_value=False),
         mock.patch("home2play.ui_workers.is_steam_running", return_value=False),
-        mock.patch.object(QMessageBox, "information"),
+        mock.patch.object(PlainMessageBox, "information"),
     ):
         def _drive() -> None:
             dlg = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
@@ -293,7 +294,7 @@ def test_bulk_proton_steamos_defaults_no_download_confirm_and_single_row_update(
             assert dl_idx >= 0
             dlg.cmb_target.setCurrentIndex(dl_idx)  # type: ignore[attr-defined]
             app.processEvents()
-            with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No) as m_q:
+            with mock.patch.object(PlainMessageBox, "question", return_value=QMessageBox.StandardButton.No) as m_q:
                 dlg.btn_update.click()  # type: ignore[attr-defined]
                 app.processEvents()
                 assert m_q.call_args.args[4] == QMessageBox.StandardButton.No
@@ -468,7 +469,7 @@ def test_proton_bulk_options_and_cancel_steam_preserves_manifests(
 
     with (
         mock.patch.object(pbd, "_dialog_parent", return_value=None),
-        mock.patch.object(QMessageBox, "information"),
+        mock.patch.object(PlainMessageBox, "information"),
     ):
         def _drive() -> None:
             dlg = next((w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible()), None)

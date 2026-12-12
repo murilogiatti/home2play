@@ -16,7 +16,7 @@ from .i18n import tr
 from .save_sync import auto_snapshot
 from .standalone import StandaloneGame
 from .steam_paths import SteamPaths
-from .ui_cards import _dialog_parent, _is_wine_game_running, _setting_bool
+from .ui_cards import PlainMessageBox, _dialog_parent, _is_wine_game_running, _setting_bool
 from .ui_dialogs import open_save_sync_dialog
 from .ui_dialogs.save_sync_dialog import (
     AUTO_SNAPSHOT_KEY,
@@ -118,7 +118,7 @@ class SavesFlow:
     ) -> None:
         from .steam_prefixes import remove_imported_save_backup
 
-        if QMessageBox.question(
+        if PlainMessageBox.question(
             _dialog_parent(cast("MainWindow", self)),
             __app_name__,
             tr("restore.offer_remove_imported", path=str(backup)),
@@ -141,14 +141,14 @@ class SavesFlow:
             if removed is True:
                 self.status_label.setText(tr("restore.imported_backup_removed", name=backup.name))
             else:
-                QMessageBox.warning(
+                PlainMessageBox.warning(
                     _dialog_parent(cast("MainWindow", self)), __app_name__, tr("restore.imported_backup_kept")
                 )
 
         def _failed(err: str) -> None:
             self._end_busy()
             if not self._closing_pending:
-                QMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, err)
+                PlainMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, err)
 
         self._begin_busy()
         worker = SteamOpWorker(_remove)

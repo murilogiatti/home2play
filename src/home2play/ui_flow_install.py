@@ -70,6 +70,7 @@ from .ui_cards import (
     STAGE_CHOICE,
     STAGE_FOLDER,
     STAGE_INSTALLER,
+    PlainMessageBox,
     _dialog_parent,
     _pick_dir_async,
     _pick_file_async,
@@ -362,14 +363,14 @@ class InstallFlow:
             else:
                 lib = ensure_library(internal_library_root(), internal=True)
         except OSError as exc:
-            QMessageBox.critical(
+            PlainMessageBox.critical(
                 _dialog_parent(cast("MainWindow", self)), __app_name__, tr("add.library_error", err=str(exc))
             )
             return False, None
         if kind == "disk":
             self.settings.setValue("install/library", f"lib:{lib.root}")
         if not lib.unix_fs:
-            QMessageBox.warning(
+            PlainMessageBox.warning(
                 _dialog_parent(cast("MainWindow", self)),
                 __app_name__,
                 tr("add.library_nounix_warn", label=lib.label, fs=lib.fs_type or "?"),
@@ -565,7 +566,7 @@ class InstallFlow:
                 self.btn_use_extracted.setEnabled(False)
                 msg = tr("install.native_not_supported")
                 self.status_label.setText(msg)
-                QMessageBox.information(_dialog_parent(cast("MainWindow", self)), __app_name__, msg)
+                PlainMessageBox.information(_dialog_parent(cast("MainWindow", self)), __app_name__, msg)
                 return
             if info.kind == classify.ARCHIVE:
                 self.extract_src.clear()
@@ -641,7 +642,7 @@ class InstallFlow:
             self._extract_src_ok = str(info.installer)
         src = Path(self.extract_src.text().strip())
         if not src.is_file():
-            QMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, tr("install.invalid_file"))
+            PlainMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, tr("install.invalid_file"))
             return
         name = self.add_name.text().strip()
         # Installers and archives go to the library chosen in step 3 (the game name comes from step 2).
@@ -713,7 +714,7 @@ class InstallFlow:
         self.status_label.setText(tr("status.ready"))
         self.extract_log.append(tr("install.error_prefix", err=err))
         if not self._closing_pending:
-            QMessageBox.critical(_dialog_parent(cast("MainWindow", self)), __app_name__, err)
+            PlainMessageBox.critical(_dialog_parent(cast("MainWindow", self)), __app_name__, err)
 
     def _send_extracted_to_add_tab(self) -> None:
         target = getattr(self, "_last_extracted_dir", None)
@@ -1160,7 +1161,7 @@ class InstallFlow:
     def _on_steam_search_failed(self, req_id: int, err: str) -> None:
         if req_id != self._search_req_id or self._closing_pending:
             return
-        QMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, tr("add.search_error", err=err))
+        PlainMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, tr("add.search_error", err=err))
 
     def _on_steam_results(self, req_id: int, matches: list[SteamMatch]) -> None:
         if req_id != self._search_req_id:
@@ -1207,15 +1208,15 @@ class InstallFlow:
         exe_str = self.add_exe_combo.currentText().strip()
         exe_path = Path(exe_str) if exe_str else Path()
         if not app_name or not exe_str or not exe_path.is_file():
-            QMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, tr("add.invalid_input"))
+            PlainMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, tr("add.invalid_input"))
             return None
         if is_native_linux_exe(exe_path):
-            QMessageBox.warning(
+            PlainMessageBox.warning(
                 _dialog_parent(cast("MainWindow", self)), __app_name__, tr("install.native_not_supported")
             )
             return None
         if not is_proton_exe(exe_path):
-            QMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, tr("add.not_proton_exe"))
+            PlainMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, tr("add.not_proton_exe"))
             return None
         return app_name, exe_path
 
@@ -1247,6 +1248,7 @@ class InstallFlow:
         }
         lines = "\n".join(reason_text[reason](game) for game, reason in matches)
         box = QMessageBox(_dialog_parent(cast("MainWindow", self)))
+        box.setTextFormat(Qt.TextFormat.PlainText)
         box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle(__app_name__)
         box.setText(tr("add.duplicate_found", name=app_name, matches=lines))
@@ -1267,10 +1269,12 @@ class InstallFlow:
         mode = self._selected_install_mode()
         if mode == STEAM:
             if self.paths is None:
-                QMessageBox.critical(_dialog_parent(cast("MainWindow", self)), __app_name__, tr("add.steam_missing"))
+                PlainMessageBox.critical(
+                    _dialog_parent(cast("MainWindow", self)), __app_name__, tr("add.steam_missing")
+                )
                 return
             if self._vdf_corrupt:
-                QMessageBox.critical(
+                PlainMessageBox.critical(
                     _dialog_parent(cast("MainWindow", self)),
                     __app_name__,
                     self.vdf_error_banner.text() or tr("library.vdf_error", err="shortcuts.vdf"),
@@ -1303,7 +1307,7 @@ class InstallFlow:
             return
         anticheat = [] if inferred_container else classify.detect_anticheat(game_dir)
         if anticheat:
-            ans = QMessageBox.question(
+            ans = PlainMessageBox.question(
                 _dialog_parent(cast("MainWindow", self)), __app_name__,
                 tr("add.anticheat_warning", name=app_name, systems=", ".join(anticheat)),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -1336,7 +1340,7 @@ class InstallFlow:
                 and (not has_umu or not has_proton)
             ):
                 # Standalone chosen while Steam exists: say what it downloads before doing it.
-                ans = QMessageBox.question(
+                ans = PlainMessageBox.question(
                     _dialog_parent(cast("MainWindow", self)),
                     __app_name__,
                     tr("add.confirm_standalone_runtime"),
@@ -1427,7 +1431,7 @@ class InstallFlow:
                 _close_prog()
                 self._end_busy("install")
                 if not self._closing_pending:
-                    QMessageBox.critical(_dialog_parent(cast("MainWindow", self)), __app_name__, err)
+                    PlainMessageBox.critical(_dialog_parent(cast("MainWindow", self)), __app_name__, err)
 
             worker.finished_ok.connect(_ok)
             worker.cancelled.connect(_cancelled)
@@ -1447,6 +1451,7 @@ class InstallFlow:
             if self._closing_pending:
                 return
             box = QMessageBox(cast("MainWindow", self))
+            box.setTextFormat(Qt.TextFormat.PlainText)
             box.setIcon(QMessageBox.Icon.Question)
             box.setWindowTitle(__app_name__)
             box.setText(
@@ -1611,7 +1616,7 @@ class InstallFlow:
         if self._closing_pending:
             return
         if self.paths is None or self.paths.steam_root != paths.steam_root or self._vdf_corrupt:
-            QMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, tr("add.steam_unavailable"))
+            PlainMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, tr("add.steam_unavailable"))
             if on_done is not None:
                 on_done()
             return
@@ -1658,7 +1663,7 @@ class InstallFlow:
                 msg = tr("add.steam_shortcuts_done", count=result.applied)
                 self.status_label.setText(msg)
                 if result.errors:
-                    QMessageBox.warning(
+                    PlainMessageBox.warning(
                         _dialog_parent(cast("MainWindow", self)),
                         __app_name__,
                         msg + "\n" + "\n".join(result.errors),
@@ -1670,7 +1675,7 @@ class InstallFlow:
                 self._end_busy()
                 if self._closing_pending:
                     return
-                QMessageBox.warning(
+                PlainMessageBox.warning(
                     _dialog_parent(cast("MainWindow", self)), __app_name__, tr("add.steam_shortcuts_failed", err=err)
                 )
                 _queue()

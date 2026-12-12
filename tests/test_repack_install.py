@@ -52,7 +52,9 @@ class _Runner:
 
 
 def _run(runner: _Runner, installer: Path, target: Path, **kw: Any) -> Path:
-    def fake_command(exe: Path, args: list[str], tmp_pfx: Path, *_a: object) -> tuple[list[str], dict[str, str], Path]:
+    def fake_command(
+        exe: Path, args: list[str], tmp_pfx: Path, *_a: object, **_kw: object,
+    ) -> tuple[list[str], dict[str, str], Path]:
         return ["umu-run", str(exe), *args], {"WINEPREFIX": str(tmp_pfx)}, tmp_pfx
 
     with (

@@ -199,7 +199,7 @@ def test_zip_total_size_guard(tmp_path: Path) -> None:
     half = save_sync._RESTORE_MAX_TOTAL_BYTES // 2 + 1
     fake_infos = [
         mock.Mock(filename=f"users/steamuser/Saved Games/{n}.sav", file_size=half, external_attr=0,
-                  is_dir=lambda: False)
+                  compress_type=zipfile.ZIP_DEFLATED, is_dir=lambda: False)
         for n in "ab"
     ]
     fake_zf = mock.MagicMock()

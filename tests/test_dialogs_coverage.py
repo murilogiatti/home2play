@@ -35,6 +35,7 @@ from home2play.runtime_manager import InstalledCompatTool
 from home2play.standalone import StandaloneGame
 from home2play.steam_paths import SteamPaths
 from home2play.steam_vdf import ShortcutEntry
+from home2play.ui_cards import PlainMessageBox
 from home2play.ui_dialogs import (
     configure_game_dialog,
     lan_sync_dialog,
@@ -803,7 +804,7 @@ def test_game_tools_run_exe_uses_active_parent(
                         lambda parent, _title, _start, _filter, picked:
                         (picker_parent.append(parent), picked(str(game.exe_path))))
 
-    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: QMessageBox.StandardButton.Ok)
+    monkeypatch.setattr(PlainMessageBox, "information", lambda *a, **k: QMessageBox.StandardButton.Ok)
     def run_exe(dialog: QDialog) -> bool:
         _button(dialog, "library.btn_run_exe_in_prefix").click()
         return True
@@ -950,7 +951,7 @@ def test_bulk_proton_previous_in_gaming_mode_persists_vdf_edit(
     previous = Mock(return_value=game)
     game.proton_name = "GE-Previous"
     monkeypatch.setattr(proton_bulk_dialog, "use_previous_proton", previous)
-    monkeypatch.setattr(QMessageBox, "information", lambda *_: QMessageBox.StandardButton.Ok)
+    monkeypatch.setattr(PlainMessageBox, "information", lambda *_: QMessageBox.StandardButton.Ok)
 
     def run(dialog: QDialog) -> bool:
         dialog.findChild(QTableWidget).item(0, 0).setCheckState(Qt.CheckState.Checked)
@@ -1038,7 +1039,7 @@ def test_bulk_optiscaler_refreshes_before_returning_from_gaming_mode(
     monkeypatch.setattr(optiscaler_bulk_dialog, "_install_files", lambda *_a, **_k: (
         [BulkOutcome(game.name, "installed", "")], [("shortcut", 2147483649, game.name, "%command%")],
     ))
-    monkeypatch.setattr(QMessageBox, "information", lambda *_: QMessageBox.StandardButton.Ok)
+    monkeypatch.setattr(PlainMessageBox, "information", lambda *_: QMessageBox.StandardButton.Ok)
 
     def install(dialog: QDialog) -> bool:
         _button(dialog, "optiscaler_bulk.btn_select_all").click()

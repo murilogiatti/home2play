@@ -18,6 +18,7 @@ from home2play import app_updater, fsutil, relocate, theme, ui, ui_flow_install,
 from home2play.i18n import tr
 from home2play.library import Library
 from home2play.standalone import StandaloneGame
+from home2play.ui_cards import PlainMessageBox
 from home2play.ui_dialogs.remove_all_dialog import RemoveAllDialog
 from home2play.ui_dialogs.uninstall_dialog import UninstallDialog
 from home2play.ui_workers import StandaloneInstallWorker
@@ -398,7 +399,7 @@ def test_quick_wins_ui_theme_dialogs_locales_and_3000_games() -> None:
 
             # 2. _on_background_failed calls notify(); _on_extract_failed resets status_label
             win.status_label.setText("Extracting...")
-            with mock.patch.object(win, "notify") as notify_mock, mock.patch.object(ui.QMessageBox, "critical"):
+            with mock.patch.object(win, "notify") as notify_mock, mock.patch.object(ui.PlainMessageBox, "critical"):
                 win._on_background_failed("boom")
                 notify_mock.assert_called_once()
                 assert notify_mock.call_args.args[1] == "error"
@@ -697,7 +698,7 @@ def test_proton_update_locks_library_and_ext_import_err_balances_busy() -> None:
                 mock.patch.object(win, "_selected_library_item", return_value=("external", ext)),
                 mock.patch.object(ui_flow_library.QInputDialog, "getItem", return_value=(label, True)),
                 mock.patch.object(ui_flow_library, "ExtImportSavesWorker") as worker_cls,
-                mock.patch.object(ui_flow_library.QMessageBox, "critical"),
+                mock.patch.object(ui_flow_library.PlainMessageBox, "critical"),
             ):
                 fake_w = mock.Mock()
                 fake_w.isRunning.return_value = False
@@ -763,7 +764,7 @@ def test_runtime_uninstall_cancel_keeps_dialog_open_with_remaining_selected() ->
                 mock.patch.object(ui_maintenance, "ask_yes_no", return_value=True),
                 mock.patch.object(ui_maintenance, "offer_maintenance_review", return_value=False),
                 mock.patch.object(
-                    QMessageBox,
+                    PlainMessageBox,
                     "information",
                     side_effect=lambda _p, _t, text: (seen_msgs.append(text), QMessageBox.StandardButton.Ok)[1],
                 ),

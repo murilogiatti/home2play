@@ -46,6 +46,7 @@ from ..steam_compat import bulk_migrate_compat_tool, get_compat_tool_map
 from ..steam_paths import SteamPaths, find_steam_root, list_installed_protons, resolve_builtin_proton
 from ..steam_vdf import load_shortcuts
 from ..ui_cards import (
+    PlainMessageBox,
     _BusyGuardedDialog,
     _dialog_guard,
     _dialog_parent,
@@ -254,7 +255,7 @@ def bulk_proton_dialog(
             if any(not row.newest for row in rows):
                 _show(win, rows, newest, target_info, preferred_tool=preferred_tool)
         elif not rows:
-            QMessageBox.information(_dialog_parent(win), __app_name__, tr("proton_bulk.empty"))
+            PlainMessageBox.information(_dialog_parent(win), __app_name__, tr("proton_bulk.empty"))
         else:
             _show(win, rows, newest, target_info, preferred_tool=preferred_tool)
         if on_close is not None:
@@ -264,7 +265,7 @@ def bulk_proton_dialog(
         win._bulk_proton_loading = False  # type: ignore[attr-defined]
         win.status_label.setText(tr("status.ready"))
         if not win._closing_pending:
-            QMessageBox.critical(_dialog_parent(win), __app_name__, tr("proton.error", err=err))
+            PlainMessageBox.critical(_dialog_parent(win), __app_name__, tr("proton.error", err=err))
             if on_close is not None:
                 on_close()
 
@@ -476,7 +477,7 @@ def _show(
         if extra:
             parent = dlg if dlg_alive() else _dialog_parent(win)
             if dlg_alive() or not win._closing_pending:
-                QMessageBox.information(parent, __app_name__, "\n".join(extra))
+                PlainMessageBox.information(parent, __app_name__, "\n".join(extra))
 
     def _reload(extra: list[str]) -> None:
         win._refresh_shortcuts()
@@ -576,7 +577,7 @@ def _show(
 
     def _update(selection: list[ProtonRow]) -> None:
         if not selection:
-            QMessageBox.information(dlg, __app_name__, tr("proton_bulk.none_selected"))
+            PlainMessageBox.information(dlg, __app_name__, tr("proton_bulk.none_selected"))
             return
         target_id = str(cmb_target.currentData() or STEAM_DEFAULT_PROTON_ID)
         custom_map = state_ctx["custom_map"]
@@ -588,14 +589,14 @@ def _show(
         ]
         appids = list(dict.fromkeys(appid for r in selection for appid, _ in r.steam_tools))
         if not dirs and not appids:
-            QMessageBox.information(dlg, __app_name__, tr("proton_bulk.none_selected"))
+            PlainMessageBox.information(dlg, __app_name__, tr("proton_bulk.none_selected"))
             return
         download_proton = target_id == DOWNLOAD_NEWEST_PROTON_ID
         has_official = bool(
             state_ctx["has_official_steam"] or win.paths is not None or win._steam_root_found
         )
         if download_proton and has_official:
-            ans = QMessageBox.question(
+            ans = PlainMessageBox.question(
                 dlg,
                 __app_name__,
                 tr("proton_bulk.confirm_download_steamos"),
@@ -649,7 +650,7 @@ def _show(
     def _previous() -> None:
         selection = {row.game_dir: row for row in _checked() if row.game_dir is not None and row.has_previous}
         if not selection:
-            QMessageBox.information(dlg, __app_name__, tr("proton_bulk.no_previous"))
+            PlainMessageBox.information(dlg, __app_name__, tr("proton_bulk.no_previous"))
             return
         paths = win.paths
         needs_steam_write = paths is not None and any(row.steam_tools for row in selection.values())

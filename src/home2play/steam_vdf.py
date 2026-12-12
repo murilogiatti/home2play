@@ -754,8 +754,8 @@ def update_shortcut_paths(
         raw_id = _parse_appid_u32(item.get("appid", 0))
         if not raw_id:
             item["appid"] = appid_u32 - (1 << 32) if appid_u32 >= 0x80000000 else appid_u32
-        item[exe_key] = _quote_path(str(exe_path))
-        item[start_key] = _quote_path(str(start_dir))
+        item[exe_key] = _quote_path(_vdf_text(str(exe_path), "Exe"))
+        item[start_key] = _quote_path(_vdf_text(str(start_dir), "StartDir"))
         _backup_file(paths.shortcuts_vdf)
         atomic_write_bytes(paths.shortcuts_vdf, vdf.binary_dumps(data))
         return True

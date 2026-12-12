@@ -59,10 +59,16 @@ _RELEASE_VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 
 def _validate_github_url(url: str) -> str:
     """Validate that url uses HTTPS and points to an allowlisted GitHub/CDN host."""
+    from .runtime_manager import _unambiguous_url
+
     cleaned = url.strip()
     parsed = urllib.parse.urlparse(cleaned)
     host = (parsed.hostname or "").lower()
-    if parsed.scheme.lower() != "https" or host not in _ALLOWED_URL_HOSTS:
+    if (
+        parsed.scheme.lower() != "https"
+        or host not in _ALLOWED_URL_HOSTS
+        or not _unambiguous_url(cleaned, parsed)
+    ):
         raise ValueError(f"Disallowed update URL (must be HTTPS on GitHub): {url!r}")
     return cleaned
 

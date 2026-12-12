@@ -114,12 +114,24 @@ class _Seen:
         self.env: dict[str, str] = {}
         self.cwd = ""
         self.drives: dict[str, str] = {}
+        self.command_drives: dict[str, Path] | None = None
+        self.tools_root: Path | None = None
         self.calls = 0
 
 
-def _run(installer: Path, target: Path, seen: _Seen, write: Path | None = None, **kw: Any) -> Path:
-    def fake_command(exe: Path, args: list[str], tmp_pfx: Path, *_a: object) -> tuple[list[str], dict[str, str], Path]:
-        return ["umu-run", str(exe), *args], {"WINEPREFIX": str(tmp_pfx)}, tmp_pfx
+def _run(
+    installer: Path, target: Path, seen: _Seen, write: Path | None = None, sandboxed: bool = False, **kw: Any,
+) -> Path:
+    def fake_command(
+        exe: Path, args: list[str], tmp_pfx: Path, *_a: object, **_kw: object,
+    ) -> tuple[list[str], dict[str, str], Path]:
+        sandbox = _kw["sandbox"]
+        seen.command_drives, seen.tools_root = sandbox.drives, sandbox.tools_root  # type: ignore[attr-defined]
+        assert seen.tools_root.is_dir() and sandbox.empty_dir.is_dir()  # type: ignore[attr-defined]
+        env = {"WINEPREFIX": str(tmp_pfx)}
+        if sandboxed:  # what _sandbox_umu_installer sets
+            env["STEAM_COMPAT_INSTALL_PATH"] = str(sandbox.empty_dir)  # type: ignore[attr-defined]
+        return ["umu-run", str(exe), *args], env, tmp_pfx
 
     def popen(cmd: list[str], **pkw: Any) -> mock.Mock:
         seen.calls += 1
@@ -155,6 +167,11 @@ def test_inno_installer_runs_isolated_with_dir_on_d(tmp_path: Path) -> None:
     assert seen.drives["i:"] == str(setup.parent.resolve())
     assert seen.drives["z:"] != "/" and "/" not in seen.drives.values()
     assert seen.env["PROTON_SET_GAME_DRIVE"] == "0" and seen.env["PROTON_SET_STEAM_DRIVE"] == "0"
+    # The same drives reach the command builder, which confines the UMU container to them.
+    assert seen.command_drives is not None
+    assert {k: str(v) for k, v in seen.command_drives.items()} == {"d:": str(d_root), "i:": seen.drives["i:"]}
+    assert seen.tools_root is not None and seen.tools_root.name.startswith("home2play_tools_")
+    assert not seen.tools_root.exists()  # the throwaway Proton/runtime copies go with the install
 
 
 def test_repack_parts_stay_reachable_next_to_setup(tmp_path: Path) -> None:
@@ -185,3 +202,16 @@ def test_installer_in_home_root_is_not_started(tmp_path: Path) -> None:
     ):
         _run(setup, tmp_path / "Lib" / "Games" / "Game", seen)
     assert seen.calls == 0
+
+
+def test_sandboxed_installer_starts_from_the_empty_folder(tmp_path: Path) -> None:
+    setup = tmp_path / "Downloads" / "GOG" / "setup_game.exe"
+    setup.parent.mkdir(parents=True)
+    setup.write_bytes(INNO)
+    target = tmp_path / "Lib" / "Games" / "My Game"
+    seen = _Seen()
+    out = _run(setup, target, seen, write=target / "Game.exe", sandboxed=True)
+    # pressure-vessel mounts the working directory read-write: not the installer's folder.
+    assert seen.cwd == seen.env["STEAM_COMPAT_INSTALL_PATH"] and seen.cwd.startswith("/tmp/home2play-installer-")
+    assert not Path(seen.cwd).exists()  # removed after the run
+    assert out == target

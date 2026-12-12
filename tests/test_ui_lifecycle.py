@@ -15,13 +15,13 @@ import pytest
 import vdf
 from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox, QPushButton, QTableWidgetItem, QWidget
+from PySide6.QtWidgets import QApplication, QComboBox, QPushButton, QTableWidgetItem, QWidget
 
 from home2play import i18n, standalone, steam_compat, steam_vdf, theme, ui, ui_flow_install, vdf_queue
 from home2play.launcher_scan import ExternalLauncherGame
 from home2play.steam_paths import SteamPaths
 from home2play.steam_vdf import ShortcutEntry
-from home2play.ui_cards import _BusyGuardedDialog, _dialog_guard
+from home2play.ui_cards import PlainMessageBox, _BusyGuardedDialog, _dialog_guard
 from home2play.ui_dialogs import configure_game_dialog, save_sync_dialog
 from home2play.vdf_queue import QueuedVdfEdit
 
@@ -111,6 +111,7 @@ class UiLifecycleTests(unittest.TestCase):
                         mock.patch.object(win._vdf_queue, "apply_all", apply_mock),
                         mock.patch.object(win, "_refresh_shortcuts"),
                         mock.patch.object(ui, "QMessageBox") as box_type,
+                        mock.patch.object(ui, "PlainMessageBox"),
                         mock.patch.object(ui, "is_gamescope_session", return_value=False),
                         mock.patch.object(ui_workers, "is_steam_running", return_value=False),
                     ):
@@ -159,10 +160,11 @@ class UiLifecycleTests(unittest.TestCase):
         busy.isRunning.return_value = True  # stop closeEvent before QMainWindow.closeEvent
         win._active_workers = {busy}
         win._running_workers.side_effect = lambda: ui.MainWindow._running_workers(win)
-        with mock.patch.object(ui, "QMessageBox") as box_type:
+        with mock.patch.object(ui, "QMessageBox") as box_type, mock.patch.object(ui, "PlainMessageBox") as plain:
             ev = QCloseEvent()
             ui.MainWindow.closeEvent(win, ev)
             box_type.assert_not_called()  # no Steam: nothing about the queue is shown
+            assert not plain.mock_calls
             win._vdf_queue.apply_all.assert_not_called()
             win._vdf_queue.clear.assert_not_called()  # the saved queue waits for Steam
 
@@ -320,6 +322,7 @@ def test_runtime_update_unlocks_and_refreshes_on_success(monkeypatch: pytest.Mon
     monkeypatch.setattr(ui_flow_settings, "RuntimeUpdateWorker", worker_cls)
     monkeypatch.setattr(ui_flow_settings, "_dialog_parent", lambda parent: parent)
     monkeypatch.setattr(ui_flow_settings, "QMessageBox", Mock())
+    monkeypatch.setattr(ui_flow_settings, "PlainMessageBox", Mock())
 
     ui.MainWindow._update_runtimes(win, ("mangohud",))  # one Runtimes card updates only its component
     assert worker_cls.call_args.args[1] == ("mangohud",)
@@ -439,7 +442,7 @@ def test_native_elf_is_refused(tmp_path: Path) -> None:
 
         win.add_name.setText("Native Game")
         win.add_exe_combo.setEditText(str(elf))
-        with mock.patch.object(QMessageBox, "warning") as warn:
+        with mock.patch.object(PlainMessageBox, "warning") as warn:
             assert win._validate_add_inputs() is None
         warn.assert_called_once()
     finally:
@@ -518,7 +521,7 @@ def test_gaming_mode_queues_edits_and_stops_watch_timer(tmp_path: Path) -> None:
         exe.parent.mkdir(parents=True)
         exe.write_bytes(PE)
         win.paths = paths
-        with mock.patch.object(ui, "is_gamescope_session", return_value=True), mock.patch.object(QMessageBox, "information"):
+        with mock.patch.object(ui, "is_gamescope_session", return_value=True), mock.patch.object(PlainMessageBox, "information"):
             win.add_name.setText("Queued Game")
             win.add_exe_combo.setEditText(str(exe))
             win.enqueue_vdf_edit(
@@ -735,12 +738,13 @@ def test_ui_vdf_watch_tick_and_close_event_respect_active_workers_and_state() ->
         fake_w = mock.Mock()
         fake_w.isRunning.return_value = True
         win._active_workers.add(fake_w)
-        with mock.patch.object(ui, "QMessageBox") as box_cls:
+        with mock.patch.object(ui, "QMessageBox") as box_cls, mock.patch.object(ui, "PlainMessageBox") as plain:
             ev = QCloseEvent()
             win.closeEvent(ev)
             assert not ev.isAccepted()
             fake_w.cancel.assert_called_once()
             box_cls.assert_not_called()
+            assert not plain.mock_calls
         if win._close_force_timer is not None:
             win._close_force_timer.stop()
         win._closing_pending = False

@@ -59,6 +59,7 @@ from ..standalone import StandaloneGame, list_standalone_games, update_standalon
 from ..steam_patch import SteamPatchTarget
 from ..steam_vdf import ShortcutEntry, update_shortcut_launch_options
 from ..ui_cards import (
+    PlainMessageBox,
     ShownWhenEnabledButton,
     _BusyGuardedDialog,
     _dialog_guard,
@@ -105,7 +106,7 @@ def run_exe_in_prefix_dialog(
         else:
             prefix_dir, proton_dir = resolve_game_prefix(kind, obj, win.paths)
     except Exception as exc:
-        QMessageBox.critical(_dialog_parent(win), __app_name__, str(exc))
+        PlainMessageBox.critical(_dialog_parent(win), __app_name__, str(exc))
         return
 
     if win._warn_if_win32_prefix(prefix_dir):
@@ -119,9 +120,9 @@ def run_exe_in_prefix_dialog(
             return
         setup = Path(exe_path_str)
         if not is_gog_installer(setup) or identify_gog_patch(setup):
-            QMessageBox.warning(_dialog_parent(win), __app_name__, tr("run_exe.gog_choose_setup"))
+            PlainMessageBox.warning(_dialog_parent(win), __app_name__, tr("run_exe.gog_choose_setup"))
             return
-        ans = QMessageBox.question(
+        ans = PlainMessageBox.question(
             _dialog_parent(win), __app_name__, tr("run_exe.gog_setup_confirm"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
@@ -136,13 +137,14 @@ def run_exe_in_prefix_dialog(
         try:
             validate_prefix_file(exe_path)
         except (ValueError, OSError) as exc:
-            QMessageBox.warning(_dialog_parent(win), __app_name__, str(exc))
+            PlainMessageBox.warning(_dialog_parent(win), __app_name__, str(exc))
             return
         patch = identify_gog_patch(exe_path)
         if patch is not None:
             registration = gog_registration(prefix_dir, game_exe)
             if registration in ("missing", "different_path"):
                 dlg = QMessageBox(_dialog_parent(win))
+                dlg.setTextFormat(Qt.TextFormat.PlainText)
                 dlg.setIcon(QMessageBox.Icon.Warning)
                 dlg.setWindowTitle(__app_name__)
                 builds = {"source": patch.source_build, "target": patch.target_build}
@@ -173,7 +175,7 @@ def run_exe_in_prefix_dialog(
             and find_system_umu_run() is None
             and (win.paths is not None or getattr(win, "_steam_root_found", False))
         ):
-            ans = QMessageBox.question(
+            ans = PlainMessageBox.question(
                 _dialog_parent(win),
                 __app_name__,
                 tr("run_exe.confirm_umu_steamos"),
@@ -197,7 +199,7 @@ def run_exe_in_prefix_dialog(
             if not win._closing_pending:
                 if refresh_version or verify_gog_setup:
                     win._refresh_shortcuts(refresh_libraries=False)
-                QMessageBox.information(_dialog_parent(win), __app_name__, msg)
+                PlainMessageBox.information(_dialog_parent(win), __app_name__, msg)
 
         def _err(err: str) -> None:
             if win._closing_pending:
@@ -241,7 +243,7 @@ def open_winetricks_dialog(
     try:
         prefix_dir, proton_dir = resolve_game_prefix(kind, obj, win.paths)
     except Exception as exc:
-        QMessageBox.critical(_dialog_parent(win), __app_name__, str(exc))
+        PlainMessageBox.critical(_dialog_parent(win), __app_name__, str(exc))
         return
 
     title_name = (
@@ -283,7 +285,7 @@ def open_winetricks_dialog(
 
         def _tool_err(err: str) -> None:
             if not win._closing_pending:
-                QMessageBox.warning(dlg if dlg_alive() else _dialog_parent(win), __app_name__, err)
+                PlainMessageBox.warning(dlg if dlg_alive() else _dialog_parent(win), __app_name__, err)
 
         worker.failed.connect(_tool_err)
         worker.start()
@@ -364,7 +366,7 @@ def open_winetricks_dialog(
                 if tok not in verbs:
                     verbs.append(tok)
         if not verbs:
-            QMessageBox.information(dlg, __app_name__, tr("winetricks.no_verbs"))
+            PlainMessageBox.information(dlg, __app_name__, tr("winetricks.no_verbs"))
             return
 
         log_edit.clear()
@@ -392,7 +394,7 @@ def open_winetricks_dialog(
             if dlg_alive():
                 log_edit.appendPlainText(tr("winetricks.done"))
                 if not win._closing_pending:
-                    QMessageBox.information(dlg, __app_name__, tr("winetricks.done"))
+                    PlainMessageBox.information(dlg, __app_name__, tr("winetricks.done"))
 
         def _on_err(err: str) -> None:
             active_worker["w"] = None
@@ -401,7 +403,7 @@ def open_winetricks_dialog(
                 msg = tr("winetricks.error", err=err)
                 log_edit.appendPlainText(msg)
                 if not win._closing_pending:
-                    QMessageBox.warning(dlg, __app_name__, msg)
+                    PlainMessageBox.warning(dlg, __app_name__, msg)
 
         worker.log.connect(_on_log)
         worker.finished_ok.connect(_on_ok)
@@ -685,7 +687,7 @@ def build_optiscaler_panel(
             except Exception as exc:
                 _set_busy(False)
                 if not win._closing_pending:
-                    QMessageBox.critical(parent_win, __app_name__, tr("optiscaler.error", err=str(exc)))
+                    PlainMessageBox.critical(parent_win, __app_name__, tr("optiscaler.error", err=str(exc)))
                 return
             obj.winedlloverrides = updated.winedlloverrides
             if on_saved is not None:
@@ -694,7 +696,7 @@ def build_optiscaler_panel(
             _set_busy(False)
             win.status_label.setText(done_msg)
             if not win._closing_pending:
-                QMessageBox.information(parent_win, __app_name__, done_msg)
+                PlainMessageBox.information(parent_win, __app_name__, done_msg)
             return
 
         if kind == "external":
@@ -711,14 +713,14 @@ def build_optiscaler_panel(
             except Exception as exc:
                 _set_busy(False)
                 if not win._closing_pending:
-                    QMessageBox.critical(parent_win, __app_name__, tr("optiscaler.error", err=str(exc)))
+                    PlainMessageBox.critical(parent_win, __app_name__, tr("optiscaler.error", err=str(exc)))
                 return
             if on_saved is not None:
                 on_saved(new_opts)
             _set_busy(False)
             win.status_label.setText(done_msg)
             if not win._closing_pending:
-                QMessageBox.information(parent_win, __app_name__, done_msg)
+                PlainMessageBox.information(parent_win, __app_name__, done_msg)
             return
 
         if not isinstance(obj, ShortcutEntry) or win.paths is None:
@@ -762,7 +764,7 @@ def build_optiscaler_panel(
             except Exception as exc:
                 _set_busy(False)
                 if not win._closing_pending:
-                    QMessageBox.critical(parent_win, __app_name__, tr("optiscaler.error", err=str(exc)))
+                    PlainMessageBox.critical(parent_win, __app_name__, tr("optiscaler.error", err=str(exc)))
                 return
 
         def _proceed_steam_winedll() -> None:
@@ -789,13 +791,13 @@ def build_optiscaler_panel(
                 _set_busy(False)
                 win.status_label.setText(done_msg)
                 if not win._closing_pending:
-                    QMessageBox.information(dlg if dlg_alive() else win, __app_name__, done_msg)
+                    PlainMessageBox.information(dlg if dlg_alive() else win, __app_name__, done_msg)
 
             def _steam_err(err: str) -> None:
                 win._end_busy()
                 _queue_steam_winedll()
                 if not win._closing_pending:
-                    QMessageBox.critical(dlg if dlg_alive() else win, __app_name__, tr("optiscaler.error", err=err))
+                    PlainMessageBox.critical(dlg if dlg_alive() else win, __app_name__, tr("optiscaler.error", err=err))
 
             steam_worker.finished_ok.connect(_steam_ok)
             steam_worker.failed.connect(_steam_err)
@@ -847,7 +849,7 @@ def build_optiscaler_panel(
         win.status_label.setText(tr("status.ready"))
         _set_busy(False)
         if not win._closing_pending:
-            QMessageBox.critical(dlg if dlg_alive() else win, __app_name__, tr("optiscaler.error", err=err))
+            PlainMessageBox.critical(dlg if dlg_alive() else win, __app_name__, tr("optiscaler.error", err=err))
 
     def _start_install(overwrite_existing: bool) -> None:
         if operation["busy"]:
@@ -856,7 +858,7 @@ def build_optiscaler_panel(
             game_dir = managed.game_dir if managed is not None else getattr(obj, "game_dir", None)
             compat = check_optiscaler_compatibility(exe_path, game_dir if isinstance(game_dir, Path) else None)
             if not compat.compatible and compat.tier in ("no_upscaler", "unsupported_api"):
-                answer = QMessageBox.question(
+                answer = PlainMessageBox.question(
                     dlg,
                     __app_name__,
                     tr("optiscaler.confirm_no_upscaler")

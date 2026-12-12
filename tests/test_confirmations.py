@@ -27,9 +27,10 @@ def test_no_qmessagebox_question_without_default_button() -> None:
                 isinstance(func, ast.Attribute)
                 and func.attr == "question"
                 and isinstance(func.value, ast.Name)
-                and func.value.id == "QMessageBox"
+                and func.value.id in {"QMessageBox", "PlainMessageBox"}
             ):
-                has_kw = any(kw.arg == "defaultButton" for kw in node.keywords)
+                kw_name = "default" if func.value.id == "PlainMessageBox" else "defaultButton"
+                has_kw = any(kw.arg == kw_name for kw in node.keywords)
                 if len(node.args) < 5 and not has_kw:
                     rel = py_file.relative_to(src_root.parent)
                     offenders.append(f"{rel}:{node.lineno}")

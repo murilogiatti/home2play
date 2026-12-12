@@ -77,6 +77,61 @@ def _dialog_guard(dlg: QDialog) -> Callable[[], bool]:
     return lambda: state["open"]
 
 
+class PlainMessageBox:
+    """QMessageBox's static dialogs, with the text always shown as plain text.
+
+    Messages carry game, folder and device names from installers, disks and paired devices.
+    Qt's default (AutoText) renders such a name as HTML when it holds a tag, so a crafted name
+    could hide or rewrite the rest of a warning. Same arguments and result as QMessageBox.
+    """
+
+    _Btn = QMessageBox.StandardButton
+
+    @staticmethod
+    def _show(
+        icon: QMessageBox.Icon,
+        parent: QWidget | None,
+        title: str,
+        text: str,
+        buttons: QMessageBox.StandardButton,
+        default: QMessageBox.StandardButton,
+    ) -> QMessageBox.StandardButton:
+        box = QMessageBox(icon, title, text, buttons, parent)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        if default != QMessageBox.StandardButton.NoButton:
+            box.setDefaultButton(default)
+        return QMessageBox.StandardButton(box.exec())
+
+    @staticmethod
+    def information(
+        parent: QWidget | None, title: str, text: str,
+        buttons: QMessageBox.StandardButton = _Btn.Ok, default: QMessageBox.StandardButton = _Btn.NoButton,
+    ) -> QMessageBox.StandardButton:
+        return PlainMessageBox._show(QMessageBox.Icon.Information, parent, title, text, buttons, default)
+
+    @staticmethod
+    def warning(
+        parent: QWidget | None, title: str, text: str,
+        buttons: QMessageBox.StandardButton = _Btn.Ok, default: QMessageBox.StandardButton = _Btn.NoButton,
+    ) -> QMessageBox.StandardButton:
+        return PlainMessageBox._show(QMessageBox.Icon.Warning, parent, title, text, buttons, default)
+
+    @staticmethod
+    def critical(
+        parent: QWidget | None, title: str, text: str,
+        buttons: QMessageBox.StandardButton = _Btn.Ok, default: QMessageBox.StandardButton = _Btn.NoButton,
+    ) -> QMessageBox.StandardButton:
+        return PlainMessageBox._show(QMessageBox.Icon.Critical, parent, title, text, buttons, default)
+
+    @staticmethod
+    def question(
+        parent: QWidget | None, title: str, text: str,
+        buttons: QMessageBox.StandardButton = _Btn.Yes | _Btn.No,
+        default: QMessageBox.StandardButton = _Btn.NoButton,
+    ) -> QMessageBox.StandardButton:
+        return PlainMessageBox._show(QMessageBox.Icon.Question, parent, title, text, buttons, default)
+
+
 def ask_yes_no(
     parent: QWidget | None,
     text: str,
@@ -89,6 +144,7 @@ def ask_yes_no(
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Question)
     box.setWindowTitle(title if title is not None else __app_name__)
+    box.setTextFormat(Qt.TextFormat.PlainText)
     box.setText(text)
     box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
     box.setDefaultButton(QMessageBox.StandardButton.No)

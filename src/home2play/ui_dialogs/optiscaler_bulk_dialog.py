@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHeaderView,
     QLabel,
-    QMessageBox,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -44,7 +43,7 @@ from ..standalone import (
 from ..steam_compat import get_steam_app_launch_options, list_steam_library_games, set_steam_app_launch_options
 from ..steam_paths import SteamPaths
 from ..steam_vdf import _strip_vdf_quotes, load_shortcuts, update_shortcut_launch_options
-from ..ui_cards import _BusyGuardedDialog, _dialog_guard, _dialog_parent, ask_yes_no, dialog_footer
+from ..ui_cards import PlainMessageBox, _BusyGuardedDialog, _dialog_guard, _dialog_parent, ask_yes_no, dialog_footer
 from ..ui_workers import SteamOpWorker
 from ..vdf_queue import QueuedVdfEdit, VdfEditOp
 
@@ -289,7 +288,7 @@ def bulk_optiscaler_dialog(
             ):
                 _show(win, filtered, target_version=target_version, cleanup_only=cleanup_only)
         elif not filtered:
-            QMessageBox.information(_dialog_parent(win), __app_name__, tr("proton_games.empty"))
+            PlainMessageBox.information(_dialog_parent(win), __app_name__, tr("proton_games.empty"))
         else:
             _show(win, filtered, target_version=target_version, cleanup_only=cleanup_only)
         if on_close is not None:
@@ -300,7 +299,7 @@ def bulk_optiscaler_dialog(
             win.act_bulk_optiscaler.setEnabled(not win._steam_busy)
         win.status_label.setText(tr("status.ready"))
         if not win._closing_pending:
-            QMessageBox.critical(_dialog_parent(win), __app_name__, tr("optiscaler.error", err=err))
+            PlainMessageBox.critical(_dialog_parent(win), __app_name__, tr("optiscaler.error", err=err))
             if on_close is not None:
                 on_close()
 
@@ -434,7 +433,7 @@ def _show(
             and _needs_action(item.data(Qt.ItemDataRole.UserRole)[1])
         }
         if not todo:
-            QMessageBox.information(dlg, __app_name__, tr("optiscaler_bulk.none_compatible"))
+            PlainMessageBox.information(dlg, __app_name__, tr("optiscaler_bulk.none_compatible"))
             return
         if not ask_yes_no(dlg, tr("optiscaler_bulk.confirm_all", count=len(todo))):
             return
@@ -447,7 +446,7 @@ def _show(
     def _run(remove: bool) -> None:
         picked = _checked()
         if not picked:
-            QMessageBox.information(dlg, __app_name__, tr("proton_bulk.none_selected"))
+            PlainMessageBox.information(dlg, __app_name__, tr("proton_bulk.none_selected"))
             return
         if remove:
             if not ask_yes_no(dlg, tr("optiscaler_bulk.confirm_remove", count=len(picked))):
@@ -456,7 +455,7 @@ def _show(
             usable = {id(g) for g, compat in current if compat.compatible}
             picked = [g for g in picked if id(g) in usable]
             if not picked:
-                QMessageBox.information(dlg, __app_name__, tr("optiscaler_bulk.none_compatible"))
+                PlainMessageBox.information(dlg, __app_name__, tr("optiscaler_bulk.none_compatible"))
                 return
         backend = str(combo_backend.currentData() or "auto")
         auto_snapshot = win._is_auto_snapshot_enabled()
@@ -474,24 +473,24 @@ def _show(
             lines = [_outcome_line(o) for o in outcomes] + extra
             if not dlg_alive():
                 if not win._closing_pending:
-                    QMessageBox.information(_dialog_parent(win), __app_name__, "\n".join(lines))
+                    PlainMessageBox.information(_dialog_parent(win), __app_name__, "\n".join(lines))
                 return
             for b in buttons:
                 b.setEnabled(True)
             if isinstance(fresh, list):
                 _fill(fresh)
-            QMessageBox.information(dlg, __app_name__, "\n".join(lines))
+            PlainMessageBox.information(dlg, __app_name__, "\n".join(lines))
 
         def _fail(err: str) -> None:
             op_state["busy"] = False
             win._end_busy()
             if not dlg_alive():
                 if not win._closing_pending:
-                    QMessageBox.critical(_dialog_parent(win), __app_name__, tr("optiscaler.error", err=err))
+                    PlainMessageBox.critical(_dialog_parent(win), __app_name__, tr("optiscaler.error", err=err))
                 return
             for b in buttons:
                 b.setEnabled(True)
-            QMessageBox.critical(dlg, __app_name__, tr("optiscaler.error", err=err))
+            PlainMessageBox.critical(dlg, __app_name__, tr("optiscaler.error", err=err))
 
         def _write_steam(outcomes: list[BulkOutcome], writes: list[VdfWrite], fresh: list[Row]) -> None:
             if paths is None:

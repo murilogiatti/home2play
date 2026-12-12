@@ -87,6 +87,10 @@ PULL_QUOTA_WINDOW_SECS = 6 * 60 * 60
 ORPHAN_TEMP_AGE_SECS = 24 * 60 * 60
 LAN_TEMP_RE = re.compile(r"\.(?:lan-[a-z0-9_]{8}|[A-Za-z0-9._-]{1,128}\.[a-f0-9]{8})\.tmp")
 MAX_CONCURRENT_CONNS = 16
+MAX_ANON_CONNS = 4  # connections without a trusted client certificate, after the handshake
+# Handshakes in flight. As many as the old overall cap, so a crowd of unpaired clients needs as
+# many addresses as before to stall new handshakes; afterwards they can only fill MAX_ANON_CONNS.
+MAX_HANDSHAKES = MAX_CONCURRENT_CONNS
 MAX_CONNS_PER_IP = 4
 MAX_PREAUTH_CONNS = 8
 HEADER_DEADLINE_SECS = 30.0
@@ -411,8 +415,7 @@ def _check_revision_zip(source: BinaryIO) -> None:
                 name = info.filename.replace("\\", "/")
                 if name.startswith("/") or ".." in Path(name).parts:
                     raise _RevisionError("invalid_zip")
-            if save_sync_repo.REV_MANIFEST in zf.NameToInfo:
-                save_sync_repo._read_manifest(zf)
+            # Limits and compression methods first: reading the manifest already decompresses.
             try:
                 save_sync_repo._check_zip_limits(
                     zf, max_entries=MAX_ZIP_ENTRIES, max_file_bytes=MAX_ZIP_FILE_BYTES,
@@ -420,6 +423,10 @@ def _check_revision_zip(source: BinaryIO) -> None:
                 )
             except save_sync_repo._ZipLimitExceeded as exc:
                 raise _RevisionError("too_large") from exc
+            except save_sync_repo.RevisionInvalid as exc:
+                raise _RevisionError("invalid_zip") from exc
+            if save_sync_repo.REV_MANIFEST in zf.NameToInfo:
+                save_sync_repo._read_manifest(zf)
             # Read by ZipInfo so even duplicate filenames get their individual CRC checked.
             for info in zf.infolist():
                 with zf.open(info) as member:
@@ -1054,6 +1061,8 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         self.pairing_until = 0.0
         self.stopped = False
         self.conn_sem = threading.BoundedSemaphore(MAX_CONCURRENT_CONNS)
+        self.anon_sem = threading.BoundedSemaphore(MAX_ANON_CONNS)
+        self.handshake_sem = threading.BoundedSemaphore(MAX_HANDSHAKES)
         self.preauth_sem = threading.BoundedSemaphore(MAX_PREAUTH_CONNS)
         self.active_ip_conns: dict[str, int] = {}
         self.active_tls_sockets: set[ssl.SSLSocket] = set()
@@ -1186,53 +1195,67 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
             return self.pair_tls_context
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
-        # Perform TLS handshake in the worker thread with a strict timeout so an idle TCP
-        # connection can never freeze the accept() loop, and cap concurrent + per-IP connections.
-        if not self.conn_sem.acquire(blocking=False):
-            try:
-                request.close()
-            except OSError:
-                pass
-            return
         client_ip = str(client_address[0]) if client_address else ""
         ip_counted = False
         tls_sock: Any = request
+        connection_slot: threading.BoundedSemaphore | None = None
         try:
-            with self.lock:
-                cur_ip = self.active_ip_conns.get(client_ip, 0)
-                if self.stopped or cur_ip >= MAX_CONNS_PER_IP:
-                    try:
-                        request.close()
-                    except OSError:
-                        pass
-                    return
-                self.active_ip_conns[client_ip] = cur_ip + 1
-                ip_counted = True
-            request.settimeout(10.0)
-            tls_sock = self._ssl_context().wrap_socket(request, server_side=True, do_handshake_on_connect=False)
+            if not self.handshake_sem.acquire(blocking=False):
+                return
+            try:
+                with self.lock:
+                    cur_ip = self.active_ip_conns.get(client_ip, 0)
+                    if self.stopped or cur_ip >= MAX_CONNS_PER_IP:
+                        return
+                    self.active_ip_conns[client_ip] = cur_ip + 1
+                    ip_counted = True
+                request.settimeout(10.0)
+                tls_sock = self._ssl_context().wrap_socket(request, server_side=True, do_handshake_on_connect=False)
+                with self.lock:
+                    if self.stopped:
+                        return
+                    self.active_tls_sockets.add(tls_sock)
+                tls_sock.do_handshake()
+            finally:
+                self.handshake_sem.release()
+
+            try:
+                cert = tls_sock.getpeercert(binary_form=True)
+            except (AttributeError, ValueError):
+                return  # closed by stop() right after the handshake
+            fingerprint = hashlib.sha256(cert).hexdigest() if cert else ""
             with self.lock:
                 if self.stopped:
-                    tls_sock.close()
                     return
-                self.active_tls_sockets.add(tls_sock)
-            tls_sock.do_handshake()
+                pair = self._active_pair(time.monotonic())
+                trusted = bool(fingerprint) and (
+                    (pair is not None and fingerprint == pair.cert_fp)
+                    or any(fingerprint == peer["cert_fp"] for peer in self.trusted_peers.values())
+                )
+                pool = self.conn_sem if trusted else self.anon_sem
+                if not pool.acquire(blocking=False):
+                    return
+                connection_slot = pool
             tls_sock.settimeout(15.0)
             super().process_request_thread(tls_sock, client_address)
-        except (OSError, ssl.SSLError):
+        except OSError:
+            pass
+        finally:
             try:
                 tls_sock.close()
             except OSError:
                 pass
-        finally:
-            if ip_counted:
-                with self.lock:
-                    self.active_tls_sockets.discard(tls_sock)
-                    rem = self.active_ip_conns.get(client_ip, 1) - 1
-                    if rem <= 0:
-                        self.active_ip_conns.pop(client_ip, None)
-                    else:
-                        self.active_ip_conns[client_ip] = rem
-            self.conn_sem.release()
+            finally:
+                if ip_counted:
+                    with self.lock:
+                        self.active_tls_sockets.discard(tls_sock)
+                        rem = self.active_ip_conns[client_ip] - 1
+                        if rem:
+                            self.active_ip_conns[client_ip] = rem
+                        else:
+                            del self.active_ip_conns[client_ip]
+                if connection_slot is not None:
+                    connection_slot.release()
 
 
 def _free_disk_bytes(path: Path) -> int:

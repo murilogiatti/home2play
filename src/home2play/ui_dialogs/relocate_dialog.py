@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtWidgets import QInputDialog, QMessageBox, QProgressDialog
+from PySide6.QtWidgets import QInputDialog, QProgressDialog
 
 from .. import __app_name__
 from .. import relocate as rl
@@ -14,7 +14,7 @@ from ..i18n import tr
 from ..library import Library
 from ..play_monitor import LOADING, RUNNING
 from ..standalone import StandaloneGame
-from ..ui_cards import _dialog_parent, _is_wine_game_running, ask_yes_no, format_size_bytes
+from ..ui_cards import PlainMessageBox, _dialog_parent, _is_wine_game_running, ask_yes_no, format_size_bytes
 from ..ui_workers import SteamOpWorker
 
 if TYPE_CHECKING:
@@ -75,14 +75,14 @@ def move_game_to_disk(win: MainWindow, sa: StandaloneGame) -> None:
         return win._play.state(win._play_key("standalone", sa)) in (LOADING, RUNNING) or _is_wine_game_running()
 
     if _game_running():
-        QMessageBox.warning(_dialog_parent(win), __app_name__, tr("cleanup.wine_running"))
+        PlainMessageBox.warning(_dialog_parent(win), __app_name__, tr("cleanup.wine_running"))
         return
 
     def _fail(err: str) -> None:
         win._end_busy()
         win.status_label.setText(tr("status.ready"))
         if not win._closing_pending:
-            QMessageBox.critical(_dialog_parent(win), __app_name__, err)
+            PlainMessageBox.critical(_dialog_parent(win), __app_name__, err)
 
     win._begin_busy()
     win.status_label.setText(tr("relocate.planning", name=sa.name))
@@ -97,7 +97,7 @@ def move_game_to_disk(win: MainWindow, sa: StandaloneGame) -> None:
             return
         if not libs:
             win._end_busy()
-            QMessageBox.information(_dialog_parent(win), __app_name__, tr("relocate.no_target"))
+            PlainMessageBox.information(_dialog_parent(win), __app_name__, tr("relocate.no_target"))
             return
         labels = [_library_label(lib) for lib in libs]
         choice, ok = QInputDialog.getItem(
@@ -120,7 +120,7 @@ def move_game_to_disk(win: MainWindow, sa: StandaloneGame) -> None:
                 return
             if not res.can_run:
                 win._end_busy()
-                QMessageBox.warning(_dialog_parent(win), __app_name__, plan_summary(res))
+                PlainMessageBox.warning(_dialog_parent(win), __app_name__, plan_summary(res))
                 return
             if ask_yes_no(_dialog_parent(win), plan_summary(res)):
                 _run(res)
@@ -134,7 +134,7 @@ def move_game_to_disk(win: MainWindow, sa: StandaloneGame) -> None:
     def _run(plan: rl.RelocatePlan) -> None:
         if _game_running():
             win._end_busy()
-            QMessageBox.warning(_dialog_parent(win), __app_name__, tr("cleanup.wine_running"))
+            PlainMessageBox.warning(_dialog_parent(win), __app_name__, tr("cleanup.wine_running"))
             return
         win.status_label.setText(tr("relocate.running", name=sa.name))
         snap = win._make_pre_snapshot_fn(force=True, game=sa)
@@ -229,12 +229,12 @@ def move_game_to_disk(win: MainWindow, sa: StandaloneGame) -> None:
                     msg = tr("relocate.failed_partial", name=sa.name, err=str(res), problems=problems)
                 win.status_label.setText(msg.splitlines()[0])
                 if not win._closing_pending:
-                    QMessageBox.critical(_dialog_parent(win), __app_name__, msg)
+                    PlainMessageBox.critical(_dialog_parent(win), __app_name__, msg)
                 return
             msg = tr("relocate.done", name=sa.name, target=plan.target.label)
             win.status_label.setText(msg)
             if not win._closing_pending:
-                QMessageBox.information(_dialog_parent(win), __app_name__, msg)
+                PlainMessageBox.information(_dialog_parent(win), __app_name__, msg)
 
         def _run_fail(err: str) -> None:
             _close_prog()

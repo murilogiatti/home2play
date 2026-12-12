@@ -151,7 +151,7 @@ def test_configure_offers_the_other_mode_and_greys_it_out_where_unavailable(tmp_
 
             # SteamOS only runs games through Steam: switching to Standalone is refused.
             win._steamos = True
-            with mock.patch.object(ui_flow_library.QMessageBox, "warning") as warn:
+            with mock.patch.object(ui_flow_library.PlainMessageBox, "warning") as warn:
                 win._switch_game_mode(game, STANDALONE)
             assert warn.call_args.args[2] == tr("mode.note_standalone_steamos")
         finally:

@@ -167,7 +167,7 @@ def test_card_remove_lists_only_its_component(tmp_path: Path) -> None:
         with (
             mock.patch("home2play.ui_workers.SteamOpWorker", return_value=loader),
             mock.patch.object(win, "_track_worker"),
-            mock.patch.object(ui_maintenance.QMessageBox, "information") as info,
+            mock.patch.object(ui_maintenance.PlainMessageBox, "information") as info,
         ):
             ui_maintenance.open_uninstall_runtimes_dialog(win, kinds={PROTON})
         info.assert_not_called()  # nothing of that kind: "nothing to remove" in the bar, no box

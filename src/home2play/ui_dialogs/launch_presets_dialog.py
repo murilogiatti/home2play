@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLayout,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -48,6 +47,7 @@ from ..runtime_manager import (
 from ..standalone import StandaloneGame, merge_dll_overrides, update_standalone_launch_options
 from ..steam_vdf import ShortcutEntry, update_shortcut_launch_options
 from ..ui_cards import (
+    PlainMessageBox,
     _dialog_guard,
     _dialog_parent,
     _parse_launch_preset_state,
@@ -379,11 +379,11 @@ def build_launch_options(
                     if ok:
                         if dlg_alive():
                             warn_row.setVisible(False)
-                        QMessageBox.information(
+                        PlainMessageBox.information(
                             parent_win, __app_name__, tr("launch.install_bin_done", bin=bin_name)
                         )
                     else:
-                        QMessageBox.warning(
+                        PlainMessageBox.warning(
                             parent_win, __app_name__, tr("launch.install_bin_error", bin=bin_name, err=out)
                         )
 
@@ -393,7 +393,7 @@ def build_launch_options(
                         install_btn.setEnabled(True)
                         install_btn.setText(tr("launch.btn_install_bin", bin=bin_name))
                     if not win._closing_pending:
-                        QMessageBox.warning(
+                        PlainMessageBox.warning(
                             dlg if dlg_alive() else win,
                             __app_name__,
                             tr("launch.install_bin_error", bin=bin_name, err=err),
@@ -622,7 +622,7 @@ def save_launch_options(
         try:
             save_external_launch_presets(obj, new_opts)
         except Exception as exc:
-            QMessageBox.critical(box_parent(), __app_name__, str(exc))
+            PlainMessageBox.critical(box_parent(), __app_name__, str(exc))
             fail()
             return
         msg = tr("launch.saved", name=title_name)
@@ -630,7 +630,7 @@ def save_launch_options(
         if on_saved is not None:
             on_saved(new_opts)
         if on_failed is None and not win._closing_pending:
-            QMessageBox.information(box_parent(), __app_name__, msg)
+            PlainMessageBox.information(box_parent(), __app_name__, msg)
         return
 
     if isinstance(obj, StandaloneGame):
@@ -643,7 +643,7 @@ def save_launch_options(
             obj.launch_options = updated.launch_options
             obj.winedlloverrides = updated.winedlloverrides
         except Exception as exc:
-            QMessageBox.critical(box_parent(), __app_name__, str(exc))
+            PlainMessageBox.critical(box_parent(), __app_name__, str(exc))
             fail()
             return
         win._refresh_shortcuts()
@@ -652,7 +652,7 @@ def save_launch_options(
         if on_saved is not None:
             on_saved(new_opts)
         if on_failed is None and not win._closing_pending:
-            QMessageBox.information(box_parent(), __app_name__, msg)
+            PlainMessageBox.information(box_parent(), __app_name__, msg)
         return
 
     if not win.paths:
@@ -684,7 +684,7 @@ def save_launch_options(
         try:
             queued_update = _sync_managed_launch_opts()
         except Exception as exc:
-            QMessageBox.critical(box_parent(), __app_name__, str(exc))
+            PlainMessageBox.critical(box_parent(), __app_name__, str(exc))
             fail()
             return
         if not win.enqueue_vdf_edit(
@@ -705,7 +705,7 @@ def save_launch_options(
                         managed_game.game_dir, winedlloverrides=saved_opts[1], launch_options=saved_opts[0],
                     )
                 except Exception as exc:
-                    QMessageBox.critical(box_parent(), __app_name__, str(exc))
+                    PlainMessageBox.critical(box_parent(), __app_name__, str(exc))
             fail()
             return
         _apply_managed_result(queued_update)
@@ -743,12 +743,12 @@ def save_launch_options(
             if on_saved is not None:
                 on_saved(new_opts)
             if on_failed is None and not win._closing_pending:
-                QMessageBox.information(box_parent(), __app_name__, msg)
+                PlainMessageBox.information(box_parent(), __app_name__, msg)
 
         def _err(err: str) -> None:
             win._end_busy()
             if not win._closing_pending:
-                QMessageBox.critical(box_parent(), __app_name__, err)
+                PlainMessageBox.critical(box_parent(), __app_name__, err)
             fail()
 
         worker.finished_ok.connect(_ok)

@@ -23,7 +23,7 @@ from .runtime_manager import (
 )
 from .steam_paths import SteamPaths, find_steam_root, is_gamescope_session
 from .theme import ThemeMode, apply_theme
-from .ui_cards import _dialog_parent, ask_yes_no
+from .ui_cards import PlainMessageBox, _dialog_parent, ask_yes_no
 from .ui_dialogs import bulk_proton_dialog
 from .ui_maintenance import build_maintenance_page, refresh_maintenance_health
 from .ui_workers import AppUpdateDownloadWorker, PkexecWorker, RuntimeUpdateWorker, SteamOpWorker
@@ -181,6 +181,7 @@ class SettingsFlow:
 
     def _show_bwrap_warning_dialog(self, bwrap_warn: str) -> None:
         box = QMessageBox(cast("MainWindow", self))
+        box.setTextFormat(Qt.TextFormat.PlainText)
         box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle(__app_name__)
         box.setText(tr("runtime.bwrap_warning", msg=bwrap_warn))
@@ -199,14 +200,14 @@ class SettingsFlow:
                 if ok:
                     self.notify(tr("runtime.bwrap_fix_done"), "success")
                 else:
-                    QMessageBox.warning(
+                    PlainMessageBox.warning(
                         _dialog_parent(cast("MainWindow", self)), __app_name__, tr("runtime.bwrap_fix_error", err=out)
                     )
 
             def _on_fix_err(err: str) -> None:
                 self.status_label.setText(tr("status.ready"))
                 if not self._closing_pending:
-                    QMessageBox.warning(
+                    PlainMessageBox.warning(
                         _dialog_parent(cast("MainWindow", self)), __app_name__, tr("runtime.bwrap_fix_error", err=err)
                     )
 
@@ -247,7 +248,7 @@ class SettingsFlow:
             return
         comps = components if components is not None else self._runtime_components_for_update_all()
         if not comps:
-            QMessageBox.information(
+            PlainMessageBox.information(
                 _dialog_parent(cast("MainWindow", self)), __app_name__, tr("runtimes.nothing_to_update")
             )
             return
@@ -293,7 +294,7 @@ class SettingsFlow:
             if on_finished is not None:
                 on_finished(msg, False)
             else:
-                QMessageBox.critical(_dialog_parent(cast("MainWindow", self)), __app_name__, msg)
+                PlainMessageBox.critical(_dialog_parent(cast("MainWindow", self)), __app_name__, msg)
 
         worker.finished_ok.connect(_ok)
         worker.failed.connect(_err)
@@ -385,7 +386,7 @@ class SettingsFlow:
             if pending:
                 msg += "\n\n" + tr("app_update.pending_kept", count=pending)
             self.status_label.setText(msg.splitlines()[0])
-            QMessageBox.information(
+            PlainMessageBox.information(
                 _dialog_parent(cast("MainWindow", self)), __app_name__, f"{summary}\n\n{msg}".strip()
             )
         elif pending:
@@ -407,6 +408,7 @@ class SettingsFlow:
     ) -> None:
         """Before restarting into the new version, offer to send the queued edits to Steam."""
         box = QMessageBox(cast("MainWindow", self))
+        box.setTextFormat(Qt.TextFormat.PlainText)
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle(__app_name__)
         box.setText(f"{summary}\n\n{tr('app_update.pending_prompt', count=pending)}".strip())

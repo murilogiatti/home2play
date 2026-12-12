@@ -16,6 +16,7 @@ import time
 import zipfile
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import HTTPError, SSLError, Timeout
@@ -714,12 +715,15 @@ def unsafe_prefix_drives(wine_pfx: Path, home: Path | None = None) -> list[str]:
 
 
 def isolate_installer_prefix(wine_pfx: Path, drives: dict[str, Path], home: Path | None = None) -> None:
-    """Cut the throwaway installer prefix off from / and the home folder.
+    """Take the drive letters reaching / and the home folder away from the throwaway installer prefix.
 
     Every drive letter (except c:) reaching / or home, plus z:, is removed; z: is then pointed at
     an empty folder inside the prefix, because Proton recreates z: -> / on every run when it is
     missing but leaves an existing one alone. The installer folder and the library get their own
-    letters (drives). Done before the installer starts, so it never sees the rest of the disk.
+    letters (drives). Done before the installer starts, so its file dialogs and default paths
+    never offer the rest of the disk. This stops mistakes, not a hostile installer: Wine programs
+    still reach host files through \\\\?\\unix\\ paths or Linux system calls. The UMU path adds a
+    confined container (_sandbox_umu_installer).
     """
 
     home_r = (home or Path.home()).resolve()
@@ -777,8 +781,14 @@ def _installer_command(
     tmp_pfx: Path,
     on_log: Callable[[str], None] | None,
     cancel_flag: Callable[[], bool] | None,
+    *,
+    sandbox: InstallerSandbox | None = None,
 ) -> tuple[list[str], dict[str, str], Path]:
-    """Prefer Steam Proton, then UMU, with system Wine as a fallback if UMU is absent and offline."""
+    """Prefer Steam Proton, then UMU, with system Wine as a fallback if UMU is absent and offline.
+
+    With sandbox, the UMU run gets throwaway copies of Proton and the runtime and a container
+    confined to the installer drives (see _sandbox_umu_installer).
+    """
     is_msi = installer_exe.suffix.lower() == ".msi"
     run_target = (
         ["msiexec", "/i", f"{INSTALLER_SOURCE_DRIVE.rstrip(':').upper()}:\\{installer_exe.name}"]
@@ -830,10 +840,138 @@ def _installer_command(
             raise RuntimeError(tr("install.steamrt4_removed"))
         raise RuntimeError(tr("install.umu_verification_failed"))
 
-    env = runtime_manager.build_umu_env(tmp_pfx, resolved_proton)
+    if sandbox is None:
+        env = runtime_manager.build_umu_env(tmp_pfx, resolved_proton)
+    else:
+        env = _sandbox_umu_installer(sandbox, tmp_pfx, Path(resolved_proton), steamrt4_dir.parent, on_log, cancel_flag)
+        # pressure-vessel mounts the working directory read-write, so umu runs from the empty
+        # folder (see installer_workdir) and start /d gives the installer I:\ as its working
+        # directory, where repacks look for setup-N.bin and MD5\ by relative path.
+        source_root = f"{INSTALLER_SOURCE_DRIVE.upper()}\\"
+        exe = run_target if is_msi else [to_wine_path(installer_exe, sandbox.drives)]
+        run_target = ["start", "/wait", "/d", source_root, *exe]
     if on_log:
         on_log(tr("install.starting_umu", name=installer_exe.name))
     return [str(umu_run), *run_target, *args], env, tmp_pfx
+
+
+def installer_workdir(installer_exe: Path, env: dict[str, str], sandbox: InstallerSandbox) -> Path:
+    """Where to start the installer: the empty folder for a sandboxed UMU run, else its own folder."""
+    return sandbox.empty_dir if env.get("STEAM_COMPAT_INSTALL_PATH") == str(sandbox.empty_dir) else installer_exe.parent
+
+
+class InstallerSandbox(NamedTuple):
+    """Folders the UMU installer run is confined to."""
+
+    drives: dict[str, Path]  # installer_drives()
+    tools_root: Path  # throwaway workspace for the Proton and runtime copies
+    empty_dir: Path  # empty folder outside the library, given to umu as the game folder
+
+
+def _tree_bytes(root: Path) -> int:
+    total = 0
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(dirpath, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def _disposable_copy(src: Path, dst: Path, cancel_flag: Callable[[], bool] | None) -> None:
+    """Copy a tree with cp -a (reflinked where the filesystem allows it), stopping on cancel."""
+    proc = subprocess.Popen(
+        ["cp", "-a", "--reflink=auto", "--", str(src), str(dst)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    while proc.poll() is None:
+        if cancel_flag and cancel_flag():
+            proc.kill()
+            proc.wait()
+            raise RuntimeError(tr("install.cancelled"))
+        time.sleep(0.2)
+    if proc.returncode != 0:
+        logging.error("Copying %s for the installer failed (cp exit %s)", src, proc.returncode)
+        raise RuntimeError(tr("install.sandbox_copy_failed"))
+
+
+def _sandbox_umu_installer(
+    sandbox: InstallerSandbox,
+    tmp_pfx: Path,
+    proton: Path,
+    umu_dir: Path,
+    on_log: Callable[[str], None] | None,
+    cancel_flag: Callable[[], bool] | None,
+) -> dict[str, str]:
+    """UMU environment for an installer that cannot touch the real Proton, runtime or home folder.
+
+    pressure-vessel always mounts Proton, the runtime (STEAM_COMPAT_TOOL_PATHS) and the game
+    folder (STEAM_COMPAT_INSTALL_PATH, plus the whole mount holding it) read-write, and a
+    read-only request does not lower that. So the installer gets throwaway copies of Proton and
+    of umu's folder (runtime, umu-shim), deleted with tools_root, and an empty game folder in the
+    temp directory instead of the installer folder. Code planted in a copy never runs again.
+    """
+    if on_log:
+        on_log(tr("install.preparing_sandbox"))
+    proton_src, umu_src = proton.resolve(), umu_dir.resolve()  # cp -a would copy a symlink as a link
+    check_disk_space(sandbox.tools_root, _tree_bytes(proton_src) + _tree_bytes(umu_src))
+    proton_copy = sandbox.tools_root / "proton" / proton.name
+    proton_copy.parent.mkdir()
+    _disposable_copy(proton_src, proton_copy, cancel_flag)
+    if umu_src.is_dir():
+        _disposable_copy(umu_src, sandbox.tools_root / "umu", cancel_flag)
+    else:  # no runtime yet: umu downloads one into the copy, thrown away with it
+        (sandbox.tools_root / "umu").mkdir()
+    env = runtime_manager.build_umu_env(tmp_pfx, proton_copy)
+    # umu reads its folder from UMU_FOLDERS_PATH; older umu-run builds from XDG_DATA_HOME.
+    env["UMU_FOLDERS_PATH"] = env["XDG_DATA_HOME"] = str(sandbox.tools_root)
+    env["UMU_RUNTIME_UPDATE"] = "0"  # an update would land in the throwaway copy
+    env["STEAM_COMPAT_INSTALL_PATH"] = str(sandbox.empty_dir)
+    _confine_umu_container(
+        env,
+        writable=(tmp_pfx, sandbox.drives[INSTALLER_TARGET_DRIVE], sandbox.tools_root),
+        readonly=(sandbox.drives[INSTALLER_SOURCE_DRIVE],),
+    )
+    return env
+
+
+def _confine_umu_container(env: dict[str, str], *, writable: tuple[Path, ...], readonly: tuple[Path, ...]) -> None:
+    """Keep the installer's Steam Runtime container out of the home folder.
+
+    Removing drive letters is not enough: Wine programs open any host file through \\\\?\\unix\\ paths.
+    pressure-vessel shares the whole home folder by default; with SHARE_HOME=0 it gets a private
+    one, and only the given folders are shared. Network, display and sound are not changed, and
+    folders outside home that the container shares by default (/tmp, /media, /run/media) stay
+    visible. Steam's Proton and system Wine run without such a container.
+    """
+    home = Path.home().resolve()
+
+    def refuse(path: Path) -> InstallerIsolationError:
+        return InstallerIsolationError(tr("install.isolation_colon_folder", path=str(path)))
+
+    # pressure-vessel splits these lists on ":" with no escaping. A read-only folder can be
+    # shared through the closest folder above the ":" (unless that shows home); a writable one
+    # cannot, since the folder above would expose other games. Never fall back to no container.
+    for path in writable:
+        if ":" in str(path):
+            raise refuse(path)
+    ro: list[Path] = []
+    for path in readonly:
+        shared = path
+        while ":" in str(shared):
+            shared = shared.parent
+        if _exposes_home(shared, home):
+            if shared == path:  # no ":" at all: the usual unsafe-folder refusal
+                raise InstallerIsolationError(tr("install.isolation_unsafe_folder", path=str(path)))
+            raise refuse(path)
+        ro.append(shared)
+    env["PRESSURE_VESSEL_SHARE_HOME"] = "0"
+    env["PRESSURE_VESSEL_FILESYSTEMS_RW"] = ":".join(dict.fromkeys(str(p) for p in writable))
+    env["PRESSURE_VESSEL_FILESYSTEMS_RO"] = ":".join(dict.fromkeys(str(p) for p in ro))
 
 
 DRIVE_C_GAME_PARENTS = ("Games", "GOG Games", "Program Files", "Program Files (x86)")
@@ -1033,18 +1171,24 @@ def run_windows_installer(
     prefix_parent = _installer_prefix_parent(target_dir)
     if prefix_parent.stat().st_dev != target_dir.stat().st_dev:
         check_disk_space(prefix_parent, 512 * 1024 * 1024)
-    # Map D: to a fresh per-install staging folder instead of target_dir.parent so a buggy or
-    # malicious Windows installer can never see, overwrite, or delete sibling games in the library.
+    # Map D: to a fresh per-install staging folder instead of target_dir.parent so a buggy installer
+    # never sees, overwrites, or deletes sibling games in the library through its drive letters.
+    # A hostile one is held back only by the UMU sandbox (see _sandbox_umu_installer).
     with (
         extraction_workspace(target_dir.parent, ".deckinstall_stage_") as stage_root,
         # On-disk name shared with earlier releases.
         extraction_workspace(prefix_parent, "deckinstall_pfx_") as tmp_pfx,
+        extraction_workspace(prefix_parent, "home2play_tools_") as tools_root,
+        # /tmp, never TMPDIR: umu shares the whole mount above this folder read-write, and /tmp
+        # is shared by the container anyway (TMPDIR could sit on a separate /home).
+        tempfile.TemporaryDirectory(prefix="home2play-installer-", dir="/tmp") as empty_dir,
     ):
         stage_target = stage_root / target_dir.name
         stage_target.mkdir(parents=True, exist_ok=True)
         args = [] if repack else installer_arguments(installer_exe, stage_target)
         drives = installer_drives(installer_exe, stage_target)
-        cmd, env, inst_pfx = _installer_command(installer_exe, args, tmp_pfx, on_log, cancel_flag)
+        sandbox = InstallerSandbox(drives, tools_root, Path(empty_dir))
+        cmd, env, inst_pfx = _installer_command(installer_exe, args, tmp_pfx, on_log, cancel_flag, sandbox=sandbox)
         if repack:
             env["WINE_LARGE_ADDRESS_AWARE"] = "0"
         # Proton must not map s: (game drive) / t: (Steam drive) to a mount above the installer.
@@ -1077,7 +1221,7 @@ def run_windows_installer(
 
         proc = subprocess.Popen(
             cmd,
-            cwd=str(installer_exe.parent),
+            cwd=str(installer_workdir(installer_exe, env, sandbox)),
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
@@ -1111,8 +1255,8 @@ def run_windows_installer(
         if not (_collect_regular_files(target_dir) - pre_existing):
             new_dirs = {
                 d for d in _child_dirs(watch_roots) - dirs_before
-                if d != target_dir and d != tmp_pfx and d != stage_root
-                and not d.name.startswith(("deckinstall_pfx_", ".deckinstall_stage_"))
+                if d not in (target_dir, tmp_pfx, stage_root, tools_root)
+                and not d.name.startswith(("deckinstall_pfx_", ".deckinstall_stage_", "home2play_tools_"))
             }
             moved = _adopt_installed_elsewhere(new_dirs, target_dir, started, on_log)
             if not moved and not _adopt_from_drive_c(inst_pfx / "drive_c", target_dir):
