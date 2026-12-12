@@ -931,6 +931,8 @@ def _sandbox_umu_installer(
     env["UMU_FOLDERS_PATH"] = env["XDG_DATA_HOME"] = str(sandbox.tools_root)
     env["UMU_RUNTIME_UPDATE"] = "0"  # an update would land in the throwaway copy
     env["STEAM_COMPAT_INSTALL_PATH"] = str(sandbox.empty_dir)
+    # umu 1.4.1+ re-enters an existing container by prefix bus name when "1"; the installer must get its own.
+    env["UMU_CONTAINER_NSENTER"] = "0"
     _confine_umu_container(
         env,
         writable=(tmp_pfx, sandbox.drives[INSTALLER_TARGET_DRIVE], sandbox.tools_root),

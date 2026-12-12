@@ -90,8 +90,11 @@ _RENPY_TUPLE_RE = re.compile(rb"version_tuple\s*=\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s
 
 # Folders that hold many games: walking them as "the game" would mix the tells of all of them.
 _CONTAINER_NAMES = frozenset(
-    {"games", "jogos", "common", "steamapps", "heroic", "lutris", "downloads", "desktop", "documents",
-     "documentos", "área de trabalho", "transferências", "syncthing", *LIBRARY_DIRNAMES_LOWER, "media", "mnt", "run"}
+    {
+        "games", "jogos", "common", "steamapps", "heroic", "lutris", "faugus", "faugus-launcher",
+        "downloads", "desktop", "documents", "documentos", "área de trabalho", "transferências",
+        "syncthing", *LIBRARY_DIRNAMES_LOWER, "media", "mnt", "run",
+    }
 )
 
 # Folders added by injected tools, not by the game: OptiScaler brings its own Agility SDK

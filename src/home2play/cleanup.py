@@ -321,6 +321,7 @@ class _ScanContext:
             from .launcher_scan import (
                 _HEROIC_CONFIGS,
                 _expand_home,
+                _faugus_games_files,
                 _lutris_db_rows,
                 _lutris_games_dir,
                 _parse_simple_yaml,
@@ -396,6 +397,18 @@ class _ScanContext:
                     for val in (raw_pfx, data.get("prefix")):
                         if isinstance(val, str) and val.strip():
                             _add_prefix(_expand_home(val, self.home))
+
+            # Faugus Launcher prefixes (protects prefixes when game folders are unmounted).
+            for faugus_file, _ in _faugus_games_files(self.home):
+                raw = _read_json_safe(faugus_file)
+                if not isinstance(raw, list):
+                    continue
+                for entry in raw[:5000]:
+                    if not isinstance(entry, dict):
+                        continue
+                    val = entry.get("prefix")
+                    if isinstance(val, str) and val.strip():
+                        _add_prefix(_expand_home(val, self.home))
         except Exception as exc:
             logging.warning("Cleanup: failed to scan external launchers; suppressing external prefix deletion: %s", exc)
             self.external_scan_failed = True

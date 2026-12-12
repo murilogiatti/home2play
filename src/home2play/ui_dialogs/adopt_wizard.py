@@ -47,7 +47,7 @@ from ..ui_workers_adopt import AdoptPlanWorker, AdoptScanWorker, AdoptWorker
 
 TrackFn = Callable[[QThread], None]
 
-_KIND_ORDER = (ad.HEROIC, ad.LUTRIS, ad.BOTTLES, ad.HYDRA, ad.STEAM, ad.UMU, ad.FOLDER)
+_KIND_ORDER = (ad.HEROIC, ad.LUTRIS, ad.BOTTLES, ad.FAUGUS, ad.HYDRA, ad.STEAM, ad.UMU, ad.FOLDER)
 _LIVE_WORKERS: set[QThread] = set()  # workers outlive the dialog until they finish
 
 
@@ -56,6 +56,7 @@ def kind_label(kind: str) -> str:
         ad.HEROIC: "Heroic",
         ad.LUTRIS: "Lutris",
         ad.BOTTLES: "Bottles",
+        ad.FAUGUS: "Faugus",
         ad.HYDRA: "Hydra",
         ad.STEAM: tr("adopt.kind_steam"),
         ad.UMU: tr("adopt.kind_umu"),

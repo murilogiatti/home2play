@@ -81,11 +81,12 @@ from .steam_vdf import _strip_vdf_quotes, load_shortcuts, remove_shortcut
 HEROIC = "heroic"
 LUTRIS = "lutris"
 BOTTLES = "bottles"
+FAUGUS = "faugus"
 HYDRA = "hydra"
 STEAM = "steam"
 UMU = "umu"
 FOLDER = "folder"
-ALL_KINDS = (HEROIC, LUTRIS, BOTTLES, HYDRA, STEAM, UMU)
+ALL_KINDS = (HEROIC, LUTRIS, BOTTLES, FAUGUS, HYDRA, STEAM, UMU)
 
 # Warning codes (the wizard translates them).
 W_SHARED_PREFIX = "shared_prefix"  # used by other games: only the saves are copied
@@ -131,7 +132,19 @@ _HYDRA_DB_MAX_BYTES = 64 * 1024 * 1024
 _HYDRA_GAME_KEY = re.compile(rb"!games!([A-Za-z0-9_-]{1,32}):([A-Za-z0-9._-]{1,128})")
 _GE_PROTON = re.compile(r"(GE-Proton\d+(?:-\d+)?|Proton[ -]\d+\.\d+|Proton - Experimental|Proton Experimental)")
 _LAUNCHER_COMMANDS = frozenset(
-    {"flatpak", "lutris", "heroic", "bottles-cli", "umu-run", "env", "sh", "bash", "steam", "xdg-open"}
+    {
+        "flatpak",
+        "lutris",
+        "heroic",
+        "bottles-cli",
+        "faugus-launcher",
+        "umu-run",
+        "env",
+        "sh",
+        "bash",
+        "steam",
+        "xdg-open",
+    }
 )
 _SHARED_PREFIX_NAMES = frozenset({"default", "umu-default", ".wine"})
 _UMU_STORES = {"epic": "egs", "gog": "gog", "amazon": "amazon", "steam": "steam"}
@@ -737,7 +750,7 @@ def _merge_steam_into_candidate(primary: AdoptionCandidate, steam_cand: Adoption
 
 def _needs_inferred_game_dir(c: AdoptionCandidate) -> bool:
     return c.game_dir is None or (
-        c.kind in {LUTRIS, HEROIC, BOTTLES}
+        c.kind in {LUTRIS, HEROIC, BOTTLES, FAUGUS}
         and c.exe is not None
         and c.game_dir == c.exe.parent
         and c.game_dir.name.lower() in _BIN_DIR_NAMES
@@ -771,13 +784,13 @@ def find_adoption_candidates(
     home_dir = home or Path.home()
     wanted = set(kinds or ALL_KINDS)
     found: list[AdoptionCandidate] = []
-    if wanted & {HEROIC, LUTRIS, BOTTLES}:
+    if wanted & {HEROIC, LUTRIS, BOTTLES, FAUGUS}:
         try:
             exts = scan_external_launcher_games(home_dir)
         except Exception as exc:  # a broken launcher config must not hide the other sources
             logging.warning("External launcher scan failed: %s", exc)
             exts = []
-        order = {HEROIC: 0, LUTRIS: 1, BOTTLES: 2}
+        order = {HEROIC: 0, LUTRIS: 1, BOTTLES: 2, FAUGUS: 3}
         exts = sorted((e for e in exts if e.source in wanted), key=lambda e: order.get(e.source, 9))
         found.extend(_from_external(e) for e in exts)
     for kind, scan in ((HYDRA, _scan_hydra), (UMU, _scan_umu)):
