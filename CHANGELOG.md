@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.55.0
+
+- Settings → System: **Export settings / Import settings** to move home2play to another computer or SteamOS. The file carries your settings, library list, external launch options and custom covers; device keys, paired devices, the SteamGridDB key, logs and saves are never included. Importing shows what will change (including launch options and safety settings), saves your current settings first, refuses damaged or oversized files and rewrites paths when your home folder changed. Per-game Proton and launch options already travel with each library folder.
+- Games from **Faugus Launcher** (native and Flatpak) now show up in the library and can be adopted, alongside Lutris, Heroic and Bottles.
+- Install and launch error messages have a **Copy log** button that copies the end of the relevant log, with your home folder shown as `~`.
+- The installer sandbox always gets its own container, even when umu's container re-entry is turned on.
+
 ## 0.54.1
 
 - Save sync checks the size of a ZIP's index before opening any revision or snapshot, so an oversized file in a synced folder can't exhaust memory.
