@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.56.0
+
+- Configure game → **Saves**: choose per game whether automatic save snapshots follow the global setting, are off, or keep only the last N. Snapshots you take by hand, and the safety snapshots before removing, adopting or moving a game, always happen.
+- Configure game → **Don't sync this game**: the game stays out of folder and LAN save sync on this device and is listed as excluded. Nothing already synced is deleted, and turning it back on resumes syncing with the full history. When this device shares over LAN, it can still pass along that game's older copies to other devices, but never applies or creates new ones here.
+
 ## 0.55.0
 
 - Settings → System: **Export settings / Import settings** to move home2play to another computer or SteamOS. The file carries your settings, library list, external launch options and custom covers; device keys, paired devices, the SteamGridDB key, logs and saves are never included. Importing shows what will change (including launch options and safety settings), saves your current settings first, refuses damaged or oversized files and rewrites paths when your home folder changed. Per-game Proton and launch options already travel with each library folder.
