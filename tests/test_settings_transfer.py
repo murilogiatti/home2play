@@ -175,7 +175,7 @@ def _hostile(tmp_path: Path) -> dict[str, Path]:
         zf.writestr("manifest.json", _good_manifest())
         info = zipfile.ZipInfo("home2play.conf")
         info.external_attr = (stat.S_IFLNK | 0o777) << 16
-        zf.writestr(info, "/home/murilo/.ssh/id_rsa")
+        zf.writestr(info, "/home/someone/.ssh/id_rsa")
     cases["symlink"] = link
     return cases
 
