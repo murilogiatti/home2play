@@ -281,8 +281,8 @@ def running_game_prefixes(prefixes: Iterable[Path], proc_root: Path | str | None
             for entry in listing:
                 if not entry.name.isascii() or not entry.name.isdigit():
                     continue
-                for field in _read(f"{entry.path}/environ").split(b"\0"):
-                    key, _, value = field.partition(b"=")
+                for env_entry in _read(f"{entry.path}/environ").split(b"\0"):
+                    key, _, value = env_entry.partition(b"=")
                     if key not in _RELEVANT_ENV_KEYS or not value:
                         continue
                     path = Path(os.fsdecode(value))
@@ -359,8 +359,8 @@ def _scan_processes(
                     continue
             if prefixes is None:
                 prefixes = []
-                for field in _read(f"{base}/environ").split(b"\0"):
-                    key, _, raw = field.partition(b"=")
+                for env_entry in _read(f"{base}/environ").split(b"\0"):
+                    key, _, raw = env_entry.partition(b"=")
                     prefix = raw.rstrip(b"/")
                     if key in _RELEVANT_ENV_KEYS and prefix not in ignored_roots:
                         prefixes.append(prefix)
