@@ -303,6 +303,7 @@ def test_concurrent_directory_and_settings_migration(tmp_path, monkeypatch, capl
 
 def test_qsettings_are_copied_once_and_used_by_qt(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    QSettings.setPath(QSettings.Format.NativeFormat, QSettings.Scope.UserScope, str(tmp_path))  # Qt caches it
     legacy = tmp_path / "DeckInstall"
     legacy.mkdir()
     old = legacy / "DeckInstall.conf"

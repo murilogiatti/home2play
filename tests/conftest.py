@@ -100,6 +100,11 @@ def _isolated_libraries(tmp_path_factory: pytest.TempPathFactory, monkeypatch: p
         ("XDG_STATE_HOME", ".local/state"),
     ):
         monkeypatch.setenv(variable, str(base / "home" / relative))
+    # Qt keeps the first settings folder it sees for the whole process: point it at this test's.
+    from PySide6.QtCore import QSettings
+
+    for fmt in (QSettings.Format.NativeFormat, QSettings.Format.IniFormat):
+        QSettings.setPath(fmt, QSettings.Scope.UserScope, str(base / "home" / ".config"))
     monkeypatch.delenv("STEAM_EXTRA_COMPAT_TOOLS_PATHS", raising=False)
     # A window open for more than a few seconds must not ask GitHub for updates by itself.
     monkeypatch.setenv("HOME2PLAY_NO_UPDATE_CHECK", "1")

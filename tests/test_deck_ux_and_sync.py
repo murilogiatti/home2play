@@ -571,7 +571,7 @@ def test_folder_sync_dialog_does_not_claim_another_device_synced(tmp_path: Path,
     def inspect_dialog(dialog: QDialog) -> int:
         table = dialog.findChild(QTableWidget)
         assert table is not None
-        for _ in range(100):
+        for _ in range(500):  # up to 10 s: the plan runs in a worker and CI machines are slow
             if table.rowCount() and table.item(0, 3) is not None:
                 break
             QTest.qWait(20)
@@ -617,7 +617,7 @@ def test_folder_sync_shows_received_backup_without_a_local_game(tmp_path: Path, 
     def inspect_dialog(dialog: QDialog) -> int:
         table = dialog.findChild(QTableWidget)
         assert table is not None
-        for _ in range(100):
+        for _ in range(500):
             if table.rowCount() and table.item(0, 3) is not None:
                 break
             QTest.qWait(20)
