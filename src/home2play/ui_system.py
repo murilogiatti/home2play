@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtWidgets import (
     QApplication,
+    QFileDialog,
     QInputDialog,
     QLineEdit,
     QMessageBox,
@@ -18,6 +20,7 @@ from .i18n import tr
 from .ui_cards import (
     PlainMessageBox,
     _dialog_parent,
+    ask_yes_no,
 )
 
 if TYPE_CHECKING:
@@ -167,6 +170,109 @@ def set_steamgriddb_key(win: MainWindow) -> None:
     from .ui_pages import update_sgdb_state
 
     update_sgdb_state(win)
+
+
+def _transfer_dialog_options() -> QFileDialog.Option:
+    from .steam_paths import is_gamescope_session
+
+    return QFileDialog.Option.DontUseNativeDialog if is_gamescope_session() else QFileDialog.Option(0)
+
+
+def _transfer_blocked(win: MainWindow) -> bool:
+    if win._busy_count or win._play._runs:
+        PlainMessageBox.information(_dialog_parent(win), __app_name__, tr("transfer.busy"))
+        return True
+    return False
+
+
+def export_settings_file(win: MainWindow) -> None:
+    """Save the portable settings (see settings_transfer) to a ZIP the user picks."""
+    from .settings_transfer import SettingsTransferError, export_settings
+
+    start = str(Path.home() / f"{__app_name__}-settings-{datetime.now():%Y-%m-%d}.zip")
+    picked, _ = QFileDialog.getSaveFileName(
+        _dialog_parent(win), tr("transfer.export_title"), start, tr("transfer.filter"),
+        options=_transfer_dialog_options(),
+    )
+    if not picked:
+        return
+    path = Path(picked)
+    if path.suffix.lower() != ".zip":
+        path = path.with_name(path.name + ".zip")
+    win.settings.sync()  # the file on disk must hold what the window knows
+    try:
+        export_settings(path)
+    except (OSError, SettingsTransferError) as exc:
+        PlainMessageBox.warning(_dialog_parent(win), __app_name__, str(exc))
+        return
+    win.notify(tr("transfer.exported", path=path), "success")
+
+
+def import_settings_file(win: MainWindow) -> None:
+    """Pick a settings ZIP, show what it holds, import it and close (the settings load at start)."""
+    from .settings_transfer import SettingsTransferError, import_settings, preview_import
+
+    if _transfer_blocked(win):
+        return
+    picked, _ = QFileDialog.getOpenFileName(
+        _dialog_parent(win), tr("transfer.import_title"), str(Path.home()), tr("transfer.filter"),
+        options=_transfer_dialog_options(),
+    )
+    if not picked:
+        return
+    src = Path(picked)
+
+    def _fail(exc: SettingsTransferError) -> None:
+        messages = {
+            "bad_zip": tr("transfer.err.bad_zip", detail=exc.detail),
+            "bad_format": tr("transfer.err.bad_format"),
+            "too_new": tr("transfer.err.too_new", detail=exc.detail),
+            "unsafe_entry": tr("transfer.err.unsafe_entry", detail=exc.detail),
+            "too_large": tr("transfer.err.too_large", detail=exc.detail),
+            "bad_content": tr("transfer.err.bad_content", detail=exc.detail),
+            "busy_window": tr("transfer.err.busy_window"),
+            "busy_ops": tr("transfer.err.busy_ops"),
+            "write_failed": tr("transfer.err.write_failed", detail=exc.detail),
+        }
+        PlainMessageBox.warning(_dialog_parent(win), __app_name__, messages.get(exc.code, str(exc)))
+
+    try:
+        info = preview_import(src)
+    except SettingsTransferError as exc:
+        _fail(exc)
+        return
+    text = tr(
+        "transfer.preview_head", version=info.app_version, date=info.created_at, keys=info.settings_keys,
+        libraries=len(info.libraries), covers=info.covers,
+        presets=tr("transfer.yes") if info.has_presets else tr("transfer.no"),
+    )
+    if info.home_changed:
+        text += tr("transfer.preview_home", old=info.source_home, new=Path.home())
+    if info.missing_paths:
+        text += tr("transfer.preview_missing", paths="\n".join(f"• {p}" for p in info.missing_paths[:15]))
+    if info.launch_options:
+        shown = "\n".join(f"• {o}" for o in info.launch_options)
+        if info.launch_more:
+            shown += "\n" + tr("transfer.preview_more", count=info.launch_more)
+        text += tr("transfer.preview_launch", options=shown)
+    if info.safety_off:
+        text += tr("transfer.preview_safety", keys=", ".join(info.safety_off))
+    if not ask_yes_no(_dialog_parent(win), text + tr("transfer.preview_foot"), title=tr("transfer.import_title")):
+        return
+    if _transfer_blocked(win):  # the dialogs above are modal: an operation may have started meanwhile
+        return
+    try:
+        result = import_settings(src)
+    except SettingsTransferError as exc:
+        _fail(exc)
+        return
+    PlainMessageBox.information(
+        _dialog_parent(win), __app_name__, tr("transfer.imported", backup=result.backup),
+    )
+    # Leave without QSettings writing the old values back on the way out.
+    from .ui import exit_now
+
+    exit_now(0)
 
 
 def show_welcome(win: MainWindow) -> None:

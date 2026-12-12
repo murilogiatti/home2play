@@ -82,6 +82,16 @@ class SettingsFlow:
 
         return set_steamgriddb_key(cast("MainWindow", self))
 
+    def _export_settings(self) -> None:
+        from .ui_system import export_settings_file
+
+        return export_settings_file(cast("MainWindow", self))
+
+    def _import_settings(self) -> None:
+        from .ui_system import import_settings_file
+
+        return import_settings_file(cast("MainWindow", self))
+
     def _copy_diagnostics(self) -> None:
         from .ui_system import copy_diagnostics
 
