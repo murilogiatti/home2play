@@ -147,7 +147,7 @@ def _section(raw: dict[str, Any], key: str) -> dict[str, Any]:
 
 _KNOWN_V2_TOP_KEYS = frozenset({
     "schema", "id", "name", "created_at", "updated_at", "app_version",
-    "game", "source", "runtime", "prefix", "cache", "created", "logs", "meta",
+    "game", "source", "runtime", "prefix", "cache", "created", "logs", "meta", "saves",
 })
 
 
@@ -173,6 +173,7 @@ def _v2_fields(raw: dict[str, Any], game_dir: Path, *, schema_version: int = SCH
     prefix = _section(raw, "prefix")
     cache = _section(raw, "cache")
     created = _section(raw, "created")
+    saves = _section(raw, "saves")
     sa = source.get("steam_appid")
 
     prefix_raw = _str(prefix.get("path")).strip()
@@ -222,6 +223,7 @@ def _v2_fields(raw: dict[str, Any], game_dir: Path, *, schema_version: int = SCH
             "steam": _section(created, "steam"),
             "optiscaler": _section(created, "optiscaler"),
             "logs": _section(raw, "logs"),
+            **({"saves": saves} if saves else {}),
             **({"launch_script_backup": decode_path(backup_raw, root)} if backup_raw else {}),
             **({"read_only_future": True} if schema_version > SCHEMA_VERSION else {}),
             **({"_extra_top": extra_top} if extra_top else {}),
@@ -334,6 +336,9 @@ def build_manifest_v2(fields: dict[str, Any], library_root: Path | None) -> dict
     }
     if meta.get("manifest_meta"):
         payload["meta"] = dict(meta["manifest_meta"])
+    saves = meta.get("saves")
+    if isinstance(saves, dict) and saves:
+        payload["saves"] = dict(saves)
     extra_top = meta.get("_extra_top")
     if isinstance(extra_top, dict):
         for k, v in extra_top.items():

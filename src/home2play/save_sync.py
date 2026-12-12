@@ -15,8 +15,10 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 from . import save_sync_repo as repo
+from .app_paths import open_settings
 from .app_paths import saves_dir as default_saves_dir
 from .fsutil import atomic_write_bytes, file_identity, file_lock, is_within, needs_zip64, open_regular_fd
 from .i18n import tr
@@ -95,6 +97,7 @@ SYNC_REASON_CODES: tuple[str, ...] = (
     "identity_save_id",
     "identity_appid",
     "sync_root_unavailable",
+    "excluded",
 )
 
 
@@ -105,7 +108,7 @@ class SyncPlanItem:
     game_name: str
     slug: str
     prefix_dir: Path
-    action: str  # "PUSH", "PULL", "IN_SYNC", "CONFLICT", "NO_SAVES", "UNAVAILABLE"
+    action: str  # "PUSH", "PULL", "IN_SYNC", "CONFLICT", "NO_SAVES", "UNAVAILABLE", "EXCLUDED"
     reason: str
     game_dir: Path | None = None
     steam_appid: int | None = None
@@ -476,21 +479,203 @@ def _rotate_snapshots(snap_dir: Path, max_keep: int) -> int:
     return removed
 
 
+GAME_POLICIES_KEY = "saves/game_policies"
+SNAPSHOT_KEEP_MIN = 1
+SNAPSHOT_KEEP_MAX = 10
+_SNAPSHOT_MODES = ("default", "off", "keep")
+
+
+@dataclass(frozen=True)
+class GameSavePolicy:
+    """Per-game snapshot and save-sync exceptions."""
+
+    snapshot_mode: str = "default"  # "default" | "off" | "keep"
+    snapshot_keep: int | None = None
+    sync_excluded: bool = False
+
+
+def parse_game_save_policy(raw: object) -> GameSavePolicy:
+    """Parse per-game save settings tolerantly; invalid or missing values fall back to defaults."""
+    if not isinstance(raw, dict):
+        return GameSavePolicy()
+    raw_mode = raw.get("snapshot_mode")
+    mode = raw_mode if isinstance(raw_mode, str) and raw_mode in _SNAPSHOT_MODES else "default"
+    raw_keep = raw.get("snapshot_keep")
+    keep = (
+        raw_keep
+        if isinstance(raw_keep, int)
+        and not isinstance(raw_keep, bool)
+        and SNAPSHOT_KEEP_MIN <= raw_keep <= SNAPSHOT_KEEP_MAX
+        else None
+    )
+    if mode == "keep" and keep is None:
+        mode = "default"
+    if mode != "keep":
+        keep = None
+    return GameSavePolicy(
+        snapshot_mode=mode,
+        snapshot_keep=keep,
+        sync_excluded=raw.get("sync_excluded") is True,
+    )
+
+
+def serialize_game_save_policy(policy: GameSavePolicy) -> dict[str, Any]:
+    """Return a minimal dict for storage (empty when all fields are default)."""
+    clean = parse_game_save_policy({
+        "snapshot_mode": policy.snapshot_mode,
+        "snapshot_keep": policy.snapshot_keep,
+        "sync_excluded": policy.sync_excluded,
+    })
+    out: dict[str, Any] = {}
+    if clean.snapshot_mode == "off":
+        out["snapshot_mode"] = "off"
+    elif clean.snapshot_mode == "keep" and clean.snapshot_keep is not None:
+        out["snapshot_mode"] = "keep"
+        out["snapshot_keep"] = clean.snapshot_keep
+    if clean.sync_excluded:
+        out["sync_excluded"] = True
+    return out
+
+
+def _read_settings_policies(settings: object | None = None) -> dict[str, Any]:
+    from PySide6.QtCore import QSettings
+
+    s = settings if isinstance(settings, QSettings) else open_settings(QSettings)
+    raw = s.value(GAME_POLICIES_KEY, "")
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            loaded = json.loads(raw)
+            if isinstance(loaded, dict):
+                return loaded
+        except (ValueError, TypeError):
+            return {}
+    return {}
+
+
+def get_game_save_policy(
+    *,
+    game_dir: Path | None = None,
+    game_name: str = "",
+    settings: object | None = None,
+) -> GameSavePolicy:
+    """Read per-game save policy from .deckinstall.json when present, else app settings."""
+    if game_dir is not None:
+        try:
+            from .manifest import find_manifest, read_manifest_fields
+
+            manifest_path = find_manifest(game_dir)
+            if manifest_path is not None:
+                fields = read_manifest_fields(manifest_path)
+                if fields is not None:
+                    meta = fields.get("meta")
+                    raw = meta.get("saves") if isinstance(meta, dict) else None
+                    return parse_game_save_policy(raw)
+        except Exception:
+            return GameSavePolicy()
+    if not game_name.strip():
+        return GameSavePolicy()
+    policies = _read_settings_policies(settings)
+    entry = policies.get(_game_slug_hashed(game_name))
+    if entry is None:
+        entry = policies.get(_slugify(game_name))
+    return parse_game_save_policy(entry)
+
+
+def set_game_save_policy(
+    policy: GameSavePolicy,
+    *,
+    game_dir: Path | None = None,
+    game_name: str = "",
+    settings: object | None = None,
+) -> None:
+    """Persist per-game save policy in .deckinstall.json when present, else app settings."""
+    payload = serialize_game_save_policy(policy)
+    if game_dir is not None:
+        from .manifest import find_manifest
+
+        manifest_path = find_manifest(game_dir)
+        if manifest_path is not None:
+            from .standalone import _load_manifest, _write_manifest
+
+            game = _load_manifest(manifest_path)
+            if game is None:
+                raise FileNotFoundError(f"Standalone manifest not found in {game_dir}")
+            if game.meta.get("read_only_future"):
+                raise ValueError(
+                    f"Game {game.name} uses a newer manifest schema; update home2play before modifying it"
+                )
+            if payload:
+                game.meta["saves"] = payload
+            else:
+                game.meta.pop("saves", None)
+            _write_manifest(game)
+            # Mirrored by name too: callers that only know the name (no game folder) must see it.
+            game_name = game_name or game.name
+    if not game_name.strip():
+        return
+    from PySide6.QtCore import QSettings
+
+    s = settings if isinstance(settings, QSettings) else open_settings(QSettings)
+    policies = _read_settings_policies(s)
+    key = _game_slug_hashed(game_name)
+    legacy_key = _slugify(game_name)
+    if payload:
+        policies[key] = payload
+        if legacy_key != key:
+            policies.pop(legacy_key, None)
+    else:
+        policies.pop(key, None)
+        policies.pop(legacy_key, None)
+    if policies:
+        s.setValue(GAME_POLICIES_KEY, json.dumps(policies, separators=(",", ":"), sort_keys=True))
+    else:
+        s.remove(GAME_POLICIES_KEY)
+    s.sync()
+
+
+def _manifest_keep_overrides() -> dict[str, int]:
+    """Per-game snapshot keep overrides from standalone manifests, keyed by game slug."""
+    overrides: dict[str, int] = {}
+    try:
+        from .standalone import list_standalone_games
+
+        for sg in list_standalone_games():
+            pol = parse_game_save_policy(sg.meta.get("saves"))
+            if pol.snapshot_mode == "keep" and pol.snapshot_keep is not None:
+                overrides[_game_slug_hashed(sg.name)] = pol.snapshot_keep
+                overrides[_slugify(sg.name)] = pol.snapshot_keep
+    except Exception:
+        pass
+    return overrides
+
+
 def prune_all_snapshots(
     max_keep: int,
     *,
     saves_dir: Path | None = None,
 ) -> int:
-    """Enforce max_keep newest normal snapshots per game."""
+    """Enforce max_keep newest normal snapshots per game (respecting per-game keep overrides)."""
     root = (saves_dir or default_saves_dir()) / "snapshots"
     if max_keep <= 0 or root.is_symlink() or not root.is_dir():
         return 0
+    manifest_keeps = _manifest_keep_overrides()
     removed = 0
     for folder in sorted(root.iterdir()):
         if folder.is_symlink() or not folder.is_dir() or folder.name.startswith("."):
             continue
+        index = _read_snapshot_index(folder)
+        game_name = str(index.get("name") or "").strip()
+        keep = manifest_keeps.get(folder.name)
+        if keep is None and game_name:
+            keep = manifest_keeps.get(_game_slug_hashed(game_name))
+        if keep is None:
+            pol = get_game_save_policy(game_name=game_name or folder.name)
+            if pol.snapshot_mode == "keep" and pol.snapshot_keep is not None:
+                keep = pol.snapshot_keep
         with _snapshot_dir_lock(folder):
-            removed += _rotate_snapshots(folder, max_keep)
+            removed += _rotate_snapshots(folder, keep if keep is not None else max_keep)
     return removed
 
 
@@ -853,15 +1038,27 @@ def auto_snapshot(
     steam_appid: int | None = None,
     dest_root: Path | None = None,
     extra_dirs: ExtraDirs | None = None,
+    manual: bool = False,
 ) -> Path | None:
-    """The one entry point for app snapshots: deduplicated by content, newest `keep` kept per game."""
+    """The one entry point for app snapshots: deduplicated by content, newest `keep` kept per game.
+
+    manual=True (asked by the user, or a safety snapshot before removing/moving) ignores the game's "off".
+    """
+    policy = get_game_save_policy(game_dir=game_dir, game_name=game_name)
+    if not manual and keep != 0 and policy.snapshot_mode == "off":
+        return None
+    effective_keep = (
+        policy.snapshot_keep
+        if keep != 0 and policy.snapshot_mode == "keep" and policy.snapshot_keep is not None
+        else keep
+    )
     return snapshot_prefix_saves(
         prefix_dir,
         game_name,
         reason,
         key_prefix=key_prefix,
         dest_root=dest_root,
-        max_keep=keep,
+        max_keep=effective_keep,
         game_dir=game_dir,
         steam_appid=steam_appid,
         dedup=True,
@@ -892,6 +1089,8 @@ def snapshot_after_play(
     dest_root: Path | None = None,
 ) -> Path | None:
     """Snapshot once per finished session recorded in run.log; None when there is nothing new."""
+    if get_game_save_policy(game_dir=game_dir, game_name=game_name).snapshot_mode == "off":
+        return None
     if run_log.is_symlink() or not run_log.is_file():
         return None
     try:
@@ -1568,6 +1767,8 @@ def push_game_saves(
     SyncRemoteChanged, when another device published something this device has not seen.
     Pass expected_heads to require an exact match with the reviewed remote revision IDs.
     """
+    if get_game_save_policy(game_dir=game_dir, game_name=game_name).sync_excluded:
+        return None
     if not prefix_dir.is_dir() and not extra_dirs:
         return None
     entries = _collect_prefix_save_entries(
@@ -1799,6 +2000,8 @@ def pull_game_saves(
     Pass expected_heads to require an exact match with the reviewed remote revision IDs.
     """
     repo.open_sync_root(sync_root)
+    if get_game_save_policy(game_dir=game_dir, game_name=game_name).sync_excluded:
+        return 0, None
     slug, game_sync_dir, linked_save_id = _game_sync_folder(sync_root, game_name, prefix_dir, game_dir)
     if not game_sync_dir.is_dir() or game_sync_dir.is_symlink():
         _check_expected_heads(repo.RepoState(), expected_heads)
@@ -2242,6 +2445,16 @@ def plan_sync_all(
             "extra_dirs": tuple(item_extra or ()),
             "source": item_source,
         }
+        if get_game_save_policy(game_dir=item_game_dir, game_name=game_name).sync_excluded:
+            plan.append(
+                SyncPlanItem(
+                    action="EXCLUDED",
+                    reason="Excluded from save sync on this device",
+                    reason_code="excluded",
+                    **common,  # type: ignore[arg-type]
+                )
+            )
+            continue
         if unavailable:
             plan.append(
                 SyncPlanItem(
@@ -2308,7 +2521,7 @@ def mark_newer_elsewhere(
         return list(plan)
     out: list[SyncPlanItem] = []
     for item in plan:
-        newer = _newer_head_in(item, other_root) if item.action != "UNAVAILABLE" else None
+        newer = _newer_head_in(item, other_root) if item.action not in ("UNAVAILABLE", "EXCLUDED") else None
         out.append(replace(item, newer_elsewhere=newer) if newer is not None else item)
     return out
 

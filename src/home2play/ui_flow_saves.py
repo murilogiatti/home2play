@@ -82,6 +82,7 @@ class SavesFlow:
                 return None
             return auto_snapshot(
                 prefix_dir, game_name, reason, key_prefix, keep=keep, game_dir=game_dir, steam_appid=steam_appid,
+                manual=force,  # uninstall, adopt and move snapshot even when this game's snapshots are off
             )
 
         return _snap
@@ -93,6 +94,9 @@ class SavesFlow:
         reason: str,
         key_prefix: str = "snap",
         enabled: bool | None = None,
+        *,
+        game_dir: Path | None = None,
+        steam_appid: int | None = None,
     ) -> Path | None:
         """Best-effort pre-operation save snapshot when safety/auto_snapshot is enabled."""
         local_settings = open_settings(QSettings)
@@ -102,7 +106,13 @@ class SavesFlow:
             return None
         try:
             return auto_snapshot(
-                prefix_dir, game_name, reason, key_prefix, keep=snapshot_keep(local_settings)
+                prefix_dir,
+                game_name,
+                reason,
+                key_prefix,
+                keep=snapshot_keep(local_settings),
+                game_dir=game_dir,
+                steam_appid=steam_appid,
             )
         except Exception as exc:
             logging.getLogger(__name__).warning(

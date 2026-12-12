@@ -744,7 +744,7 @@ def _snapshot_now(win: MainWindow) -> None:
         tr("saves.snapshot_running", name=t.name),
         lambda: auto_snapshot(
             t.prefix_dir, t.name, "manual", keep=keep, game_dir=t.game_dir, steam_appid=t.steam_appid,
-            extra_dirs=t.extra_dirs,
+            extra_dirs=t.extra_dirs, manual=True,
         ),
         _ok,
     )
@@ -1229,6 +1229,7 @@ _SYNC_REASON_TRANSLATORS: dict[str, Callable[[dict[str, str]], str]] = {
         steam_appid=p.get("steam_appid", ""),
     ),
     "sync_root_unavailable": lambda p: tr("save_sync.reason_sync_root_unavailable", detail=p.get("detail", "")),
+    "excluded": lambda _p: tr("save_sync.reason_excluded"),
 }
 
 
@@ -1476,6 +1477,7 @@ def open_save_sync_dialog(
         "IN_SYNC": tr("save_sync.action_in_sync"),
         "SKIP": no_saves_label,
         "NO_SAVES": no_saves_label,
+        "EXCLUDED": tr("save_sync.action_excluded"),
         "UNAVAILABLE": tr("save_sync.action_unavailable"),
     }
     action_order = {"CONFLICT": 0, "PULL": 1, "PUSH": 2}

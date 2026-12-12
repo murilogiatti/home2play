@@ -25,7 +25,7 @@ import urllib.parse
 import zipfile
 import zlib
 from collections import deque
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import islice
@@ -2218,6 +2218,7 @@ def sync_with_peer(
     timeout: float = 20.0,
     on_peer_running: Callable[[tuple[str, ...]], None] | None = None,
     trusted_path: Path | None = None,
+    excluded_slugs: Collection[str] = (),
 ) -> LanSyncResult:
     """Exchange missing revisions with a saved device, pinning its certificate."""
     trusted = list_trusted_peers(trusted_path).get(peer_id)
@@ -2233,6 +2234,7 @@ def sync_with_peer(
         return _run_sync_with_peer(
             peer_id, trusted, host, port, pinned_fp, self_id, context,
             local_repo_root, timeout=timeout, on_peer_running=on_peer_running,
+            excluded_slugs=excluded_slugs,
         )
     except Exception as exc:
         logging.info("LAN sync failed with %s (%s): %s", trusted["device"], host, exc)
@@ -2251,6 +2253,7 @@ def _run_sync_with_peer(
     *,
     timeout: float,
     on_peer_running: Callable[[tuple[str, ...]], None] | None,
+    excluded_slugs: Collection[str] = (),
 ) -> LanSyncResult:
 
     info, _ = _peer_info(host, port, timeout=timeout, expected_fp=pinned_fp, context=context, peer_id=self_id)
@@ -2303,9 +2306,10 @@ def _run_sync_with_peer(
     quota_key = (self_id, peer_id)
     touched: set[str] = set()
     failures: dict[tuple[str, str], None] = {}
+    excluded = set(excluded_slugs)
 
     for game, revs in remote_revs.items():
-        if not is_safe_id(game):
+        if not is_safe_id(game) or game in excluded:
             continue
         have = set(local_revs.get(game, [])) | set(local_pruned.get(game, []))
         for rev_id in revs:
@@ -2344,7 +2348,7 @@ def _run_sync_with_peer(
                 failures[game, reason] = None
 
     for game, revs in local_revs.items():
-        if not is_safe_id(game):
+        if not is_safe_id(game) or game in excluded:
             continue
         remote_have = set(remote_revs.get(game, [])) | set(remote_pruned.get(game, []))
         for rev_id in revs:

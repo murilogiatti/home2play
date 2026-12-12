@@ -837,12 +837,14 @@ def build_optiscaler_panel(
             prefix_dir, _ = resolve_game_prefix(kind, obj, win.paths)
         except Exception:
             return
+        g_dir = managed.game_dir if managed is not None else getattr(obj, "game_dir", None)
         win._auto_snapshot_if_enabled(
             prefix_dir,
             title_name,
             reason,
             "optiscaler",
             enabled=auto_snap_enabled,
+            game_dir=g_dir if isinstance(g_dir, Path) else None,
         )
 
     def _on_operation_error(err: str) -> None:

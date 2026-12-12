@@ -347,6 +347,7 @@ def execute_uninstall(
                     game.name,
                     "remove-game",
                     "remove",
+                    manual=True,
                     game_dir=game.game_dir,
                     steam_appid=game.steam_appid or aid,
                 )

@@ -424,6 +424,7 @@ def relocate_game(
                     game.name,
                     "relocate",
                     "relocate",
+                    manual=True,
                     game_dir=game.game_dir,
                     steam_appid=game.steam_appid or aid,
                 )

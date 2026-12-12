@@ -50,7 +50,7 @@ from ..lan_sync import (
     sync_with_peer,
 )
 from ..play_monitor import running_game_prefixes
-from ..save_sync import SyncGameTarget, _game_sync_folder
+from ..save_sync import SyncGameTarget, _game_sync_folder, get_game_save_policy
 from ..save_sync_repo import device_label
 from ..ui_cards import _dialog_parent, ask_yes_no, clamp_dialog_size, note_label, section_card
 from ..ui_workers import SteamOpWorker
@@ -865,7 +865,14 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
         def _job(to_prepare: list[SyncGameTarget]) -> LanSyncResult:
             nonlocal prep_failures
+            excluded = frozenset(
+                _game_sync_folder(replica_dir, t.game_name, t.prefix_dir, t.game_dir)[0]
+                for t in targets
+                if get_game_save_policy(game_dir=t.game_dir, game_name=t.game_name).sync_excluded
+            )
             _published, prep_failures = prepare_lan_replica(to_prepare, replica_dir)
+            if excluded:
+                return sync_with_peer(peer_id, replica_dir, excluded_slugs=excluded)
             return sync_with_peer(peer_id, replica_dir)
 
         def _ok(res: object) -> None:

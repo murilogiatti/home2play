@@ -1276,7 +1276,7 @@ def interrupted_adoptions() -> list[InterruptedAdoption]:
 
 
 def _default_snapshot(prefix: Path, name: str, reason: str, key_prefix: str) -> Path | None:
-    return save_sync.auto_snapshot(prefix, name, reason, key_prefix)
+    return save_sync.auto_snapshot(prefix, name, reason, key_prefix, manual=True)
 
 
 def adopt(

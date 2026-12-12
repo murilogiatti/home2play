@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -50,6 +51,13 @@ from ..runtime_manager import (
     is_win32_prefix,
     list_installed_compat_tools,
     resolve_game_prefix,
+)
+from ..save_sync import (
+    SNAPSHOT_KEEP_MAX,
+    SNAPSHOT_KEEP_MIN,
+    GameSavePolicy,
+    get_game_save_policy,
+    set_game_save_policy,
 )
 from ..scanner import mounted_disks, scan_game_folder
 from ..sdcard_compat import (
@@ -671,15 +679,71 @@ def open_configure_game_dialog(win: MainWindow) -> None:
         return bool(proton_combo is not None and proton_combo.isEnabled()
                     and proton_combo.currentData() != active_proton_ref[0])
 
+    policy_game_dir = sa_obj.game_dir if sa_obj is not None else None
+    original_save_policy = get_game_save_policy(
+        game_dir=policy_game_dir, game_name=title_name, settings=win.settings,
+    )
+
+    saves_card, saves_lay, _top = section_card(tr("configure.card_saves"))
+    saves_form = QFormLayout()
+    snap_row = QHBoxLayout()
+    snap_mode_combo = QComboBox()
+    snap_mode_combo.setObjectName("gameSnapshotMode")
+    snap_mode_combo.addItem(tr("configure.snap_default"), "default")
+    snap_mode_combo.addItem(tr("configure.snap_off"), "off")
+    snap_mode_combo.addItem(tr("configure.snap_keep_n"), "keep")
+    snap_keep_spin = QSpinBox()
+    snap_keep_spin.setObjectName("gameSnapshotKeep")
+    snap_keep_spin.setRange(SNAPSHOT_KEEP_MIN, SNAPSHOT_KEEP_MAX)
+    snap_keep_spin.setValue(original_save_policy.snapshot_keep or 3)
+    mode_idx = snap_mode_combo.findData(original_save_policy.snapshot_mode)
+    snap_mode_combo.setCurrentIndex(mode_idx if mode_idx >= 0 else 0)
+    snap_keep_spin.setEnabled(snap_mode_combo.currentData() == "keep")
+    snap_row.addWidget(snap_mode_combo, 1)
+    snap_row.addWidget(snap_keep_spin)
+    saves_form.addRow(tr("configure.lbl_snapshots"), snap_row)
+    saves_lay.addLayout(saves_form)
+    saves_lay.addWidget(note_label(tr("configure.snap_hint")))
+    chk_sync_excluded = QCheckBox(tr("configure.sync_excluded"))
+    chk_sync_excluded.setObjectName("gameSyncExcluded")
+    chk_sync_excluded.setChecked(original_save_policy.sync_excluded)
+    saves_lay.addWidget(chk_sync_excluded)
+    saves_lay.addWidget(note_label(tr("configure.sync_excluded_hint")))
+
+    def _current_save_policy() -> GameSavePolicy:
+        mode = str(snap_mode_combo.currentData() or "default")
+        keep_val = int(snap_keep_spin.value()) if mode == "keep" else None
+        return GameSavePolicy(
+            snapshot_mode=mode,
+            snapshot_keep=keep_val,
+            sync_excluded=chk_sync_excluded.isChecked(),
+        )
+
+    def _save_policy_changed() -> bool:
+        return _current_save_policy() != original_save_policy
+
     def _update_apply() -> None:
         btn_apply.setEnabled(
             not operation["saving"] and not win._steam_busy
-            and (bool(editor is not None and editor.values() != original_opts) or _proton_changed())
+            and (
+                bool(editor is not None and editor.values() != original_opts)
+                or _proton_changed()
+                or _save_policy_changed()
+            )
         )
+
+    def _on_snap_mode_changed() -> None:
+        snap_keep_spin.setEnabled(snap_mode_combo.currentData() == "keep")
+        _update_apply()
+
+    snap_mode_combo.currentIndexChanged.connect(_on_snap_mode_changed)
+    snap_keep_spin.valueChanged.connect(_update_apply)
+    chk_sync_excluded.toggled.connect(_update_apply)
 
     def _set_saving(saving: bool) -> None:
         operation["saving"] = saving
         run_group.setEnabled(not saving)
+        saves_card.setEnabled(not saving)
         btn_close.setEnabled(not saving)
         if not saving:
             _update_apply()
@@ -698,9 +762,34 @@ def open_configure_game_dialog(win: MainWindow) -> None:
             obj = replace(obj, launch_options=values[0])
         original_opts = values
 
+    def _commit_save_policy() -> None:
+        nonlocal original_save_policy
+        if not _save_policy_changed():
+            return
+        new_pol = _current_save_policy()
+        set_game_save_policy(
+            new_pol, game_dir=policy_game_dir, game_name=title_name, settings=win.settings,
+        )
+        if sa_obj is not None:
+            from ..save_sync import serialize_game_save_policy
+
+            serialized = serialize_game_save_policy(new_pol)
+            if serialized:
+                sa_obj.meta["saves"] = serialized
+            else:
+                sa_obj.meta.pop("saves", None)
+        original_save_policy = new_pol
+
     def _save_options() -> None:
         draft = draft_options()
+        try:
+            _commit_save_policy()
+        except Exception as exc:
+            PlainMessageBox.critical(dlg, __app_name__, tr("saves.error", err=str(exc)))
+            _set_saving(False)
+            return
         if draft is None:
+            _show_saved(tr("configure.saves_saved"))
             _set_saving(False)
             return
 
@@ -764,6 +853,7 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     tools_lay.addLayout(tools_grid)
     tools_lay.addLayout(launch_grid)  # commands around the game and its last log
     prefix_lay.addWidget(tools_card)
+    prefix_lay.addWidget(saves_card)
 
     prefix_lay.addStretch()
 
@@ -991,6 +1081,8 @@ def open_configure_game_dialog(win: MainWindow) -> None:
                         "proton-change",
                         "proton",
                         enabled=auto_snap_enabled,
+                        game_dir=sa.game_dir,
+                        steam_appid=sa.steam_appid,
                     )
                     return (
                         use_previous_proton(sa.game_dir)
@@ -1074,6 +1166,7 @@ def open_configure_game_dialog(win: MainWindow) -> None:
                             "proton-change",
                             "proton",
                             enabled=auto_snap_enabled,
+                            game_dir=managed_game.game_dir if managed_game is not None else None,
                         )
                         before = get_shortcut_proton(paths_local_p.config_vdf, entry.appid_u32)
                         original_vdf_opts: str | None = None
