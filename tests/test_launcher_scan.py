@@ -468,3 +468,109 @@ class LauncherScanTests(unittest.TestCase):
             self.assertEqual(by_source["bottles"].name, "Bottle Runner")
             self.assertEqual(by_source["bottles"].exe_path, bottle_exe)
             self.assertEqual(by_source["bottles"].prefix_dir, bottle_dir)
+
+
+class TestFaugusScanner:
+    """Tests for Faugus Launcher native/Flatpak scanning and hardening."""
+
+    def test_scan_faugus_native_flatpak_steam_and_malformed(self, tmp_path: Path) -> None:
+        home = tmp_path / "home"
+        native_file = home / ".local" / "share" / "faugus-launcher" / "games.json"
+        native_file.parent.mkdir(parents=True)
+        flatpak_file = (
+            home / ".var" / "app" / "io.github.Faugus.faugus-launcher" / "data" / "faugus-launcher" / "games.json"
+        )
+        flatpak_file.parent.mkdir(parents=True)
+
+        win_exe = tmp_path / "games" / "WinGame" / "game.exe"
+        win_exe.parent.mkdir(parents=True)
+        win_exe.write_bytes(b"MZ")
+        win_pfx = tmp_path / "prefixes" / "win_game"
+        win_pfx.mkdir(parents=True)
+
+        linux_bin = tmp_path / "games" / "LinuxGame" / "start.sh"
+        linux_bin.parent.mkdir(parents=True)
+        linux_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+
+        steam_exe = tmp_path / "games" / "SteamGame" / "steam_game.exe"
+        steam_exe.parent.mkdir(parents=True)
+        steam_exe.write_bytes(b"MZ")
+
+        fp_exe = tmp_path / "games" / "FlatpakGame" / "fp.exe"
+        fp_exe.parent.mkdir(parents=True)
+        fp_exe.write_bytes(b"MZ")
+
+        native_entries = [
+            "not-a-dict",
+            {"title": "Missing Path"},
+            {"path": str(win_exe)},  # missing title
+            {"title": "Missing Exe", "path": str(tmp_path / "nope.exe"), "runner": "UMU-Proton"},
+            {
+                "gameid": "steam-123",
+                "title": "Steam Game",
+                "path": str(steam_exe),
+                "runner": "Steam",
+            },
+            {
+                "gameid": "win-1",
+                "title": "Hidden Windows Game",
+                "path": str(win_exe),
+                "prefix": str(win_pfx),
+                "runner": "GE-Proton9-20",
+                "hidden": True,
+            },
+            {
+                "gameid": "lin-1",
+                "title": "Native Linux Game",
+                "path": str(linux_bin),
+                "runner": "Linux",
+                "hidden": False,
+            },
+        ]
+        native_file.write_text(json.dumps(native_entries), encoding="utf-8")
+
+        flatpak_entries = [
+            {
+                "gameid": "fp-1",
+                "title": "Flatpak Faugus Game",
+                "path": str(fp_exe),
+                "runner": "UMU-Proton",
+            }
+        ]
+        flatpak_file.write_text(json.dumps(flatpak_entries), encoding="utf-8")
+
+        games = scan_external_launcher_games(home_dir=home)
+        by_name = {g.name: g for g in games}
+        assert set(by_name) == {"Hidden Windows Game", "Native Linux Game", "Flatpak Faugus Game"}
+        assert "Steam Game" not in by_name
+
+        win_game = by_name["Hidden Windows Game"]
+        assert win_game.source == "faugus"
+        assert win_game.runner == "wine"
+        assert win_game.runtime == "GE-Proton9-20"
+        assert win_game.prefix_dir == win_pfx
+        assert win_game.launch_cmd == ["faugus-launcher", "--game", "win-1"]
+
+        lin_game = by_name["Native Linux Game"]
+        assert lin_game.source == "faugus"
+        assert lin_game.runner == "linux"
+        assert lin_game.runtime == ""
+
+        fp_game = by_name["Flatpak Faugus Game"]
+        assert fp_game.source == "faugus"
+        assert fp_game.launch_cmd == [
+            "flatpak", "run", "--command=/app/bin/faugus-launcher", "io.github.Faugus.faugus-launcher", "--game", "fp-1",
+        ]
+
+    def test_scan_faugus_invalid_and_oversized_json_do_not_crash(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        home = tmp_path / "home"
+        native_file = home / ".local" / "share" / "faugus-launcher" / "games.json"
+        native_file.parent.mkdir(parents=True)
+        native_file.write_text("{broken json", encoding="utf-8")
+        assert launcher_scan._scan_faugus(home) == []
+
+        native_file.write_text("[]", encoding="utf-8")
+        monkeypatch.setattr(launcher_scan, "_MAX_CONFIG_BYTES", 0)
+        assert launcher_scan._scan_faugus(home) == []

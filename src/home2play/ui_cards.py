@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
@@ -77,6 +78,50 @@ def _dialog_guard(dlg: QDialog) -> Callable[[], bool]:
     return lambda: state["open"]
 
 
+def mask_home_path(text: str, *, home: Path | None = None) -> str:
+    """Replace the user's home path with '~' before copying logs to the clipboard."""
+    home_dir = home or Path.home()
+    candidates = [str(home_dir)]
+    try:
+        resolved = str(home_dir.resolve())
+        if resolved != candidates[0]:
+            candidates.append(resolved)
+    except OSError:
+        pass
+    out = text
+    for needle in sorted((c for c in candidates if c and c != "/"), key=len, reverse=True):
+        out = out.replace(needle, "~")
+    return out
+
+
+def _read_tail_lines(path: Path, max_lines: int) -> str:
+    try:
+        if path.is_symlink() or not path.is_file():
+            return ""
+        with path.open("r", encoding="utf-8", errors="replace") as f:
+            return "".join(deque(f, maxlen=max_lines)).strip()
+    except OSError:
+        return ""
+
+
+def collect_log_for_clipboard(
+    log_path: Path | None = None,
+    *,
+    extra_text: str = "",
+    max_lines: int = 200,
+    home: Path | None = None,
+) -> str:
+    """Collect the tail of the relevant log (or home2play.log fallback), with home masked as '~'."""
+    text = _read_tail_lines(log_path, max_lines) if log_path is not None else ""
+    if not text and extra_text.strip():
+        lines = extra_text.splitlines()
+        text = "\n".join(lines[-max_lines:]).strip()
+    if not text:
+        fallback = data_dir(home=home) / "logs" / "home2play.log"
+        text = _read_tail_lines(fallback, max_lines)
+    return mask_home_path(text, home=home)
+
+
 class PlainMessageBox:
     """QMessageBox's static dialogs, with the text always shown as plain text.
 
@@ -95,12 +140,27 @@ class PlainMessageBox:
         text: str,
         buttons: QMessageBox.StandardButton,
         default: QMessageBox.StandardButton,
+        copy_log: Callable[[], str] | str | None = None,
     ) -> QMessageBox.StandardButton:
         box = QMessageBox(icon, title, text, buttons, parent)
         box.setTextFormat(Qt.TextFormat.PlainText)
         if default != QMessageBox.StandardButton.NoButton:
             box.setDefaultButton(default)
-        return QMessageBox.StandardButton(box.exec())
+        copy_btn = (
+            box.addButton(tr("common.copy_log"), QMessageBox.ButtonRole.ActionRole)
+            if copy_log is not None
+            else None
+        )
+        while True:
+            res = box.exec()
+            if copy_btn is not None and box.clickedButton() is copy_btn:
+                payload = copy_log() if callable(copy_log) else copy_log
+                if (cb := QApplication.clipboard()) is not None:
+                    cb.setText(payload or "")
+                copy_btn.setText(tr("common.log_copied"))
+                copy_btn.setEnabled(False)
+                continue
+            return QMessageBox.StandardButton(res)
 
     @staticmethod
     def information(
@@ -118,10 +178,17 @@ class PlainMessageBox:
 
     @staticmethod
     def critical(
-        parent: QWidget | None, title: str, text: str,
-        buttons: QMessageBox.StandardButton = _Btn.Ok, default: QMessageBox.StandardButton = _Btn.NoButton,
+        parent: QWidget | None,
+        title: str,
+        text: str,
+        buttons: QMessageBox.StandardButton = _Btn.Ok,
+        default: QMessageBox.StandardButton = _Btn.NoButton,
+        *,
+        copy_log: Callable[[], str] | str | None = None,
     ) -> QMessageBox.StandardButton:
-        return PlainMessageBox._show(QMessageBox.Icon.Critical, parent, title, text, buttons, default)
+        return PlainMessageBox._show(
+            QMessageBox.Icon.Critical, parent, title, text, buttons, default, copy_log=copy_log
+        )
 
     @staticmethod
     def question(
@@ -211,7 +278,14 @@ def clamp_dialog_size(
         dialog.resize(width, height)
 
 
-def show_text_dialog(parent: QWidget | None, title: str, summary: str, details: str) -> QDialog:
+def show_text_dialog(
+    parent: QWidget | None,
+    title: str,
+    summary: str,
+    details: str,
+    *,
+    copy_log: Callable[[], str] | str | None = None,
+) -> QDialog:
     """Non-blocking dialog sized to the screen: a summary on top and a scrollable, wrapped text below."""
     parent = _dialog_parent(parent) if parent is not None else None
     dlg = QDialog(parent)
@@ -229,7 +303,24 @@ def show_text_dialog(parent: QWidget | None, title: str, summary: str, details: 
     lay.addWidget(txt, 1)
     btn = QPushButton(tr("proton_mgr.btn_close"), dlg)
     btn.clicked.connect(dlg.accept)
-    lay.addWidget(btn)
+    if copy_log is not None:
+        btn_row = QHBoxLayout()
+        copy_btn = QPushButton(tr("common.copy_log"), dlg)
+
+        def _copy() -> None:
+            payload = copy_log() if callable(copy_log) else copy_log
+            if (cb := QApplication.clipboard()) is not None:
+                cb.setText(payload or "")
+            copy_btn.setText(tr("common.log_copied"))
+            copy_btn.setEnabled(False)
+
+        copy_btn.clicked.connect(_copy)
+        btn_row.addWidget(copy_btn)
+        btn_row.addStretch(1)
+        btn_row.addWidget(btn)
+        lay.addLayout(btn_row)
+    else:
+        lay.addWidget(btn)
     screen = parent.screen() if parent is not None else QGuiApplication.primaryScreen()
     if screen is not None:
         avail = screen.availableGeometry()

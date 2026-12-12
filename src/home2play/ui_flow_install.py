@@ -76,6 +76,7 @@ from .ui_cards import (
     _pick_file_async,
     _setting_bool,
     ask_yes_no,
+    collect_log_for_clipboard,
     format_size_bytes,
 )
 from .ui_dialogs import open_scan_folders_dialog
@@ -714,7 +715,12 @@ class InstallFlow:
         self.status_label.setText(tr("status.ready"))
         self.extract_log.append(tr("install.error_prefix", err=err))
         if not self._closing_pending:
-            PlainMessageBox.critical(_dialog_parent(cast("MainWindow", self)), __app_name__, err)
+            PlainMessageBox.critical(
+                _dialog_parent(cast("MainWindow", self)),
+                __app_name__,
+                err,
+                copy_log=lambda: collect_log_for_clipboard(extra_text=self.extract_log.toPlainText()),
+            )
 
     def _send_extracted_to_add_tab(self) -> None:
         target = getattr(self, "_last_extracted_dir", None)
@@ -1431,7 +1437,12 @@ class InstallFlow:
                 _close_prog()
                 self._end_busy("install")
                 if not self._closing_pending:
-                    PlainMessageBox.critical(_dialog_parent(cast("MainWindow", self)), __app_name__, err)
+                    PlainMessageBox.critical(
+                        _dialog_parent(cast("MainWindow", self)),
+                        __app_name__,
+                        err,
+                        copy_log=lambda: collect_log_for_clipboard(),
+                    )
 
             worker.finished_ok.connect(_ok)
             worker.cancelled.connect(_cancelled)

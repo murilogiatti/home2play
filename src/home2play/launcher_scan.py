@@ -1,8 +1,9 @@
-"""Read-only scanner for games installed via Lutris, Heroic, and Bottles."""
+"""Read-only scanner for games installed via Lutris, Heroic, Bottles, and Faugus."""
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import urllib.parse
@@ -15,7 +16,7 @@ from typing import Any
 class ExternalLauncherGame:
     """Discovered game from an external Linux game launcher."""
 
-    source: str  # "lutris", "heroic", "bottles"
+    source: str  # "lutris", "heroic", "bottles", "faugus"
     name: str
     exe_path: Path
     game_dir: Path
@@ -215,11 +216,16 @@ def _parse_simple_yaml(text: str) -> dict[str, Any]:
     return root
 
 
+_MAX_CONFIG_BYTES = 16 * 1024 * 1024
+
+
 def _read_json_safe(path: Path) -> Any:
-    """Read and decode a JSON file, returning None on any I/O or parse error."""
+    """Read and decode a JSON file, returning None on any I/O, size, or parse error."""
     if not path.is_file():
         return None
     try:
+        if path.stat().st_size > _MAX_CONFIG_BYTES:
+            return None
         return json.loads(path.read_text(encoding="utf-8", errors="replace"))
     except (OSError, json.JSONDecodeError):
         return None
@@ -303,6 +309,22 @@ _HEROIC_CONFIGS = (
 )
 
 
+def _faugus_games_files(home: Path) -> list[tuple[Path, bool]]:
+    """Return native and Flatpak Faugus games.json candidate paths."""
+    candidates: list[tuple[Path, bool]] = []
+    if home == Path.home():
+        xdg = os.environ.get("XDG_DATA_HOME", "").strip()
+        if xdg:
+            candidates.append((Path(xdg).expanduser() / "faugus-launcher" / "games.json", False))
+    default_native = home / ".local" / "share" / "faugus-launcher" / "games.json"
+    if all(p != default_native for p, _ in candidates):
+        candidates.append((default_native, False))
+    candidates.append(
+        (home / ".var" / "app" / "io.github.Faugus.faugus-launcher" / "data" / "faugus-launcher" / "games.json", True)
+    )
+    return candidates
+
+
 def bottles_roots(home: Path) -> list[tuple[Path, bool]]:
     """Folders that hold bottles: the default ones and the "custom bottles path" of data.yml."""
     roots: list[tuple[Path, bool]] = []
@@ -379,6 +401,13 @@ def configured_prefix_roots(home: Path, max_games: int = 2000) -> list[Path]:
                 _add_parent(game.get("prefix"))
     for root, _ in bottles_roots(home):
         _add(str(root))
+    for faugus_file, _ in _faugus_games_files(home):
+        raw = _read_json_safe(faugus_file)
+        if not isinstance(raw, list):
+            continue
+        for entry in raw[:max_games]:
+            if isinstance(entry, dict):
+                _add_parent(entry.get("prefix"))
     return found
 
 
@@ -839,11 +868,76 @@ def _scan_bottles(home: Path) -> list[ExternalLauncherGame]:
     return results
 
 
+def _scan_faugus(home: Path, max_games: int = 5000) -> list[ExternalLauncherGame]:
+    """Scan native and Flatpak Faugus Launcher games.json files."""
+    results: list[ExternalLauncherGame] = []
+    seen_exes: set[Path] = set()
+
+    for games_file, is_flatpak in _faugus_games_files(home):
+        raw = _read_json_safe(games_file)
+        if not isinstance(raw, list):
+            continue
+        for entry in raw[:max_games]:
+            if not isinstance(entry, dict):
+                continue
+            title = str(entry.get("title") or "").strip()
+            raw_path = str(entry.get("path") or "").strip()
+            if not title or not raw_path:
+                continue
+            raw_runner = str(entry.get("runner") or "").strip()
+            if raw_runner.lower() == "steam":
+                continue
+            exe_path = _resolve_existing_file(_expand_home(raw_path, home))
+            if exe_path is None:
+                continue
+            try:
+                resolved = exe_path.resolve()
+            except OSError:
+                resolved = exe_path
+            if resolved in seen_exes:
+                continue
+            seen_exes.add(resolved)
+
+            raw_prefix = str(entry.get("prefix") or "").strip()
+            prefix_dir = _resolve_existing_dir(_expand_home(raw_prefix, home)) if raw_prefix else None
+            runner = _normalize_runner(raw_runner, exe_path)
+            runtime = "" if runner == "linux" else raw_runner
+            game_id = str(entry.get("gameid") or "").strip()
+            if game_id:
+                # Same command Faugus writes into the Steam shortcuts it creates.
+                launch_cmd = (
+                    [
+                        "flatpak", "run", "--command=/app/bin/faugus-launcher",
+                        "io.github.Faugus.faugus-launcher", "--game", game_id,
+                    ]
+                    if is_flatpak
+                    else ["faugus-launcher", "--game", game_id]
+                )
+            else:
+                launch_cmd = []
+
+            results.append(
+                ExternalLauncherGame(
+                    source="faugus",
+                    name=title,
+                    exe_path=exe_path,
+                    game_dir=exe_path.parent,
+                    prefix_dir=prefix_dir,
+                    runner=runner,
+                    launch_cmd=launch_cmd,
+                    runtime=runtime,
+                    game_id=game_id,
+                )
+            )
+    return results
+
+
 def scan_external_launcher_games(home_dir: Path | None = None) -> list[ExternalLauncherGame]:
-    """Read-only scan of Lutris, Heroic, and Bottles games with existing executables."""
+    """Read-only scan of Lutris, Heroic, Bottles, and Faugus games with existing executables."""
     home = home_dir or Path.home()
     games: list[ExternalLauncherGame] = []
     games.extend(_scan_lutris(home))
     games.extend(_scan_heroic(home))
     games.extend(_scan_bottles(home))
+    games.extend(_scan_faugus(home))
     return games

@@ -1365,5 +1365,7 @@
   "transfer.err.bad_content": "The file has damaged or invalid content ({detail}). Nothing was imported.",
   "transfer.err.busy_window": "Close the other home2play window first.",
   "transfer.err.busy_ops": "An install, extraction or cleanup is unfinished. Finish it first (restart home2play to resume it).",
-  "transfer.err.write_failed": "Could not write the settings: {detail}\nThe previous settings are in the backup file shown above."
+  "transfer.err.write_failed": "Could not write the settings: {detail}\nThe previous settings are in the backup file shown above.",
+  "common.copy_log": "Copy log",
+  "common.log_copied": "Log copied"
 }

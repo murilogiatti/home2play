@@ -236,6 +236,7 @@ def test_umu_installer_gets_throwaway_proton_and_runtime(tmp_path: Path, monkeyp
     assert (tools / "umu" / "steamrt4" / "run").is_file() and (tools / "umu" / "umu-shim").is_file()
     assert env["UMU_FOLDERS_PATH"] == env["XDG_DATA_HOME"] == str(tools)
     assert env["UMU_RUNTIME_UPDATE"] == "0"
+    assert env["UMU_CONTAINER_NSENTER"] == "0"
     # Not the installer folder: umu would mount it (and the mount holding it) read-write.
     assert env["STEAM_COMPAT_INSTALL_PATH"] == str(tmp_path / "empty")
     assert env["PRESSURE_VESSEL_SHARE_HOME"] == "0"

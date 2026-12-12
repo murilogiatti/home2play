@@ -1365,5 +1365,7 @@
   "transfer.err.bad_content": "O arquivo tem conteúdo danificado ou inválido ({detail}). Nada foi importado.",
   "transfer.err.busy_window": "Feche antes a outra janela do home2play.",
   "transfer.err.busy_ops": "Há uma instalação, extração ou limpeza inacabada. Termine antes (reinicie o home2play para retomar).",
-  "transfer.err.write_failed": "Não foi possível gravar as configurações: {detail}\nAs configurações anteriores estão no arquivo de backup indicado acima."
+  "transfer.err.write_failed": "Não foi possível gravar as configurações: {detail}\nAs configurações anteriores estão no arquivo de backup indicado acima.",
+  "common.copy_log": "Copiar log",
+  "common.log_copied": "Log copiado"
 }

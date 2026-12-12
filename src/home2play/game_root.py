@@ -32,6 +32,8 @@ _FORBIDDEN_ROOT_NAMES = {
     "prefixes",
     "wine-prefixes",
     "bottles",
+    "faugus",
+    "faugus-launcher",
     "umu",
     "steam",
     "hydralauncher",

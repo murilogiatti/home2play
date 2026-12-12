@@ -66,6 +66,7 @@ from .ui_cards import (
     _pick_file_async,
     _SortableTableItem,
     ask_yes_no,
+    collect_log_for_clipboard,
     format_size_bytes,
     get_game_log_path,
     show_text_dialog,
@@ -908,7 +909,11 @@ class LibraryFlow:
             return
         self.status_label.setText(tr("play.failed", name=name))
         dlg = show_text_dialog(
-            cast("MainWindow", self), tr("play.failed_title"), tr("play.failed", name=name), diagnosis
+            cast("MainWindow", self),
+            tr("play.failed_title"),
+            tr("play.failed", name=name),
+            diagnosis,
+            copy_log=lambda: collect_log_for_clipboard(get_game_log_path(name), extra_text=diagnosis),
         )
         dlg.finished.connect(lambda _r, k=key: self._play.acknowledge(k))
 
@@ -1175,8 +1180,16 @@ class LibraryFlow:
                 PlainMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, msg_or_fallback)
                 return
             if status == "error":
+                err_log_file = (
+                    game_log_dir(obj) / "run.log"
+                    if isinstance(obj, StandaloneGame)
+                    else get_game_log_path(title_name)
+                )
                 PlainMessageBox.critical(
-                    _dialog_parent(cast("MainWindow", self)), __app_name__, tr("play.error", err=msg_or_fallback)
+                    _dialog_parent(cast("MainWindow", self)),
+                    __app_name__,
+                    tr("play.error", err=msg_or_fallback),
+                    copy_log=lambda: collect_log_for_clipboard(err_log_file, extra_text=msg_or_fallback),
                 )
                 return
             if msg_or_fallback and isinstance(obj, StandaloneGame):

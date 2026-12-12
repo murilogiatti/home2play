@@ -139,6 +139,7 @@ def source_label(source: str) -> str:
         "heroic": "Heroic",
         "lutris": "Lutris",
         "bottles": "Bottles",
+        "faugus": "Faugus",
         "hydra": "Hydra",
         "umu": "UMU",
         "nexus": "Nexus",
