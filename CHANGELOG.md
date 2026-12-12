@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.54.0
+
+- Installers that run through `umu-run` (no Steam Proton on the computer) now run in a container that can't see your home folder, with throwaway copies of Proton and the Steam Runtime, so an installer can't read your files or plant changes in the Proton your games use. Preparing the copies takes a few seconds per install. A folder with `:` in its name is refused instead of running without the container.
+- Messages and confirmations show game and device names as plain text, never as formatted text.
+- Save sync refuses archives that use unusual compression, and LAN sharing keeps room for paired devices when unknown connections pile up.
+- Downloads refuse ambiguous addresses, and Steam shortcuts refuse paths with control characters.
+
 ## 0.53.8
 
 - Save sync keeps recognising this device's previous syncs after its settings folder is lost (for example after "Remove everything"), instead of showing a false conflict. Another computer sharing the same microSD still never inherits them.
