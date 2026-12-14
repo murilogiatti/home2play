@@ -227,6 +227,50 @@ def test_ludusavi_fixture_with_differential_zip_child(tmp_path: Path) -> None:
     assert (res.restored, res.skipped, res.backup) == (1, 2, "backup-20260102T000000Z")  # D: and home skipped
 
 
+def test_ludusavi_import_accepts_semantics_comment_and_locked(tmp_path: Path) -> None:
+    """Newer Ludusavi writes semantics/comment/locked in mapping.yaml; they must not break the import."""
+    home = tmp_path / "home" / "deck"
+    other_prefix = f"{home.as_posix()}/.steam/steam/steamapps/compatdata/42/pfx"
+    save = b"wine save"
+    wine_path = f"{other_prefix}/drive_c/users/steamuser/Documents/Fixture/slot.sav"
+    yaml = f"""\
+- name: "."
+  when: "2026-12-01T00:00:00Z"
+  os: linux
+  comment: "first line\\n\\nsecond paragraph: with colon"
+  locked: true
+  semantics:
+    directories:
+      {other_prefix}:
+        kind: wine
+  files:
+    "{wine_path}":
+      hash: {_sha1(save)}
+      size: {len(save)}
+  registry:
+    hash: ~
+  children: []
+"""
+
+    def extra(game: Path) -> None:
+        f = game / "drive-0" / Path(wine_path.lstrip("/"))
+        f.parent.mkdir(parents=True)
+        f.write_bytes(save)
+
+    game = _fixture(tmp_path, yaml, extra)
+    prefix = tmp_path / "pfx"
+    (prefix / "drive_c" / "users" / "steamuser").mkdir(parents=True)
+    res = lds.import_ludusavi(game, prefix, "Fixture Game", home=home, dest_root=tmp_path / "s")
+    target = prefix / "drive_c" / "users" / "steamuser" / "Documents" / "Fixture" / "slot.sav"
+    assert target.read_bytes() == save  # redirected from the other machine's prefix into ours
+    assert (res.restored, res.skipped, res.backup) == (1, 0, ".")
+    mapping = lds.load_mapping(game)
+    full = mapping["backups"][0]
+    assert full["locked"] is True
+    assert full["comment"].startswith("first line")
+    assert full["semantics"]["directories"][other_prefix]["kind"] == "wine"
+
+
 @pytest.mark.parametrize(
     "bad_path",
     [
