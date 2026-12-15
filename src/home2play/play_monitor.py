@@ -120,8 +120,7 @@ def _in_own_scope(cmd: list[str], env: dict[str, str] | None) -> list[str]:
     return [systemd_run, "--user", "--scope", "--collect", "--quiet", "--", *cmd]
 
 
-# Below this (RAM + swap the system can still hand out) a big game is likely to be killed by the
-# kernel: Stellar Blade died at ~12 GiB on a 16 GiB laptop with 6 GiB free when it started.
+# Keep the large-game warning for 16 GiB systems but scale down on smaller machines.
 LOW_MEMORY_BYTES = 8 * 1024**3
 _TMP_NOTE_BYTES = 512 * 1024**2
 
@@ -129,29 +128,20 @@ _TMP_NOTE_BYTES = 512 * 1024**2
 def low_memory(
     meminfo: str | None = None, mounts: str | None = None, tmp_used: int | None = None,
 ) -> tuple[int, int] | None:
-    """(free bytes, bytes held by a RAM-backed /tmp) when memory is low for a game, else None.
+    """Advisory only. Use physical headroom, even on hosts with abundant swap."""
+    from .memory import physical_memory
 
-    Free is MemAvailable + SwapFree. The /tmp figure is 0 when /tmp is on disk or small, so the
-    warning only names it when deleting old files there would really help. Unknown: None.
-    """
-    try:
-        if meminfo is None:
-            meminfo = Path("/proc/meminfo").read_text(encoding="ascii")
-        if mounts is None:
+    ram = physical_memory(meminfo)
+    if ram is None:
+        return None
+    free, total = ram
+    if free >= min(LOW_MEMORY_BYTES, total // 2):
+        return None
+    if mounts is None:
+        try:
             mounts = Path("/proc/mounts").read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
-    fields: dict[str, int] = {}
-    for line in meminfo.splitlines():
-        name, _, rest = line.partition(":")
-        parts = rest.split()
-        if parts and parts[0].isdigit():
-            fields[name] = int(parts[0]) * 1024
-    if "MemAvailable" not in fields:
-        return None
-    free = fields["MemAvailable"] + fields.get("SwapFree", 0)
-    if free >= LOW_MEMORY_BYTES:
-        return None
+        except OSError:
+            mounts = ""
     tmp_in_ram = any(
         len(cols) > 2 and cols[1] == "/tmp" and cols[2] in ("tmpfs", "ramfs")
         for cols in (line.split() for line in mounts.splitlines())
@@ -369,6 +359,18 @@ def _scan_processes(
     return snapshot
 
 
+def _poll_processes(
+    watches: set[tuple[str, ...]], names: set[str], proc_root: str, check_hangs_only: bool,
+) -> _ProcessSnapshot:
+    # Once our launcher is running we need folder attribution only for a suspected zombie.
+    # Recheck everything together before acting, including other live children and session IDs.
+    if check_hangs_only:
+        states = _scan_processes(set(), names, proc_root)
+        if not any(zombie for rows in states.states.values() for _, zombie, _ in rows):
+            return states
+    return _scan_processes(watches, names, proc_root, find_children=bool(names))
+
+
 def find_game_pids(watch: tuple[str, ...], proc_root: str | None = None) -> set[int]:
     """PIDs whose cmdline, cwd or Wine prefix points inside a watched folder."""
     return _scan_processes({watch}, set(), proc_root or _PROC_ROOT).matches[watch] if watch else set()
@@ -532,6 +534,7 @@ def _measure(jobs: dict[str, tuple[tuple[Path, ...], tuple[Path, ...]]]) -> dict
 class PlayMonitor(QObject):
     """Launches games and keeps a Play/Loading/Running/Error state per game key."""
 
+    game_started = Signal()
     changed = Signal(str)  # key: state (or the Loading animation frame) changed
     failed = Signal(str, str, str)  # key, game name, diagnosis (message + log tail)
     timed_out = Signal(str, str, bool)  # key, game name, steam shortcut
@@ -730,10 +733,7 @@ class PlayMonitor(QObject):
     def release(self) -> None:
         """Stop monitoring (the app is closing): running games keep running."""
         self._timer.stop()
-        if self._proc_poll is not None:
-            self._proc_poll.cancel()
-            self._proc_poll = None
-        self._polled_runs.clear()
+        self._discard_polls()
         for run in self._runs.values():
             if run.proc is not None:
                 run.proc.blockSignals(True)
@@ -742,14 +742,27 @@ class PlayMonitor(QObject):
                     _RELEASED.append(run.proc)
         self._runs.clear()
 
+    def _discard_polls(self) -> None:
+        if self._proc_poll is not None:
+            self._proc_poll.cancel()
+            self._proc_poll = None
+        self._polled_runs.clear()
+        if self._size_poll is not None:
+            self._size_poll.cancel()
+            self._size_poll = None
+        self._size_runs.clear()
+
     # -- internals -------------------------------------------------------------
 
     def _changed(self, key: str) -> None:
+        if self.state(key) == RUNNING:
+            self.game_started.emit()
         busy = any(r.state in (LOADING, RUNNING) for r in self._runs.values())
         if busy and not self._timer.isActive():
             self._timer.start()
         elif not busy and self._timer.isActive():
             self._timer.stop()
+            self._discard_polls()
         self.changed.emit(key)
 
     def _finish(self, key: str) -> None:
@@ -798,6 +811,8 @@ class PlayMonitor(QObject):
         elif failed or not quick:
             self._finish(key)  # played for a while, then closed (or crashed later): back to Play
         else:
+            # A scan started before handoff may contain only process states, not folder matches.
+            self._polled_runs.pop(key, None)
             run.exited_at = now  # quick exit 0: look for the real game process
             self._tick_run(key, run, now)
 
@@ -888,13 +903,17 @@ class PlayMonitor(QObject):
         finally:
             self._proc_snapshot = None
         if self._proc_poll is None:
-            active = {key: run for key, run in self._runs.items() if not run.preparing and run.state != ERROR}
+            active = {
+                key: run for key, run in self._runs.items()
+                if not run.preparing and run.state != ERROR and (run.proc is None or run.exe_name)
+            }
             watches = {run.watch for run in active.values() if run.watch}
             names = {run.exe_name for run in active.values() if run.exe_name}
             if watches or names:
                 self._polled_runs = active
                 self._proc_poll = _PROC_POOL.submit(
-                    _scan_processes, watches, names, _PROC_ROOT, find_children=bool(names),
+                    _poll_processes, watches, names, _PROC_ROOT,
+                    all(run.proc is not None and run.state == RUNNING for run in active.values()),
                 )
 
     def _poll_sizes(self, now: float) -> None:

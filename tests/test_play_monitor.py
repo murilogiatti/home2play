@@ -348,7 +348,7 @@ def test_game_gets_its_own_systemd_scope() -> None:
 
 
 def test_low_memory_names_a_ram_tmp_only_when_it_helps() -> None:
-    """Play warns below 8 GiB of RAM + swap; /tmp is named only when it lives in memory and is big."""
+    """On 16 GiB, Play warns below 8 GiB of available RAM; /tmp is named only when it lives in memory and is big."""
     gib = 1024**3
 
     def meminfo(avail: int, swap_free: int) -> str:
@@ -356,6 +356,9 @@ def test_low_memory_names_a_ram_tmp_only_when_it_helps() -> None:
 
     tmpfs = "tmpfs /tmp tmpfs rw 0 0\n"
     disk = "/dev/nvme0n1p2 / ext4 rw 0 0\n"
+    assert pm.low_memory(meminfo(2 * gib, 32 * gib), disk) == (2 * gib, 0)
+    assert pm.low_memory("MemTotal: 4194304 kB\nMemAvailable: 3145728 kB", disk) is None
+    assert pm.low_memory("MemTotal: 6 kB\nMemAvailable: broken", disk) is None
     assert pm.low_memory(meminfo(10 * gib, 2 * gib), tmpfs, 5 * gib) is None  # plenty: no warning
     assert pm.low_memory(meminfo(6 * gib, 0), tmpfs, 5 * gib) == (6 * gib, 5 * gib)  # the Stellar Blade case
     assert pm.low_memory(meminfo(6 * gib, 0), tmpfs, 100 * 1024**2) == (6 * gib, 0)  # small /tmp: not named
@@ -555,3 +558,53 @@ def test_external_play_identity(tmp_path: Path) -> None:
     for source, exe in (("heroic", "a"), ("lutris", "a"), ("lutris", "b")):
         game = ExternalLauncherGame(source, "Game", tmp_path / exe, tmp_path, None, "linux")
         assert LibraryFlow._play_key("external", game) == f"external:{source}:Game:{game.exe_path}"
+
+
+def test_running_monitor_checks_folders_only_for_zombies_or_handoffs(tmp_path: Path) -> None:
+    watch = ("/games/example",)
+    for pid in ("11", "12"):
+        folder = tmp_path / pid
+        folder.mkdir()
+        (folder / "stat").write_text(f"{pid} (game.exe) S 1 1 11 0")
+        (folder / "cmdline").write_bytes(b"/games/example/game.exe")
+    with mock.patch.object(pm, "_read", wraps=pm._read) as reads:
+        snap = pm._poll_processes({watch}, {"game.exe"}, str(tmp_path), True)
+        assert snap.exe_pids("game.exe") == {11, 12}
+        assert all(call.args[0].endswith("/stat") for call in reads.call_args_list)
+    assert pm._poll_processes({watch}, {"game.exe"}, str(tmp_path), False).matches[watch] == {11, 12}
+    (tmp_path / "11/stat").write_text("11 (game.exe) Z 1 1 11 0")
+    snap = pm._poll_processes({watch}, {"game.exe"}, str(tmp_path), True)
+    assert snap.exe_state("game.exe", snap.matches[watch]) == (True, True)
+    assert snap.child_exes == {12}
+
+
+def test_release_cancels_queued_measurements(mon) -> None:
+    size = mon._size_poll = Future()
+    scan = mon._proc_poll = Future()
+    mon.release()
+    assert size.cancelled() and scan.cancelled()
+
+
+def test_quick_handoff_ignores_inflight_state_only_poll(mon, tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "proc"
+    child = root / "12"
+    child.mkdir(parents=True)
+    (child / "cmdline").write_bytes(b"/games/example/child.exe")
+    (child / "stat").write_bytes(b"12 (child.exe) S 1 1 12 0")
+    monkeypatch.setattr(pm, "_PROC_ROOT", str(root))
+    monkeypatch.setattr(mon, "scan", lambda watch: pm.find_game_pids(watch, str(root)))
+    proc = pm.QProcess(mon)
+    run = pm._Run("Game", pm.RUNNING, mon.clock(), ("/games/example",), proc=proc, exe_name="game.exe")
+    mon._runs["g"] = run
+    mon._polled_runs = {"g": run}
+    mon._proc_poll = Future()
+    mon._proc_poll.set_result(pm._ProcessSnapshot({}, {}, set()))
+    mon._on_finished("g", proc, 0, pm.QProcess.ExitStatus.NormalExit)
+    assert run.pids == {12}
+    monkeypatch.setattr(mon, "scan", pm.find_game_pids)
+    mon.GONE_TICKS = 1
+    mon._tick()
+    assert mon.state("g") == pm.RUNNING
+    _wait(mon, lambda: mon._proc_poll.done())
+    mon._tick()
+    assert run.pids == {12} and mon.state("g") == pm.RUNNING

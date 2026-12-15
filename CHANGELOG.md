@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.57.0
+
+- Library covers and initials share a smaller cache. It shrinks when a game starts, the grid is hidden or memory pressure persists. Large covers can decode at thumbnail size, and switching views cancels queued work.
+- Play warns about low available physical RAM even when swap is plentiful. You can still choose to play.
+- Monitoring a running Standalone game reads less process information while retaining checks for stalled launchers and games that hand off to another process.
+
 ## 0.56.0
 
 - Configure game → **Saves**: choose per game whether automatic save snapshots follow the global setting, are off, or keep only the last N. Snapshots you take by hand, and the safety snapshots before removing, adopting or moving a game, always happen.

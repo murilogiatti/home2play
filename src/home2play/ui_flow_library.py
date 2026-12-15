@@ -1115,7 +1115,7 @@ class LibraryFlow:
         self._refresh_shortcuts()
 
     def _confirm_play_with_low_memory(self, name: str) -> bool:
-        """Warn before Play when RAM + swap is low: the kernel would kill the game mid-play."""
+        """Warn before Play when available physical memory is low."""
         low = low_memory()
         if low is None:
             return True

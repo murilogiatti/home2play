@@ -932,6 +932,9 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         self._known_external_libraries: frozenset[tuple[Path, str]] | None = None
         self._mount_poll_timer = QTimer(self)
         self._mount_poll_timer.setInterval(5000)
+        from .ui_library_grid import check_cache_pressure
+
+        self._mount_poll_timer.timeout.connect(check_cache_pressure)
         self._mount_poll_timer.timeout.connect(self._poll_mounted_disks)
         # The first poll (it also fills the install-target libraries) starts after the Library's first load:
         # running it alongside that load slowed big libraries by ~1 s. If that load hangs (a slow disk),

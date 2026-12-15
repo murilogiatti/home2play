@@ -799,7 +799,7 @@
   "play.btn_stop": "Parar",
   "play.btn_error": "Erro",
   "play.running_tip": "Em execução. Clique para fechar o jogo.",
-  "play.low_memory": "Há apenas {free} de RAM e swap livres para '{name}'. Se a memória acabar, o sistema pode fechar o jogo e você pode perder o progresso não salvo. Antes de jogar, feche outros aplicativos, como o navegador.",
+  "play.low_memory": "Há apenas {free} de RAM disponível para '{name}'. Se a memória acabar, o sistema pode fechar o jogo e você pode perder o progresso não salvo. Antes de jogar, feche outros aplicativos, como o navegador.",
   "play.low_memory_tmp": "A pasta /tmp fica na memória e guarda {tmp}. Apagar os arquivos antigos dela também libera espaço.",
   "play.low_memory_play": "Jogar mesmo assim",
   "play.confirm_stop": "Fechar '{name}' agora? O progresso não salvo será perdido.",

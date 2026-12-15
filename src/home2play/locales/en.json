@@ -799,7 +799,7 @@
   "play.btn_stop": "Stop",
   "play.btn_error": "Error",
   "play.running_tip": "Running. Click to close the game.",
-  "play.low_memory": "Only {free} of RAM and swap is free for '{name}'. If memory runs out, the system may close the game and you'll lose unsaved progress. Close other apps, such as your browser, before playing.",
+  "play.low_memory": "Only {free} of RAM is available for '{name}'. If memory runs out, the system may close the game and you'll lose unsaved progress. Close other apps, such as your browser, before playing.",
   "play.low_memory_tmp": "The /tmp folder lives in memory and holds {tmp}. Deleting its old files also frees space.",
   "play.low_memory_play": "Play anyway",
   "play.confirm_stop": "Close '{name}' now? Unsaved progress will be lost.",

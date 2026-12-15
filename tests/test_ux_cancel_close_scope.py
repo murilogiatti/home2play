@@ -872,3 +872,55 @@ def test_maintenance_delete_blocks_library_actions_while_scan_does_not(tmp_path:
         release.set()
         assert ui._wait_for_workers(app, win, 5)
         win.close()
+
+
+def test_close_waits_for_save_snapshot_and_keeps_game_alive(tmp_path: Path) -> None:
+    import zipfile
+
+    from home2play import play_monitor, save_sync
+    from home2play.ui_workers import SteamOpWorker
+
+    app = _app()
+    win = _window(app, str(tmp_path))
+    assert ui._wait_for_workers(app, win, 10.0)
+    win.show()
+    prefix = tmp_path / "prefix"
+    save = prefix / "drive_c/users/steamuser/Documents/Test/slot.sav"
+    save.parent.mkdir(parents=True)
+    save.write_bytes(b"test progress")
+    started, finish = threading.Event(), threading.Event()
+
+    def snapshot():
+        started.set()
+        assert finish.wait(10)
+        return save_sync.auto_snapshot(prefix, "Test", "manual", dest_root=tmp_path / "snapshots", manual=True)
+
+    worker = SteamOpWorker(snapshot, op_name="Snapshot")
+    win._track_worker(worker)
+    with mock.patch.object(play_monitor, "_in_own_scope", lambda cmd, env: cmd):
+        win._play.launch("test", "Test", ["sleep", "30"])
+    proc = win._play._runs["test"].proc
+    assert proc is not None
+    try:
+        assert proc.waitForStarted()
+        worker.start()
+        assert started.wait(5)
+        win.close()
+        assert win._closing_pending and not win._closed and not worker.is_cancelled()
+        finish.set()
+        assert ui._wait_for_workers(app, win, 10)
+        app.processEvents()
+        assert win._closed and proc.processId() > 0
+        os.kill(proc.processId(), 0)
+        archive, = (tmp_path / "snapshots").rglob("*.zip")
+        with zipfile.ZipFile(archive) as zf:
+            member, = [name for name in zf.namelist() if name.endswith("slot.sav")]
+            assert zf.read(member) == save.read_bytes()
+    finally:
+        finish.set()
+        proc.terminate()
+        proc.waitForFinished(3000)
+        if proc in play_monitor._RELEASED:
+            play_monitor._RELEASED.remove(proc)
+        ui._wait_for_workers(app, win, 10)
+        win.close()

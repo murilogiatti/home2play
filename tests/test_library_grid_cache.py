@@ -86,9 +86,9 @@ def test_gradient_cover_is_stable_per_name_and_initials_stay_readable() -> None:
     from home2play.theme import GRADIENT_PAPERS, contrast_ratio
 
     QApplication.instance() or QApplication([])
-    grid._initials_cache.clear()
+    grid._cache.clear()
     first = grid._initials_tile("Hollow Spire").toImage()
-    grid._initials_cache.clear()
+    grid._cache.clear()
     assert grid._initials_tile("Hollow Spire").toImage() == first  # same paper and dither every time
     assert grid._initials_tile("Riftwalker Saga").toImage() != first
     white, black = QColor("#ffffff"), QColor("#111111")
@@ -128,3 +128,108 @@ def test_empty_state_art_is_drawn_at_the_screen_scale() -> None:
     assert img.pixelColor(2, 2).alpha() == 0  # transparent around the fan
     faded = empty_state_art(2.0, faded=True).toImage()
     assert faded.pixelColor(180, 140).alpha() < 200
+
+
+def test_cache_pressure_ignores_spikes_and_requires_recovery() -> None:
+    from home2play.memory import CachePressure
+
+    pressure = CachePressure()
+    assert not pressure.update((1, 16), None)
+    assert not pressure.update(None, None)
+    assert not pressure.update((1, 16), None)
+    assert pressure.update((1, 16), None)
+    assert pressure.update((3, 16), None)
+    assert pressure.update((8, 16), 0.8)
+    assert pressure.update((8, 16), 0)
+    assert not pressure.update((8, 16), 0)
+    assert not pressure.update((8, 16), 2)
+    assert pressure.update((8, 16), 2)
+
+
+def test_scaled_decode_keeps_center_and_rejects_invalid_data(tmp_path: Path) -> None:
+    from PySide6.QtGui import QPainter
+
+    for w, h, ext in ((2400, 3600, "jpg"), (2000, 300, "jpg"), (100, 4000, "png"), (1, 5000, "png")):
+        path = tmp_path / f"{w}.{ext}"
+        image = QImage(w, h, QImage.Format.Format_RGB32)
+        image.fill(QColor("red"))
+        painter = QPainter(image)
+        painter.fillRect(w // 4, h // 4, max(1, w // 2), h // 2, QColor("blue"))
+        painter.end()
+        assert image.save(str(path))
+        result = g._load_scaled_image(path)
+        assert result is not None
+        assert result[1].size() == g.COVER
+        assert result[1].pixelColor(60, 90).blue() > 240
+    for data in (b"", b"not a picture", b"\x89PNG\r\n\x1a\ntruncated"):
+        path.write_bytes(data)
+        assert g._load_scaled_image(path) is None
+    assert g._load_scaled_image(tmp_path / "absent") is None
+
+
+def test_cache_shrinks_and_grows_without_losing_recent_covers(monkeypatch) -> None:
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(g, "_cache", g.OrderedDict())
+    monkeypatch.setattr(g, "_pressure", g.CachePressure())
+    monkeypatch.setattr(g, "memory_stalls", lambda: None)
+    monkeypatch.setattr(g, "physical_memory", lambda: (1, 16))
+    for i in range(256):
+        g._initials_tile(str(i))
+    g._initials_tile("0")
+    g.check_cache_pressure()
+    assert len(g._cache) == 256
+    g.check_cache_pressure()
+    assert len(g._cache) == 64 and "0" in g._cache and "1" not in g._cache
+    g._initials_tile("more")
+    assert len(g._cache) == 64
+    monkeypatch.setattr(g, "physical_memory", lambda: (8, 16))
+    g.check_cache_pressure()
+    g.check_cache_pressure()
+    g._initials_tile("recovered")
+    assert len(g._cache) == 65
+
+
+def test_hiding_grid_cancels_backlog_and_reopening_loads_current_rows(tmp_path: Path, monkeypatch) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    app = QApplication.instance() or QApplication([])
+    model = g.LibraryGridModel()
+    view = g.LibraryGridView(model)
+    path = tmp_path / "cover.png"
+    image = QImage(30, 45, QImage.Format.Format_RGB32)
+    image.fill(QColor("green"))
+    assert image.save(str(path))
+    calls = []
+    gate = threading.Event()
+
+    def resolve(kind, obj, paths, key):
+        calls.append(key)
+        gate.wait(5)
+        return path
+
+    monkeypatch.setattr(g, "cover_path", resolve)
+    monkeypatch.setattr(g, "_cache", g.OrderedDict())
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        monkeypatch.setattr(g, "_COVER_POOL", pool)
+        try:
+            view.show()
+            model.set_entries([g._GridEntry(str(i), str(i), "", "steam", None) for i in range(500)], None)
+            for i in range(100):
+                model.data(model.index(i, 0), Qt.ItemDataRole.DecorationRole)
+            assert len(model._pending) <= 64
+            _wait(app, lambda: bool(calls))
+            view.hide()
+            gate.set()
+            assert not model._pending
+            for i in range(3):
+                key = f"new{i}"
+                model.set_entries([g._GridEntry(key, key, "", "steam", None)], None)
+                view.show()
+                _wait(app, lambda: _is_cover(model, 0))
+                assert key not in g._cache
+                view.hide()
+            assert calls == ["0", "new0", "new1", "new2"]
+        finally:
+            gate.set()
+            view.close()
