@@ -716,6 +716,7 @@
   "relocate.done": "\"{name}\" movido para {target}.",
   "relocate.failed_rolled_back": "Não foi possível mover \"{name}\": {err}\n\nTudo foi devolvido como estava.",
   "relocate.failed_partial": "Não foi possível mover \"{name}\": {err}\n\nAlguns passos não puderam ser desfeitos:\n{problems}",
+  "saves.after_play_failed": "Falha no backup de {games}. Confira o espaço livre e tente de novo em Saves.",
   "saves.after_play": "Guardar uma cópia dos saves depois de jogar (jogos da biblioteca; se nada mudou, não cria outra)",
   "saves.keep_label": "Cópias guardadas por jogo:",
   "saves.column_last": "Última cópia",

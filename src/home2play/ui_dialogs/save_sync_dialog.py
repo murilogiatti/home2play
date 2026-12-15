@@ -667,14 +667,36 @@ def _start_sources_scan(win: MainWindow) -> None:
     worker.start()
 
 
+def snapshot_finished_game(win: MainWindow, game: StandaloneGame) -> None:
+    if not win._closing_pending and _setting_bool(win.settings, AFTER_PLAY_KEY, True):
+        target = SaveTarget(game.name, game.prefix_dir, game.game_dir, game.steam_appid, game_log_dir(game) / "run.log")
+        _start_after_play(win, [target])
+
+
 def _start_after_play(win: MainWindow, targets: list[SaveTarget]) -> None:
-    if not targets or win._after_play_running or win._steam_busy or win._closing_pending:
+    if win._closing_pending:
+        return
+    for target in targets:
+        win._pending_after_play[target.prefix_dir] = target
+    drain_after_play(win)
+
+
+def drain_after_play(win: MainWindow) -> None:
+    if not win._pending_after_play or win._after_play_running or win._steam_busy or win._closing_pending:
+        return
+    targets = list(win._pending_after_play.values())
+    win._pending_after_play.clear()
+    if not _setting_bool(win.settings, AFTER_PLAY_KEY, True):
         return
     keep = snapshot_keep(win.settings)
 
     def _job() -> object:
         made = 0
+        failures: list[str] = []
+        running = running_game_prefixes(t.prefix_dir for t in targets)
         for t in targets:
+            if t.prefix_dir in running:
+                continue
             assert t.run_log is not None
             try:
                 if snapshot_after_play(
@@ -682,23 +704,27 @@ def _start_after_play(win: MainWindow, targets: list[SaveTarget]) -> None:
                 ) is not None:
                     made += 1
             except Exception as exc:  # one bad prefix must not stop the others
+                failures.append(t.name)
                 logging.getLogger(__name__).warning("After-play snapshot of %s failed: %s", t.name, exc)
-        return made
+        return made, failures
 
     worker = SteamOpWorker(_job)
     win._track_worker(worker)
     win._after_play_running = True
 
-    def _done(made: object) -> None:
+    def _done(result: object) -> None:
         win._after_play_running = False
-        if not win._closing_pending and isinstance(made, int) and made:
-            refresh_saves_page(win, after_play=False)
-
-    def _err(_e: str) -> None:
-        win._after_play_running = False
+        if win._closing_pending:
+            return
+        made, failures = result if isinstance(result, tuple) else (0, [t.name for t in targets])
+        if made and hasattr(win, "saves_list") and win.saves_list.isVisible():
+            refresh_saves_page(win, after_play=False, scan_sources=False)
+        if failures:
+            win.status_label.setText(tr("saves.after_play_failed", games=", ".join(failures)))
+        drain_after_play(win)
 
     worker.finished_ok.connect(_done)
-    worker.failed.connect(_err)
+    worker.failed.connect(lambda _err: _done(None))
     worker.start()
 
 

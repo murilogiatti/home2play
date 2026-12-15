@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.58.0
+
+- With the window open, a successful monitored Standalone session can now trigger an optional save snapshot without opening Saves. The worker checks for active prefixes and a completed run log. Refreshing Saves still checks for missed sessions. No automatic sync is triggered.
+- Library refreshes that arrive together share one size scan. Size measurements pause during monitored launches and games.
+- Automatic Steam artwork searches show errors in the status bar. Manual searches still report them in a dialog.
+- The guides explain how to try an external game before adopting it, including games detected from Faugus Launcher.
+
 ## 0.57.1
 
 - Verify the paths and contents of local save ZIPs before reuse and before publishing a new copy. If verification fails during a requested uninstall backup, removal stops. Suspect copies are kept for manual recovery.

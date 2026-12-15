@@ -30,7 +30,7 @@ home2play is built for games you already have an installer for. It isn't another
 - **Steam mode:** home2play installs the game, links its Wine prefix, and adds a non-Steam shortcut with cover artwork. Steam runs the game with its own Proton and overlay.
 - **Standalone mode:** home2play runs the game itself with `umu-run` and UMU-Proton, without needing Steam. You launch from the Library, the application menu, or the desktop.
 
-You can switch any game between modes at any time in **Configure**.
+SteamOS offers Steam mode only. On desktop Linux with Steam installed, use **Configure** to switch eligible games between modes.
 
 ### A real library
 
@@ -46,7 +46,7 @@ Bring existing games and prefixes from Heroic, Lutris, Bottles, Faugus, Hydra, U
 
 ### Your saves, safe and in sync
 
-Open **Saves** after a recorded Standalone session to trigger the optional snapshot. Before uninstalling, keep the backup option selected and check for saves in the game folder or elsewhere outside the prefix. Copy those separately. [Coverage and limits](docs/SAVE_SYNC.md). Keep saves in sync across devices via a local folder (Syncthing, rclone, rsync, SFTP), a shared microSD card, or directly over LAN / Tailscale with a 6-digit pairing code and TLS 1.3. Review conflicts before syncing. *Skip* is the default.
+Keep home2play open for an optional snapshot after a successful monitored Standalone session. Open **Saves** to check for missed sessions. Before uninstalling, keep the backup option selected and check for saves in the game folder or elsewhere outside the prefix. Copy those separately. [Coverage and limits](docs/SAVE_SYNC.md). Keep saves in sync across devices via a local folder (Syncthing, rclone, rsync, SFTP), a shared microSD card, or directly over LAN / Tailscale with a 6-digit pairing code and TLS 1.3. Review conflicts before syncing. *Skip* is the default.
 
 ### Maintenance, handled
 
@@ -183,6 +183,6 @@ O home2play instala, organiza e inicia seus jogos de Windows no Linux e no Steam
 
 Comece pela biblioteca de jogos externos para testar o jogo no launcher de origem. A adoção pode mover arquivos e invalidar o atalho original. Para jogar sem conexão, prepare o Proton e o UMU antes. Capas, atualizações e alguns jogos exigem rede.
 
-Abra **Saves** depois de uma sessão registrada no modo Autônomo para acionar a cópia opcional. Antes de desinstalar, mantenha a opção de backup marcada e copie separadamente os saves na pasta do jogo ou fora do prefixo. Confira os [limites](docs/SAVE_SYNC.md) e revise os conflitos antes de sincronizar por pasta, microSD ou rede local/Tailscale. Após uma interrupção, confira os avisos de recuperação e o histórico de operações. Use `home2play --doctor --share` para gerar um diagnóstico.
+No SteamOS, use o modo Steam. No Linux com modo Autônomo, mantenha o app aberto para a cópia opcional após uma sessão monitorada concluída com sucesso. Abra **Saves** para conferir sessões pendentes. Antes de desinstalar, mantenha a opção de backup marcada e copie separadamente os saves na pasta do jogo ou fora do prefixo. Confira os [limites](docs/SAVE_SYNC.md) e revise os conflitos antes de sincronizar por pasta, microSD ou rede local/Tailscale. Após uma interrupção, confira os avisos de recuperação e o histórico de operações. Use `home2play --doctor --share` para gerar um diagnóstico.
 
 Vindo do DeckInstall? Na primeira abertura, as pastas XDG e a biblioteca interna `~/DeckInstall` são movidas para `~/home2play` com link simbólico (bibliotecas em discos externos permanecem onde estão), os saves padrão passam para `~/home2play/saves` (com link em `~/Games/saves`) e as variáveis de ambiente passam a ser só `HOME2PLAY_*` (as antigas `DECKINSTALL_*` não são mais lidas).

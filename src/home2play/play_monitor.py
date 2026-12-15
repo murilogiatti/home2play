@@ -572,6 +572,9 @@ class PlayMonitor(QObject):
         self._size_runs: dict[str, _Run] = {}
         self.measure = _measure
 
+    def busy(self) -> bool:
+        return any(r.state in (LOADING, RUNNING) for r in self._runs.values())
+
     def state(self, key: str) -> str:
         run = self._runs.get(key)
         return run.state if run is not None else IDLE
@@ -757,7 +760,7 @@ class PlayMonitor(QObject):
     def _changed(self, key: str) -> None:
         if self.state(key) == RUNNING:
             self.game_started.emit()
-        busy = any(r.state in (LOADING, RUNNING) for r in self._runs.values())
+        busy = self.busy()
         if busy and not self._timer.isActive():
             self._timer.start()
         elif not busy and self._timer.isActive():

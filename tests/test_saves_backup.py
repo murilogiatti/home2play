@@ -886,3 +886,111 @@ def test_local_history_isolated_by_installation(tmp_path: Path, appids, monkeypa
     assert [row.snapshots for row in rows] == [1, 1]
     for n, row in enumerate(rows):
         assert [entry.path for entry in ssd._snapshots_of(row.slug)] == [copies[n]]
+
+
+@pytest.mark.parametrize("last", ["== home2play: starting Replay", "== home2play: exit code 1 at now"])
+def test_after_play_requires_last_successful_exit(tmp_path: Path, last: str) -> None:
+    prefix, _ = _prefix(tmp_path)
+    log = tmp_path / "run.log"
+    log.write_text("== home2play: exit code 0 at earlier\n" + last + "\n")
+    assert save_sync.snapshot_after_play(prefix, "Replay", log, dest_root=tmp_path / "snap") is None
+
+
+def test_session_end_queues_only_managed_games_and_respects_settings(tmp_path: Path, monkeypatch) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    from home2play import ui
+
+    app = QApplication.instance() or QApplication([])
+    root = tmp_path / "snapshots"
+    monkeypatch.setattr(save_sync, "snapshots_dir", lambda: root)
+    monkeypatch.setattr(standalone, "game_logs_root", lambda: tmp_path / "logs")
+    monkeypatch.setattr(ui.MainWindow, "_redetect_steam", lambda self: None)
+    win = ui.MainWindow(app, smoke=True)
+    try:
+        games = []
+        for name in ("One", "Two"):
+            d = tmp_path / name
+            prefix, _ = _prefix(d)
+            game = standalone.StandaloneGame(name, d, d / "x.exe", prefix, "", None, "", "", d / "run", d, uid=name)
+            games.append(game)
+            log = standalone.game_log_dir(game) / "run.log"
+            log.parent.mkdir(parents=True)
+            log.write_text("== home2play: exit code 0 at now\n")
+        win._standalone_games = games
+        win.settings.setValue(ssd.AFTER_PLAY_KEY, False)
+        win._play.session_ended.emit(win._play_key("standalone", games[0]), 10)
+        assert not win._after_play_running and not win._pending_after_play
+        win.settings.setValue(ssd.AFTER_PLAY_KEY, True)
+        win._begin_busy()
+        win._play.session_ended.emit("external:other", 10)
+        assert not win._pending_after_play
+        for game in games:
+            win._play.session_ended.emit(win._play_key("standalone", game), 10)
+        assert len(win._pending_after_play) == 2 and not root.exists()
+        win._end_busy()
+        _wait(app, lambda: not win._after_play_running and not win._active_workers)
+        assert len(list(root.glob("*/*.zip"))) == 2
+    finally:
+        win.close()
+        app.processEvents()
+
+
+@pytest.mark.parametrize("rotated", [False, True])
+def test_restart_while_copying_does_not_rotate_last_good_save(tmp_path: Path, monkeypatch, rotated: bool) -> None:
+    prefix, save = _prefix(tmp_path)
+    root = tmp_path / "snapshots"
+    old = save_sync.auto_snapshot(prefix, "Game", "manual", dest_root=root)
+    assert old
+    save.write_bytes(b"new")
+    log = tmp_path / "run.log"
+    log.write_text("== home2play: exit code 0 at now\n")
+    verify = save_sync._snapshot_matches
+
+    def relaunch(*args):
+        if rotated:
+            log.rename(tmp_path / "run.1.log")
+        else:
+            log.write_text("== home2play: starting Game\n")
+        return verify(*args)
+
+    monkeypatch.setattr(save_sync, "_snapshot_matches", relaunch)
+    assert save_sync.snapshot_after_play(prefix, "Game", log, keep=1, dest_root=root) is None
+    assert _zips(old.parent) == [old]
+
+
+def test_library_defers_size_reads_and_background_art_is_non_modal(tmp_path: Path, monkeypatch) -> None:
+    from PySide6.QtCore import QEventLoop, QTimer
+    from PySide6.QtWidgets import QApplication
+
+    from home2play import ui, ui_flow_install, ui_flow_library
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(ui.MainWindow, "_redetect_steam", lambda self: None)
+    win = ui.MainWindow(app, smoke=True)
+    try:
+        win._initial_scan_pending = False
+        win._library_loaded = True
+        game = standalone.StandaloneGame("Test", tmp_path, tmp_path / "x", tmp_path / "p", "", None, "", "", tmp_path, tmp_path)
+        measure = Mock(wraps=ui_flow_library.compute_library_sizes)
+        monkeypatch.setattr(ui_flow_library, "compute_library_sizes", measure)
+        win._apply_shortcuts_data(None, [], [game], [], "")
+        win._apply_shortcuts_data(None, [], [game], [], "")
+        win._play.prepare("pending", "Test")
+        loop = QEventLoop()
+        QTimer.singleShot(300, loop.quit)
+        loop.exec()
+        assert not measure.called
+        win._play.cancel("pending")
+        _wait(app, lambda: measure.called and win._library_size_worker is None, timeout=3)
+        assert measure.call_count == 1
+        win._search_req_id = win._auto_search_id = 10
+        with mock.patch.object(ui_flow_install.PlainMessageBox, "warning") as warning:
+            win._on_steam_search_failed(10, "offline")
+            assert "offline" in win.status_label.text() and not warning.called
+            win._search_req_id = 11
+            win._on_steam_search_failed(11, "offline")
+            warning.assert_called_once()
+    finally:
+        win.close()
+        app.processEvents()

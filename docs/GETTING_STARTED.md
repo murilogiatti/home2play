@@ -43,7 +43,7 @@ Open the **Install game** tab. It starts with one question, **What do you have?*
 
 - **I have an installer**: a `setup.exe` or `.msi` (GOG, Inno Setup, NSIS, repacks). It runs in a Proton prefix.
 - **I have the game folder ready**: an already extracted game with its `.exe` inside. It is added to the library without an installer.
-- **It is already installed in another app**: Heroic, Lutris, Bottles or an existing Wine prefix. This opens the adopt wizard (see step 4).
+- **It is already installed in another app**: Heroic, Lutris, Faugus, Bottles or an existing Wine prefix. This opens the adopt wizard (see step 4).
 
 You can also drop an installer or a folder on the page; home2play opens the matching card. `.zip`, `.rar` and `.7z` files are not opened: extract them with your file manager first. Each card opens a short step with **← Back** to return to the cards. If the file you choose fits the other card, home2play says so and offers a button to switch; it never switches by itself.
 
@@ -64,7 +64,9 @@ For more detail on each step and on supported installers, see [Installing and ad
 
 ## 4. Adopt games you already have
 
-If you installed games with Heroic, Lutris, Bottles, Hydra, UMU, old Steam shortcuts, or just have loose folders, you can bring them into home2play:
+If you installed games with Heroic, Lutris, Bottles, Faugus, Hydra, UMU, old Steam shortcuts, or just have loose folders, you can bring them into home2play:
+
+Try **Library → External → Play** first when the original launcher is available. Adoption can move the game and prefix, which can break the original entry. Review the destination and save locations before confirming. On exFAT or NTFS the managed prefix stays on Linux storage.
 
 ![The Adopt games wizard](screenshots/adopt_games.png)
 

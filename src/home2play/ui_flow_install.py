@@ -1049,7 +1049,7 @@ class InstallFlow:
         """Auto-fetch Steam artwork in the background when the Add form is active."""
         if self._closing_pending or not self.isVisible():
             return
-        self._search_steam_art()
+        self._search_steam_art(automatic=True)
 
     def _on_add_name_edited(self, text: str) -> None:
         """Keep Steam search synced and auto-preview artwork after typing stops."""
@@ -1136,7 +1136,7 @@ class InstallFlow:
             self._on_manual_exe_picked,
         )
 
-    def _search_steam_art(self) -> None:
+    def _search_steam_art(self, *, automatic: bool = False) -> None:
         self._auto_art_timer.stop()
         query = self.steam_search_input.text().strip()
         if not query:
@@ -1158,6 +1158,7 @@ class InstallFlow:
         self.status_label.setText(tr("add.searching_steam", query=query))
         self._search_req_id += 1
         req_id = self._search_req_id
+        self._auto_search_id = req_id if automatic else None
         worker = SteamSearchWorker(req_id, query)
         self._track_worker(worker)
         worker.results.connect(self._on_steam_results)
@@ -1167,7 +1168,11 @@ class InstallFlow:
     def _on_steam_search_failed(self, req_id: int, err: str) -> None:
         if req_id != self._search_req_id or self._closing_pending:
             return
-        PlainMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, tr("add.search_error", err=err))
+        message = tr("add.search_error", err=err)
+        if req_id == getattr(self, "_auto_search_id", None):
+            self.status_label.setText(message)
+            return
+        PlainMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, message)
 
     def _on_steam_results(self, req_id: int, matches: list[SteamMatch]) -> None:
         if req_id != self._search_req_id:

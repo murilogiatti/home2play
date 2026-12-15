@@ -1016,6 +1016,7 @@ def snapshot_prefix_saves(
     steam_appid: int | None = None,
     dedup: bool = False,
     extra_dirs: ExtraDirs | None = None,
+    session_valid: Callable[[], bool] | None = None,
 ) -> Path | None:
     """Create a rotated ZIP snapshot of prefix saves (max_keep <= 0: no rotation).
 
@@ -1053,7 +1054,7 @@ def snapshot_prefix_saves(
                 prefix_dir, target_zip, key_prefix, game_name=game_name,
                 game_dir=game_dir, steam_appid=steam_appid, extra_dirs=extra_dirs,
             )
-            if written == 0 or (dedup and not digest):
+            if written == 0 or (dedup and not digest) or (session_valid is not None and not session_valid()):
                 target_zip.unlink(missing_ok=True)
                 return None
         except BaseException:
@@ -1086,6 +1087,7 @@ def auto_snapshot(
     dest_root: Path | None = None,
     extra_dirs: ExtraDirs | None = None,
     manual: bool = False,
+    session_valid: Callable[[], bool] | None = None,
 ) -> Path | None:
     """The one entry point for app snapshots: deduplicated by content, newest `keep` kept per game.
 
@@ -1109,6 +1111,7 @@ def auto_snapshot(
         game_dir=game_dir,
         steam_appid=steam_appid,
         dedup=True,
+        session_valid=session_valid,
         extra_dirs=extra_dirs,
     )
 
@@ -1120,7 +1123,8 @@ def _run_finished(run_log: Path) -> bool:
             size = fh.seek(0, os.SEEK_END)
             fh.seek(max(0, size - 4096))
             tail = fh.read()
-            return any(marker in tail for marker in _RUN_EXIT_MARKERS)
+            lines = tail.rstrip().splitlines()
+            return bool(lines) and any(lines[-1].startswith(marker + b" 0 at ") for marker in _RUN_EXIT_MARKERS)
     except OSError:
         return False
 
@@ -1141,7 +1145,8 @@ def snapshot_after_play(
     if run_log.is_symlink() or not run_log.is_file():
         return None
     try:
-        played = run_log.stat().st_mtime
+        session = run_log.lstat()
+        played = session.st_mtime
     except OSError:
         return None
     snap_dir = snapshot_dir_for(game_name, dest_root, prefix_dir=prefix_dir, game_dir=game_dir)
@@ -1151,12 +1156,21 @@ def snapshot_after_play(
         seen = _read_snapshot_index(snap_dir).get("played")
         if isinstance(seen, (int, float)) and played <= float(seen):
             return None
-        if not _run_finished(run_log):
+        def still_finished() -> bool:
+            try:
+                return file_identity(session) == file_identity(run_log.lstat())
+            except OSError:
+                return False  # A new launch can rotate the log before opening the next one.
+
+        if not _run_finished(run_log) or not still_finished():
             return None
         snap = auto_snapshot(
             prefix_dir, game_name, "after-play", keep=keep,
             game_dir=game_dir, steam_appid=steam_appid, dest_root=dest_root,
+            session_valid=still_finished,
         )
+        if not still_finished():
+            return None
         snap_dir.mkdir(parents=True, exist_ok=True)
         index = _read_snapshot_index(snap_dir)
         index["played"] = played

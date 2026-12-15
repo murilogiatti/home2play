@@ -89,7 +89,7 @@ from .steam_paths import (
 from .steam_vdf import ShortcutEntry, load_shortcuts, start_steam
 from .touch_scroll import install_touch_scroll
 from .ui_cards import MessageBar, PlainMessageBox, _dialog_parent, _resolve_asset_path, ask_yes_no
-from .ui_dialogs.save_sync_dialog import save_row_buttons
+from .ui_dialogs.save_sync_dialog import SaveTarget, drain_after_play, save_row_buttons
 from .ui_flow_install import InstallFlow
 from .ui_flow_library import LibraryFlow
 from .ui_flow_saves import SavesFlow
@@ -379,6 +379,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         self._hidden_for_close = False  # closed while only read-only work ran: quit when it ends
         self._close_force_timer: QTimer | None = None
         self._busy_scopes: dict[str, int] = {}
+        self._pending_after_play: dict[Path, SaveTarget] = {}
         self._vdf_corrupt = False
         self._install_probe = 0
         self._vdf_queue = VdfEditQueue(vdf_queue.default_queue_file())
@@ -405,6 +406,10 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         self._initial_scan_pending = True
         self._scan_game_keys: dict[Path, str] = {}
         self._library_size_worker: SteamOpWorker | None = None
+        self._library_size_timer = QTimer(self)
+        self._library_size_timer.setSingleShot(True)
+        self._library_size_timer.setInterval(200)
+        self._library_size_timer.timeout.connect(self._start_library_measurement)
         self._play = PlayMonitor(self)
         self._play.changed.connect(self._on_play_changed)
         self._play.failed.connect(self._on_play_failed)
@@ -1445,6 +1450,8 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         else:
             self._busy_scopes[scope] = cur - 1
         self._apply_busy_state()
+        if self._pending_after_play:
+            drain_after_play(self)
 
     def _apply_busy_state(self) -> None:
         any_busy = self._busy_count > 0

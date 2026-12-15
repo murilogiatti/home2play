@@ -716,6 +716,7 @@
   "relocate.done": "\"{name}\" moved to {target}.",
   "relocate.failed_rolled_back": "Could not move \"{name}\": {err}\n\nEverything was put back as it was.",
   "relocate.failed_partial": "Could not move \"{name}\": {err}\n\nSome steps could not be undone:\n{problems}",
+  "saves.after_play_failed": "Could not back up {games}. Check free space and retry in Saves.",
   "saves.after_play": "Snapshot saves after playing (library games; unchanged saves create no new snapshot)",
   "saves.keep_label": "Snapshots kept per game:",
   "saves.column_last": "Last snapshot",

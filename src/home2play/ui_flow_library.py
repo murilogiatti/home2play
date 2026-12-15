@@ -73,7 +73,7 @@ from .ui_cards import (
 )
 from .ui_dialogs import open_configure_game_dialog, open_winetricks_dialog, run_exe_in_prefix_dialog
 from .ui_dialogs.relocate_dialog import move_game_to_disk
-from .ui_dialogs.save_sync_dialog import refresh_saves_page
+from .ui_dialogs.save_sync_dialog import refresh_saves_page, snapshot_finished_game
 from .ui_dialogs.uninstall_dialog import ask_uninstall
 from .ui_workers import (
     ExtImportSavesWorker,
@@ -114,6 +114,7 @@ class LibraryFlow:
         add_name: QLineEdit
         _library_source_filter: str
         _library_loaded: bool
+        _library_size_timer: QTimer
         _library_size_worker: SteamOpWorker | None
         shortcuts_list: QTableWidget
         _vdf_corrupt: bool
@@ -228,6 +229,7 @@ class LibraryFlow:
             QTimer.singleShot(0, cast("MainWindow", self), self._report_interrupted_moves)
             QTimer.singleShot(0, cast("MainWindow", self), self._start_mount_poll)
         self._library_loaded = True
+        self._library_size_timer.stop()
         if self._library_size_worker is not None:
             self._library_size_worker.requestInterruption()
         self._library_size_worker = None
@@ -357,10 +359,18 @@ class LibraryFlow:
 
         self._filter_library_list()
         self._update_library_action_states()
-        if rows:
-            self._measure_library_sizes(entries, standalone_games, external_games, paths_snapshot)
+        self._sizes_pending = bool(rows)
+        if rows and not self._play.busy():
+            self._library_size_timer.start()
         if self._initial_scan_pending:
             self._maybe_start_initial_scan()
+
+    _sizes_pending = False
+
+    def _start_library_measurement(self) -> None:
+        if self._sizes_pending and not self._play.busy() and not self._closing_pending and not self._closed:
+            self._sizes_pending = False
+            self._measure_library_sizes(self._steam_shortcuts, self._standalone_games, self._external_games, self.paths)
 
     def _measure_library_sizes(
         self, entries: list[ShortcutEntry], games: list[StandaloneGame],
@@ -890,6 +900,11 @@ class LibraryFlow:
 
     def _on_play_session_ended(self, key: str, seconds: float) -> None:
         library_extras.add_session(self.settings, key, seconds)
+        if key.startswith("standalone:") and not self._closing_pending:
+            for game in self._standalone_games:
+                if game.uid and self._play_key("standalone", game) == key:
+                    snapshot_finished_game(cast("MainWindow", self), game)
+                    break
         for row in range(self.shortcuts_list.rowCount()):
             item = self.shortcuts_list.item(row, 0)
             data = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
@@ -899,6 +914,14 @@ class LibraryFlow:
                     self._update_library_details(data)
 
     def _on_play_changed(self, key: str) -> None:
+        if self._play.busy():
+            self._library_size_timer.stop()
+            if self._library_size_worker is not None:
+                self._library_size_worker.requestInterruption()
+                self._library_size_worker = None
+                self._sizes_pending = True
+        elif self._sizes_pending and not self._closing_pending:
+            self._library_size_timer.start()
         sel = self._selected_library_item()
         if sel is not None and self._play_key(*sel) == key and not self._closing_pending:
             self._update_play_button(sel)

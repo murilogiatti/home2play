@@ -6,7 +6,7 @@ The **Install game** tab opens on one question, **What do you have?**, with thre
 |---|---|---|
 | **I have an installer** | You have a `setup.exe` or `.msi` (GOG, Inno Setup, NSIS, repacks). | The installer runs in a Proton prefix, then you add the installed game to the library. |
 | **I have the game folder ready** | The game is already extracted and its `.exe` is inside. | The folder is added to the library without an installer: copied, moved or used where it is. |
-| **It is already installed in another app** | Heroic, Lutris, Bottles or an existing Wine prefix has it. | The adopt wizard opens (see [Adopting games](#2-adopting-games-you-already-have)). |
+| **It is already installed in another app** | Heroic, Lutris, Faugus, Bottles or an existing Wine prefix has it. | The adopt wizard opens (see [Adopting games](#2-adopting-games-you-already-have)). |
 
 You can also drop an installer or a folder on the page, and home2play opens the matching card. `.zip`, `.rar` and `.7z` files are not opened: extract them with your file manager first. Each card opens a step with **← Back** to return to the cards. If the path you pick fits the other card (a folder in the installer step, or an installer in the folder step), home2play shows a warning with a button to switch. It never decides on its own.
 
@@ -90,6 +90,8 @@ Per-game compatibility workarounds, such as NVAPI, fsync or OpenGL switches, and
 
 Choose **It is already installed in another app** on the **Install game** tab to bring in games installed somewhere else.
 
+Try **Library → External → Play** first when the original launcher is available. Adoption can move the game and prefix, which can break the original entry. Review the destination and save locations before confirming. On exFAT or NTFS the managed prefix stays on Linux storage.
+
 ![The Adopt games wizard listing two Heroic games](screenshots/adopt_games.png)
 
 It finds games from:
@@ -98,6 +100,7 @@ It finds games from:
 - Heroic
 - Lutris
 - Bottles
+- Faugus Launcher (native or Flatpak)
 - UMU prefixes
 - Old Steam shortcuts
 - Loose folders (add one with **Add loose folder…**)
