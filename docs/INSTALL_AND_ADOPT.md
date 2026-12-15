@@ -8,9 +8,9 @@ The **Install game** tab opens on one question, **What do you have?**, with thre
 | **I have the game folder ready** | The game is already extracted and its `.exe` is inside. | The folder is added to the library without an installer: copied, moved or used where it is. |
 | **It is already installed in another app** | Heroic, Lutris, Faugus, Bottles or an existing Wine prefix has it. | The adopt wizard opens (see [Adopting games](#2-adopting-games-you-already-have)). |
 
-You can also drop an installer or a folder on the page, and home2play opens the matching card. `.zip`, `.rar` and `.7z` files are not opened: extract them with your file manager first. Each card opens a step with **← Back** to return to the cards. If the path you pick fits the other card (a folder in the installer step, or an installer in the folder step), home2play shows a warning with a button to switch. It never decides on its own.
+Drop an installer or a folder on the page to open the matching card. Extract `.zip`, `.rar` and `.7z` files in your file manager first. If you pick a folder on the installer screen or an installer on the folder screen, home2play asks whether you want to switch. Use **← Back** to return to the cards.
 
-If you just want the short version, see step 3 of [Getting started](GETTING_STARTED.md). This guide explains every option.
+For a quick walkthrough, see step 3 of [Getting started](GETTING_STARTED.md).
 
 ## 1. The install steps
 
@@ -18,7 +18,9 @@ If you just want the short version, see step 3 of [Getting started](GETTING_STAR
 
 ### Installer step and folder step
 
-The installer step needs a source, a name and a library; click **Install** to run it. The folder step adds the game list, the executable and the options below; click **Add to library** to finish. After an installer finishes, home2play opens the folder step with the installed game ready.
+If you have an installer, choose the file, check the game name, select a library and click **Install**. When the installer finishes, home2play opens the folder step with the game selected.
+
+If you already have the game folder, start at that step. Check the executable and the options below, then click **Add to library**.
 
 ### Folder step: pick the game folder
 
@@ -56,7 +58,7 @@ You can install `innoextract` from the **Components** card in **Settings** if it
 - If the title or a `steam_appid.txt` file matches a Steam Store game, you see a preview of its artwork.
 - If your library already has a game with the same folder, Steam AppID or name, home2play warns you and shows where the existing copy is. *Cancel* is the default, but you can still install a second copy.
 - If the game ships files from a known kernel or Windows anti-cheat, home2play warns you before installing. These games often won't run on Linux.
-- If home2play already has a save snapshot or an imported Ludusavi backup for the game, it offers to restore it after the install. *No* is the default.
+- After installation, home2play may offer to restore a matching save snapshot or an imported Ludusavi backup. If several backup histories match, it won’t pick one for you. *No* is the default when you’re offered a restore.
 
 ### Where and how it runs
 
@@ -88,9 +90,9 @@ Per-game compatibility workarounds, such as NVAPI, fsync or OpenGL switches, and
 
 ## 2. Adopting games you already have
 
-Choose **It is already installed in another app** on the **Install game** tab to bring in games installed somewhere else.
+If you still have the original launcher, try **Library → External → Play**. You can play without moving the game or its prefix.
 
-Try **Library → External → Play** first when the original launcher is available. Adoption can move the game and prefix, which can break the original entry. Review the destination and save locations before confirming. On exFAT or NTFS the managed prefix stays on Linux storage.
+To let home2play manage the game, open **Install game** and choose **It is already installed in another app**.
 
 ![The Adopt games wizard listing two Heroic games](screenshots/adopt_games.png)
 
@@ -112,9 +114,9 @@ For each game you decide:
 - which Proton version to use
 - whether to keep or remove an existing Steam shortcut
 
-Then click **Next** to review your choices and **Adopt *N* game(s)** to start.
+Click **Next** and check where the files and saves will go. Moving the game or its prefix can break the original launcher entry. If you choose an exFAT or NTFS drive, the managed prefix stays on Linux storage. Click **Adopt *N* game(s)** when you’re ready.
 
-Before it starts, home2play takes a save snapshot if the game has a valid prefix. It writes a crash journal to `~/.local/state/home2play/adoptions/` and tries to undo everything if something goes wrong. If the power goes out halfway or the undo doesn't finish, home2play warns you the next time it starts. It never deletes copies when it can't tell which one is right.
+If the game has a valid prefix, home2play checks for saves to back up before moving files. It records the adoption in `~/.local/state/home2play/adoptions/` so it can try to undo a failed operation. If a power outage interrupts the move or recovery can’t finish, you’ll see a warning the next time you open home2play. When it can’t tell which copy to keep, it leaves both in place.
 
 ## 3. Moving old `~/Games` installs
 

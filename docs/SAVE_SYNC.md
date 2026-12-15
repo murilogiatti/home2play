@@ -1,6 +1,6 @@
 # Save sync and backups
 
-Use the **Saves** tab to keep a local copy before making changes, recover an earlier save, or carry your progress to another Linux device. To carry saves elsewhere, use sync (below) or export them in Ludusavi format.
+In **Saves**, select a game and click **Keep a copy now** to back up your progress. To go back to an earlier save, choose **Restore a copy…**. home2play backs up your current saves before restoring a snapshot. To take your saves to another Linux device, sync them or export them in Ludusavi format.
 
 The default location for save copies is `~/home2play/saves`. When upgrading, home2play moves the old `~/Games/saves` folder if the new folder is missing or empty, then leaves a symbolic link for older backups and settings that reference the old path. If both folders already contain data, home2play keeps both and uses the new one. If the move fails, home2play keeps using the old folder for that session. The folder-sync default is `~/home2play/saves/sync`. Custom sync folders stay as configured.
 
@@ -8,15 +8,23 @@ The default location for save copies is `~/home2play/saves`. When upgrading, hom
 
 ![home2play Saves tab](screenshots/saves.png)
 
-home2play can take a save snapshot before operations such as uninstalling, adopting or moving a game. With after-play snapshots enabled, keep home2play open while playing a managed Standalone game. When the session ends, the app checks for a successful final log entry and processes still using the prefix. If the window was closed or the prefix was busy, open **Saves** to check the latest recorded session again. Steam and external launchers do not trigger this session event. This makes a local copy only. Use **Sync Now** to transfer saves. Unchanged saves reuse the previous snapshot only after its contents are verified. A requested uninstall backup that fails verification stops removal. If no supported files are detected, there is no copy and removal can proceed. Check the locations below first.
+**Before uninstalling**, check where the game stores your saves. Make a separate copy of any saves in the game folder or elsewhere outside the Wine prefix. If you request a backup and verification fails, home2play stops the uninstall. **If it finds no supported save files, the uninstall can continue without a backup.**
 
-Managed installations use the manifest ID for new save copies. External histories use the title and prefix path, so moving an external prefix can start a new history. Older copies remain in place. When several installations could own a legacy copy, review it separately in Saves. A failed verification can leave a suspect ZIP on disk for manual recovery, excluded from rotation and restore choices. To make a copy yourself, select a game and click **Keep a copy now**. Use **Restore a copy…** to return to an earlier save. home2play backs up existing saves before restoring a snapshot.
+home2play can also take a snapshot before adopting or moving a game. If your saves haven’t changed, it verifies the previous snapshot before reusing it. If a ZIP fails verification, home2play can leave it on disk for manual recovery. It excludes those copies from normal snapshot rotation and the restore list.
+
+**After playing in Standalone mode**, home2play can take a local snapshot if you’ve enabled after-play copies and left the window open. It checks that the game exited successfully and that no process is still using the prefix. If you closed the window or the prefix was busy, open **Saves** to check the latest recorded session. Games launched through Steam or an external launcher don’t trigger this check when they exit. Use **Sync Now** to transfer saves to another device.
+
+**Games with the same name** can have separate backup histories. For managed games, home2play uses the installation ID in the manifest when the prefix matches. For external games, it uses the title and prefix path. Moving an external prefix can start a new history. Older copies stay where they are. If several installations could match an older backup, look for it separately in **Saves**.
 
 Under **Automatic copies**, **Snapshots kept per game** defaults to 3 and accepts 1 to 50. home2play counts the newest regular snapshots in `~/home2play/saves/snapshots` for each game. Lowering the limit can remove older regular copies immediately. Ludusavi imports and safety copies made before a restore, import or sync pull are kept outside this limit.
 
-Save backups have limits of 512 MiB per file, 2 GiB per save (uncompressed) and 20,000 files. A save over the limit is rejected immediately before compression, with its size and the limit shown.
+Each file can be up to 512 MiB. A backup can contain up to 20,000 files totaling at most 2 GiB before compression. If a save exceeds a limit, home2play shows the size and the limit before it starts compressing.
 
-Saves outside the Wine prefix under `$HOME` are no longer backed up or restored; older backups that only contain `$HOME` files are not restored and show a message. Saves stored inside a game's install folder are not backed up or synced. A received backup that contains such files (`game/` entries) is rejected as a whole and nothing is restored; Wine registry exports from older versions are ignored. When restoring Steam Cloud saves while Steam is running, home2play offers to close Steam and reopen it afterward.
+home2play skips files in `$HOME` outside the Wine prefix when backing up or restoring saves. If an older backup contains only `$HOME` files, you’ll see a message and nothing will be restored.
+
+Saves in the game’s installation folder are excluded from backups and sync. If a received backup contains files from that folder (`game/` entries), home2play rejects the entire backup. It ignores Wine registry exports in older backups.
+
+If Steam is running when you restore Steam Cloud saves, home2play offers to close Steam and reopen it afterward.
 
 ## Sync saves between devices
 
@@ -24,36 +32,46 @@ Use direct sync when two devices can reach each other on a local network or thro
 
 ### Option A. Direct LAN or Tailscale sync (step by step)
 
-Both devices must run the same version of home2play and be able to reach each other over the local network or Tailscale. Close your games first. The example below syncs a **SteamOS** device with a PC (**Living-room PC**); it works the same between two PCs. You can click **Sync** on either device: each side copies its current saves first, so the newest save comes over no matter where you played last.
+Both devices need the same version of home2play and a connection over the local network or Tailscale. Close your games first. In this example, a **SteamOS** device syncs with a PC named **Living-room PC**. The same steps work for two PCs. The screenshots use fictional devices on one computer. Use the addresses, ports and pairing code shown on your own screens. You can start **Sync** on either device. Each device shares a copy of its current saves so you can review the changes before applying them.
 
 **Step 1. Open Sync on LAN on both devices.** Go to the **Saves** tab and click **Sync on LAN…**. Do this on the SteamOS device *and* on the PC, and leave both windows open until the end.
 
+![Open Sync on LAN in the Saves tab](screenshots/lan_step1_open.png)
+
 **Step 2. Open pairing mode on the SteamOS device.** Pairing mode opens automatically when there are no saved devices; if you already have paired devices, click **Enable pairing mode**. Pairing mode stays open for up to two minutes. Automatic UDP discovery (port `28842`) only responds while pairing mode is open, on the same local network and for online peers on Tailscale when both devices have the `tailscale` command installed.
+
+![The receiving device in pairing mode](screenshots/lan_step2_deck_code.png)
 
 **Step 3. On the PC, select the SteamOS device under Devices in pairing mode and click Pair device.** The list refreshes automatically while idle. If the SteamOS device does not appear, enter one of the addresses it shows or its hostname. If you omit the port, home2play uses TCP port `28842`.
 
-If you use a firewall, allow incoming UDP port `28842` for discovery and TCP port `28842` for pairing and sync.
+![Select the receiving device on the PC](screenshots/lan_step3_pc_connect.png)
+
+If your firewall blocks discovery, check incoming UDP port `28842`. For pairing and sync, check the TCP port shown on the receiving device. The default is `28842`.
 
 **Step 4. Compare the six digits on both screens.** The SteamOS device also shows the source IP of the request. If the digits match, click **The codes match** on both devices. If they differ, click **Cancel** on both. After both confirmations, each device appears in the other’s **Saved devices** list. Pairings from older releases need to be made again.
 
+| Receiving device | Connecting PC |
+|---|---|
+| ![Pairing code on the receiving device](screenshots/lan_step4_deck_confirm.png) | ![Matching code on the PC](screenshots/lan_step4_pc_confirm.png) |
+
 **Step 5. Select the SteamOS device under Saved devices and click Sync.** When the exchange ends, the review opens. Your installed games’ saves have not changed yet. Each game shows what will happen:
 
-- **↓ Receive from other device**: the other device has newer saves; they will be copied here.
-- **↑ Send from this device**: this device has the newer saves.
-- **⚠ Conflict**: both devices played since the last sync; you choose which to keep.
-- **✓ Up to date**: nothing to do.
+- **↓ Apply copy on this device** restores the copy from the sync folder to this device.
+- **↑ Copy to folder** saves this device’s progress in the sync folder.
+- **⚠ Conflict** means the versions differ. You can choose one or skip the game.
+- **✓ Copy ready in folder** means the local saves match the folder copy. Check the other device separately.
 
 ![Review window after the exchange](screenshots/lan_step5_pc_review.png)
 
-Click **Sync Now** to apply it. **Preview (Dry-Run)** shows the same plan without changing anything.
+Use **Preview (Dry-Run)** to inspect the plan without changing any files. Click **Sync Now** to apply it.
 
 **Step 6. Choose which save to keep in a conflict.** For each conflict, home2play asks which version to keep and shows the device, date and size of each. Pick one, or **Skip** to decide later. Before overwriting anything, home2play keeps a safety copy of the save that was here, so you can still go back with **Restore a copy…**.
 
 ![Choosing which save to keep](screenshots/lan_step6_pc_conflict.png)
 
-**Step 7. Done.** Every game shows **✓ Up to date**. Close the windows on both devices; the temporary connection closes with them. If the SteamOS device also received saves, its own review window opens when you close Sync on LAN there: check it and click **Sync Now**.
+**Step 7. Check the results.** Check the counts below the list. In this example, five games match their folder copies and no conflicts remain. Review any errors or skipped conflicts before closing the LAN sync windows. Closing them ends the temporary connection. If the SteamOS device also received saves, its review window opens when you close Sync on LAN there. Review the changes and click **Sync Now**.
 
-![Every game up to date](screenshots/lan_step7_pc_done.png)
+![Five copies ready in the local folder after the review](screenshots/lan_step7_pc_done.png)
 
 Reviewing received saves does not stop sharing. Close the LAN sync window when finished. If a paired device refuses the connection, open Save Sync there and check its saved address (use the Tailscale address when not on the same Wi-Fi).
 
@@ -104,7 +122,7 @@ Old shared revisions stay until you choose **Clean up old versions…** and conf
 
 On an ext4 card, the game files and prefixes can travel together. home2play uses portable IDs in the manifests and keeps a separate record of the last sync on each device. On an exFAT or NTFS card, game files can travel with the card and Wine prefixes stay on each device's internal disk. Use Save Sync to carry progress between those prefixes.
 
-If an older version opens a card with a newer manifest format, it can show the game and opens the manifest read-only.
+If an older version of home2play finds a newer manifest format on the card, it can still show the game. It opens the manifest in read-only mode.
 
 ## Import or export with Ludusavi
 

@@ -7,21 +7,17 @@
 
 **Your Windows games, at home on Linux.**
 
-A Windows game installer for Linux and SteamOS, powered by Proton.
+Use home2play to install and run Windows games on Linux and SteamOS with Proton. Start with a Windows installer, an extracted game folder or a game you already play through another launcher.
 
-Already have the Windows installer for a game? Start there. home2play helps you install and launch it on Linux, using the Proton setup that fits your system. Whether you're on a Linux desktop or on SteamOS, you follow the same straightforward flow. home2play takes care of the differences behind the scenes.
-
-home2play is a desktop app, made to be used full screen on the Linux desktop (on SteamOS, in Desktop Mode). Gaming Mode (Gamescope), Big Picture and similar are not supported; the games you install still play from Gaming Mode through Steam.
-
-home2play is built for games you already have an installer for. It isn't another storefront or a replacement for Proton — it's the tool that installs, organizes, and launches your Windows games on Linux.
+Open home2play full screen on your Linux desktop. On SteamOS, use Desktop Mode to manage your games. You can launch them from Steam in Gaming Mode, but the home2play window doesn’t support Gamescope, Big Picture or similar interfaces.
 
 [![Latest release](https://img.shields.io/github/v/release/murilogiatti/home2play?label=latest%20release)](https://github.com/murilogiatti/home2play/releases/latest)
 
 ## How it works
 
-1. **Choose your installer** — Pick an extracted game folder or a Windows installer (`.exe` or `.msi`) from your downloads, scan folders, or external drives.
-2. **Install with Proton** — home2play sets up an isolated Wine prefix, finds the main `.exe`, and configures Steam mode or Standalone mode.
-3. **Launch your game** — Play directly from the Library, your application menu, or Steam, then check **Saves** for available backups.
+1. Choose an extracted game folder or a Windows installer (`.exe` or `.msi`) from your downloads, scan folders or external drives.
+2. Check the main `.exe` that home2play suggests. It sets up a separate Wine prefix for the game and configures Steam or Standalone mode.
+3. Launch the game from the Library, your application menu or Steam. You’ll find available backups in **Saves**.
 
 ## Features
 
@@ -32,31 +28,39 @@ home2play is built for games you already have an installer for. It isn't another
 
 SteamOS offers Steam mode only. On desktop Linux with Steam installed, use **Configure** to switch eligible games between modes.
 
-### A real library
+### Find a game
 
 Browse your games in a sortable List view or a Steam-style Covers view, mark favorites (`★`), track playtime, and filter by `All`, `Steam`, `Standalone`, `External`, or `★ Favorites` (`Ctrl+F` to search).
 
 ### Supported installers
 
-Supports extracted game folders (extract `.zip`, `.rar` and `.7z` archives with your file manager first), GOG offline installers (via `innoextract`), FitGirl and DODI repacks, Inno Setup, NSIS, MSI, and InstallShield — automatically detecting the main `.exe`.
+If your game came in an archive, unpack the `.zip`, `.rar` or `.7z` archive in your file manager first. home2play also supports GOG offline installers (via `innoextract`), FitGirl and DODI repacks, Inno Setup, NSIS, MSI and InstallShield. It looks for the main `.exe` automatically.
 
 ### Adopt what you already have
 
-Bring existing games and prefixes from Heroic, Lutris, Bottles, Faugus, Hydra, UMU, Steam shortcuts, or loose folders into home2play without reinstalling. Try launching from **External** first. Adoption can move files and break the original launcher entry.
+Already playing through Heroic, Lutris, Bottles, Faugus or Hydra? Try **Library → External → Play** to launch the game through its original app. You can also adopt the game and its prefix without reinstalling. The wizard supports UMU, Steam shortcuts and loose folders too. Check which files will move before you confirm. Moving them can break the original shortcut.
 
-### Your saves, safe and in sync
+### Back up and sync your saves
 
-Keep home2play open for an optional snapshot after a successful monitored Standalone session. Open **Saves** to check for missed sessions. Before uninstalling, keep the backup option selected and check for saves in the game folder or elsewhere outside the prefix. Copy those separately. [Coverage and limits](docs/SAVE_SYNC.md). Keep saves in sync across devices via a local folder (Syncthing, rclone, rsync, SFTP), a shared microSD card, or directly over LAN / Tailscale with a 6-digit pairing code and TLS 1.3. Review conflicts before syncing. *Skip* is the default.
+If you enable after-play backups, leave home2play open while you play in Standalone mode. After a successful session, home2play can save a local copy. Open **Saves** to check the latest recorded session if you closed the window.
 
-### Maintenance, handled
+**Before uninstalling**, leave the backup option selected. Copy any saves in the game folder or elsewhere outside the Wine prefix separately. See [Coverage and limits](docs/SAVE_SYNC.md).
 
-Manages UMU-Proton, `umu-launcher` (`umu-run`), MangoHud, and OptiScaler, with cryptographically signed in-app updates. Run `home2play --doctor` (or `--doctor --share` to mask personal data) to check your OS, NTSync, FUSE, GPU, `bwrap` user namespaces, and Steam setup.
+To sync between devices, use a shared folder (Syncthing, rclone, rsync or SFTP), a shared microSD card, or a direct LAN or Tailscale connection with a 6-digit pairing code and TLS 1.3. Review conflicts before syncing. If you’re unsure which save to keep, leave *Skip* selected.
 
-### Safe by design
+### Updates and diagnostics
+
+home2play manages UMU-Proton, `umu-launcher` (`umu-run`), MangoHud and OptiScaler. The built-in updater checks digital signatures.
+
+Run `home2play --doctor` (or `--doctor --share` to mask personal data) to check your OS, NTSync, FUSE, GPU, `bwrap` user namespaces, and Steam setup.
+
+### Cleanup and recovery
 
 Review the selected files before cleanup or removal. Check the last 100 receipts under **Settings > Cleanup Candidates > History**. After an interruption, verify the installation and any recovery notices before retrying. Third-party patches can affect compatibility.
 
 ## Screenshots
+
+These screenshots use fictional games and devices. The LAN walkthrough runs two copies of home2play on one computer.
 
 | Library (List view) | Library (Covers view) |
 |---|---|
@@ -177,12 +181,22 @@ Released under the [MIT License](LICENSE).
 
 **home2play — Seus jogos de Windows, em casa no Linux.**
 
-O home2play é um app de desktop, feito para usar em tela cheia no desktop do Linux (no SteamOS, no Modo Desktop). O Modo Jogo (Gamescope), o Big Picture e similares não são suportados; os jogos instalados continuam rodando no Modo Jogo pela Steam.
+Com o home2play, você instala e roda jogos de Windows no Linux usando o Proton. Abra o aplicativo em tela cheia na área de trabalho. No SteamOS, gerencie os jogos no Modo Desktop e inicie as partidas pela Steam no Modo Jogo. A janela do home2play não oferece suporte ao Gamescope, ao Big Picture ou a interfaces semelhantes.
 
-O home2play instala, organiza e inicia seus jogos de Windows no Linux e no SteamOS usando Proton. Você escolhe uma pasta de jogo (extraia arquivos `.zip`, `.rar` e `.7z` antes pelo gerenciador de arquivos) ou um instalador Windows (GOG via `innoextract`, repacks FitGirl/DODI, Inno Setup, NSIS, MSI, InstallShield) e roda tudo no modo Steam (atalho não-Steam com o Proton, capa e overlay da Steam) ou no modo Autônomo (com `umu-run` e UMU-Proton, sem precisar da Steam), além de poder adotar jogos já instalados no Heroic, Lutris, Bottles, Faugus, Hydra, UMU, atalhos da Steam ou pastas avulsas.
+Se você já tem a pasta do jogo, selecione-a em **Instalar jogo**. Extraia arquivos `.zip`, `.rar` e `.7z` pelo gerenciador de arquivos antes de começar. Também dá para usar instaladores offline da GOG com `innoextract`, repacks FitGirl e DODI e instaladores Inno Setup, NSIS, MSI e InstallShield.
 
-Comece pela biblioteca de jogos externos para testar o jogo no launcher de origem. A adoção pode mover arquivos e invalidar o atalho original. Para jogar sem conexão, prepare o Proton e o UMU antes. Capas, atualizações e alguns jogos exigem rede.
+No modo Steam, o home2play cria um atalho de jogo externo com capa. A Steam fornece o Proton e o overlay. Esse é o único modo disponível no SteamOS. No Linux com modo Autônomo, você pode jogar sem a Steam usando `umu-run` e UMU-Proton.
 
-No SteamOS, use o modo Steam. No Linux com modo Autônomo, mantenha o app aberto para a cópia opcional após uma sessão monitorada concluída com sucesso. Abra **Saves** para conferir sessões pendentes. Antes de desinstalar, mantenha a opção de backup marcada e copie separadamente os saves na pasta do jogo ou fora do prefixo. Confira os [limites](docs/SAVE_SYNC.md) e revise os conflitos antes de sincronizar por pasta, microSD ou rede local/Tailscale. Após uma interrupção, confira os avisos de recuperação e o histórico de operações. Use `home2play --doctor --share` para gerar um diagnóstico.
+Já joga pelo Heroic, Lutris, Bottles, Faugus ou Hydra? Procure o jogo na biblioteca de jogos externos e tente abri-lo pelo launcher de origem. Se preferir que o home2play gerencie a instalação, use a opção de adoção. Ela também aceita prefixos do UMU, atalhos da Steam e pastas avulsas. Confira quais arquivos vão mudar de lugar. O atalho original pode parar de funcionar.
 
-Vindo do DeckInstall? Na primeira abertura, as pastas XDG e a biblioteca interna `~/DeckInstall` são movidas para `~/home2play` com link simbólico (bibliotecas em discos externos permanecem onde estão), os saves padrão passam para `~/home2play/saves` (com link em `~/Games/saves`) e as variáveis de ambiente passam a ser só `HOME2PLAY_*` (as antigas `DECKINSTALL_*` não são mais lidas).
+Para jogar offline, prepare o Proton e o UMU enquanto tiver conexão. Capas, atualizações e alguns jogos exigem acesso à internet.
+
+Se você ativou a cópia automática após jogar, deixe o home2play aberto durante a partida no modo Autônomo. Quando o jogo termina sem erros, o aplicativo pode guardar uma cópia local. Se você fechou a janela, abra **Saves** para conferir a última sessão registrada.
+
+**Antes de desinstalar**, mantenha a opção de backup marcada. Copie à parte os saves que ficam na pasta do jogo ou fora do prefixo. Confira os [limites](docs/SAVE_SYNC.md) e revise os conflitos antes de sincronizar por pasta, microSD, rede local ou Tailscale.
+
+Se uma operação for interrompida, consulte os avisos de recuperação e o histórico. Para gerar um diagnóstico, use `home2play --doctor --share`.
+
+**Se você usava o DeckInstall**, na primeira abertura o aplicativo renomeia as pastas XDG e deixa links simbólicos nos caminhos antigos. A biblioteca interna passa de `~/DeckInstall` para `~/home2play` no mesmo disco. As bibliotecas em discos externos ficam onde estão.
+
+O novo local padrão das cópias de saves é `~/home2play/saves`. Se essa pasta estiver vazia ou ainda não existir, o aplicativo move as cópias e deixa um link em `~/Games/saves`. Se você usa variáveis de ambiente, passe a usar `HOME2PLAY_*`. O aplicativo deixou de ler `DECKINSTALL_*`.

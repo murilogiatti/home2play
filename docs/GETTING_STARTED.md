@@ -1,6 +1,6 @@
 # Getting started
 
-This guide takes you from download to your first running game. It takes about five minutes, plus the time your game needs to copy or install.
+Allow about five minutes to set up home2play, plus the time it takes to copy or install your game.
 
 ## 1. Download and run the AppImage
 
@@ -22,20 +22,14 @@ You only need `chmod` once. After that you can double-click the AppImage in your
 
 ## 2. Steam mode or Standalone mode
 
-Each game runs in one of two modes:
+On SteamOS, use Steam mode. On a Linux PC without Steam, use Standalone mode. If you have Steam installed on a Linux desktop, you can choose either mode.
 
 | Mode | Use it for | How the game runs |
 |---|---|---|
 | Steam mode | SteamOS (where it's the only option), and desktop users who start games from Steam | home2play installs the game, links its Wine prefix (`compatdata`) and adds a Steam shortcut. Steam runs it with its own Proton and overlay. |
 | Standalone mode | Desktop Linux without Steam, or games you want to keep outside Steam | home2play runs the game itself with `umu-run` and UMU-Proton. You start it from the Library, the application menu or the desktop. |
 
-Which modes you see depends on your system:
-
-- SteamOS only offers Steam mode.
-- A PC without Steam only offers Standalone mode.
-- On desktop Linux with Steam installed, you get both.
-
-Not sure which to pick? If you play with a controller from the couch or want the Steam overlay, choose Steam mode. If you don't use Steam, choose Standalone mode. You can switch any game later: the **Runs with** row sits at the top of **Library > Configure**.
+Choose Steam mode if you want the Steam overlay or usually play from the couch with a controller. To change modes for a supported game, go to **Library > Configure** and look for **Runs with** at the top.
 
 ## 3. Install your first game
 
@@ -54,7 +48,7 @@ You can also drop an installer or a folder on the page; home2play opens the matc
 3. Choose where and how it runs. Pick the mode and the disk: your internal library (`~/home2play`) or a mounted microSD card or USB disk (`<disk>/home2play`). An existing `~/DeckInstall` library moves to `~/home2play` on first launch. Then click **Add to library**.
    - On `exFAT` or `NTFS` disks, game files go on the external disk and the Wine prefix stays on internal Linux storage.
    - From your second install on, home2play reuses your general preferences from last time (MangoHud and shader cache). It never copies one game's compatibility fixes or DLL overrides to another.
-   - If home2play already has a save snapshot or Ludusavi backup for the game, it asks whether to restore it. *No* is the default.
+   - If home2play can match a save snapshot or Ludusavi backup to your game, it may offer to restore it. *No* is the default.
 
 ![Step 3: where and how the game runs](screenshots/install_step3.png)
 
@@ -64,15 +58,15 @@ For more detail on each step and on supported installers, see [Installing and ad
 
 ## 4. Adopt games you already have
 
-If you installed games with Heroic, Lutris, Bottles, Faugus, Hydra, UMU, old Steam shortcuts, or just have loose folders, you can bring them into home2play:
+You can bring in games from Heroic, Lutris, Bottles, Faugus, Hydra or UMU. The wizard also accepts old Steam shortcuts and loose game folders.
 
-Try **Library → External → Play** first when the original launcher is available. Adoption can move the game and prefix, which can break the original entry. Review the destination and save locations before confirming. On exFAT or NTFS the managed prefix stays on Linux storage.
+If you still have the original launcher, try **Library → External → Play** first. You can play that way without moving anything.
 
 ![The Adopt games wizard](screenshots/adopt_games.png)
 
 1. Go to **Install game** and choose **It is already installed in another app**.
-2. Check the list of games it found and choose a destination library.
-3. Click **Adopt *N* game(s)**. home2play takes a save snapshot, writes a recovery journal and then moves the game and its prefix into your library. It does not make a copy. If a prefix is shared with other games or launchers, it stays where it is and only the saves are copied.
+2. Select a game and a destination library. Review where the game, its prefix and its saves will go. Moving files can break the original launcher entry. On exFAT or NTFS, the managed prefix stays on Linux storage.
+3. Click **Next** to review your choices, then **Adopt *N* game(s)**. With a valid prefix, home2play checks for saves to back up before moving files. It records the operation in a recovery journal. Shared or protected prefixes stay in place. For those prefixes, home2play copies only the saves.
 
 ## 5. A quick tour of the four tabs
 
@@ -84,7 +78,7 @@ Try **Library → External → Play** first when the original launcher is availa
 - The **List** and **Covers** buttons at the top right switch between the sortable list and Steam-style covers.
 - **Play** and **Stop** work like Steam. Closing home2play never stops a running game.
 - **Configure** opens with the game’s **Runs with** and **Executable** at the top. Below them you can change Proton, shader cache, OptiScaler, Winetricks and helper `.exe` tools. **View Last Execution Log…** is there too.
-- **Move to another disk…** sends a game, with its prefix and cache, to a microSD or USB library whenever you like.
+- **Move to another disk…** moves a game to a microSD or USB library. The prefix and cache can move with it if the destination supports Linux permissions.
 
 More in [Library and bulk actions](LIBRARY.md).
 
@@ -94,7 +88,9 @@ Installs new games and adopts existing ones, as described above.
 
 ### Saves
 
-home2play keeps save snapshots on its own, before risky actions and after you play. To sync saves with another PC (SteamOS included), the quickest way is **Sync on LAN…**:
+To keep a local backup, select your game in **Saves** and click **Keep a copy now**. For automatic backups after a successful Standalone session, enable after-play copies and leave home2play open while you play.
+
+To sync with another PC or a SteamOS device, close the game on both devices and use **Sync on LAN…**.
 
 1. Open **Saves > Sync on LAN…** on both devices. Both must run the same version of home2play.
 2. On the receiving device, pairing mode opens automatically when you have no saved devices; otherwise click **Enable pairing mode**. Note the address shown under **This device**.

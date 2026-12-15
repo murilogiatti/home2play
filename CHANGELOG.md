@@ -2,15 +2,15 @@
 
 ## 0.58.0
 
-- With the window open, a successful monitored Standalone session can now trigger an optional save snapshot without opening Saves. The worker checks for active prefixes and a completed run log. Refreshing Saves still checks for missed sessions. No automatic sync is triggered.
-- Library refreshes that arrive together share one size scan. Size measurements pause during monitored launches and games.
+- If you enable after-play backups and leave home2play open, it can now save a local copy when a Standalone game exits successfully. It checks the run log and whether any process still uses the prefix. Refresh **Saves** to check the latest recorded session. Sync still requires your confirmation.
+- When you refresh the Library several times in quick succession, home2play measures folder sizes once. It pauses these checks while a monitored game starts or runs.
 - Automatic Steam artwork searches show errors in the status bar. Manual searches still report them in a dialog.
 - The guides explain how to try an external game before adopting it, including games detected from Faugus Launcher.
 
 ## 0.57.1
 
-- Verify the paths and contents of local save ZIPs before reuse and before publishing a new copy. If verification fails during a requested uninstall backup, removal stops. Suspect copies are kept for manual recovery.
-- Give each managed installation its own snapshot history and retention. External games use their title and prefix path. Older copies remain on disk and ambiguous histories stay separate in Saves.
+- home2play checks the paths and contents of each local save ZIP before reusing it or keeping a new copy. If you request a backup during uninstall and verification fails, the uninstall stops. The suspect ZIP stays on disk for manual recovery.
+- Each managed installation now keeps its own backup history and applies its own retention limit, even when two games share a name. For external games, home2play uses the title and prefix path. Older backups stay on disk. **Saves** lists them separately if several installations could match.
 
 ## 0.57.0
 

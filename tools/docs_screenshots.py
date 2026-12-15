@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from functools import partial
 from pathlib import Path
 
 faulthandler.register(signal.SIGUSR1, all_threads=True)
@@ -254,6 +255,11 @@ def patch_world(home: Path, device: str) -> None:
     lan_sync.list_network_interfaces = lambda: [  # type: ignore[assignment]
         lan_sync.NetworkInterface(None, ip, None, None, False) for ip in DEVICES[device]["ips"]
     ]
+    # Both demo devices live here. Keep the pairing server off the physical network.
+    from home2play.ui_dialogs import lan_sync_dialog
+
+    lan_sync_dialog.list_network_interfaces = lan_sync.list_network_interfaces
+    lan_sync_dialog.LanSyncServer = partial(lan_sync.LanSyncServer, bind_host="127.0.0.1")  # type: ignore[misc, assignment]
 
     import shutil
 
@@ -357,7 +363,8 @@ def grab(widget, out: Path) -> None:  # type: ignore[no-untyped-def]
     changed = _tidy_paths(widget)
     pump(0.3)
     out.parent.mkdir(parents=True, exist_ok=True)
-    widget.grab().save(str(out))
+    if not widget.grab().save(str(out)):
+        raise OSError(f"Could not save {out.name}")
     for put_back in changed:  # the app reads some of these fields back
         put_back()
     print("saved", out, flush=True)
@@ -614,7 +621,8 @@ def shoot_lan_host(out: Path) -> None:
     from home2play.i18n import tr
     from home2play.ui_dialogs import lan_sync_dialog
 
-    # The Deck listens on the real default port, so its address reads as users see it.
+    # An ephemeral port keeps simultaneous runs and any real sharing window independent.
+    lan_sync_dialog.DEFAULT_PORT = 0
     lan_sync_dialog.DISCOVERY_PORT = 0
     lan_sync_dialog.discover_peers = lambda **_kwargs: []  # type: ignore[assignment]
     _non_blocking_dialogs()
@@ -692,18 +700,20 @@ def _review_and_sync(dlg, out: Path, done: dict) -> None:  # type: ignore[no-unt
         print("message box:", finished["msg"], flush=True)
         return QMessageBox.StandardButton.Ok
 
-    QMessageBox.information = _note  # type: ignore[method-assign]
-    QMessageBox.warning = _note  # type: ignore[method-assign]
-    QMessageBox.critical = _note  # type: ignore[method-assign]
-    _button(dlg, tr("save_sync.btn_sync_now")).click()
-    from PySide6.QtWidgets import QLabel
+    from unittest.mock import patch
 
-    try:
+    from home2play.ui_cards import PlainMessageBox
+
+    with (
+        patch.object(PlainMessageBox, "information", _note),
+        patch.object(PlainMessageBox, "warning", _note),
+        patch.object(PlainMessageBox, "critical", _note),
+    ):
+        _button(dlg, tr("save_sync.btn_sync_now")).click()
         wait_for(lambda: bool(finished["msg"]), 90, "sync finished")
-    except TimeoutError:
-        shown = [lb.text()[:80] for lb in dlg.findChildren(QLabel) if lb.text() and lb.isVisible()]
-        print("labels:", shown, flush=True)
-        raise
+    if conflicts["n"] != 2 or finished["msg"] != tr("save_sync.done", pushed=0, pulled=3):
+        print("Unexpected sync result", finished, flush=True)
+        os._exit(1)
     pump(4.0)
     grab(dlg, out / "lan_step7_pc_done.png")
     done["ok"] = True
@@ -724,11 +734,9 @@ def shoot_lan_client(out: Path) -> None:
     from home2play.i18n import tr
     from home2play.ui_dialogs import lan_sync_dialog
 
-    # The two screenshot processes share a network namespace: the PC listens on a free port but
-    # shows the address it would have on its own machine (the default port, left out).
+    # Include the host's actual port when selecting the fictional address.
     lan_sync_dialog.DEFAULT_PORT = 0
     lan_sync_dialog.DISCOVERY_PORT = 0
-    lan_sync_dialog.format_address = lambda host, _port: host  # type: ignore[assignment]
 
     # The Deck "lives" at 192.168.0.31 in the screenshots; really it listens on 127.0.0.1.
     real_conn = http.client.HTTPSConnection
@@ -806,6 +814,18 @@ def run_child(role: str, home: Path, out: Path) -> None:
         shoot_lan_client(out)
 
 
+def verify_pc_saves(home: Path) -> None:
+    """A completion dialog can also report a failure. Check both slots against the selected device."""
+    for game in SAVES["pc"].keys() | SAVES["deck"].keys():
+        source = "deck" if game in SAVES["deck"] else "pc"
+        rng = random.Random(f"{game}/{DEVICES[source]['name']} (later)")
+        for slot in (1, 2):
+            expected = rng.randbytes(rng.randint(600_000, 3_500_000))
+            matches = list(home.glob(f"**/drive_c/users/steamuser/Documents/My Games/{game}/slot{slot}.sav"))
+            if len(matches) != 1 or matches[0].read_bytes() != expected:
+                raise RuntimeError(f"Unexpected save after sync for {game}, slot {slot} ({len(matches)} files)")
+
+
 def main() -> int:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else REPO / "docs" / "screenshots"
     out = out.resolve()
@@ -830,10 +850,16 @@ def main() -> int:
         env = {**os.environ, "SHOTS_SYNC_DIR": str(sync_dir)}
         host = subprocess.Popen([*me, "lan-host:deck", str(homes["deck"])], env=env)
         client = subprocess.Popen([*me, "lan-client:pc", str(homes["pc"])], env=env)
-        rc = client.wait(timeout=600) or host.wait(timeout=60)
-        if rc:
-            host.kill()
-            return rc
+        try:
+            rc = client.wait(timeout=600) or host.wait(timeout=60)
+            if rc:
+                return rc
+        finally:
+            for child in (host, client):
+                if child.poll() is None:
+                    child.kill()
+                child.wait()
+        verify_pc_saves(homes["pc"])
     return 0
 
 
