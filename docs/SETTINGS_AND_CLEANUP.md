@@ -6,9 +6,18 @@
 
 ## Updates and components
 
-1. Click **Check now** to compare your installed versions with GitHub Releases. home2play checks components in parallel, caches results and waits at least 60 seconds between checks. If GitHub is unavailable or rate-limited, it can show cached versions. Use **Release notes** to see what changed.
-2. Select the updates you want, then click **Update selected (N)**. home2play updates the runtimes first and the AppImage last. From 0.48.0, it requires a signed `release.json` (`release.json.sig`) verified by home2play itself (no `ssh-keygen` needed), checks the version, architecture and SHA-256 before replacing the AppImage, and shows a summary. App update downloads show progress and can be canceled.
-3. Confirm the restart in the summary. If you choose not to restart, the row shows *downloaded: restart home2play to use it*, and **Update selected** only offers the restart again, without downloading it a second time.
+1. Open **Settings → Updates** and click **Check now**.
+2. Select the updates you want and click **Update selected (N)**. The number tells you how many updates you picked.
+3. If you updated home2play, confirm the restart when prompted. You can restart later without downloading the update again.
+
+<details>
+<summary>How home2play checks and installs updates</summary>
+
+home2play checks GitHub for new versions and waits at least 60 seconds between checks. If GitHub is unavailable or limits requests, you may see the last known versions. Click **Release notes** to see what changed.
+
+home2play updates components first and its own AppImage last. Since version 0.48.0, it verifies the signature on `release.json` and checks the version, architecture and SHA-256 checksum before replacing the AppImage. You can cancel the download.
+
+</details>
 
 Enable **Check once a day when home2play opens** to look for updates in the background. A successful check starts a 24-hour interval. When updates are available, the app shows a badge and a **See updates** banner. Downloads start when you choose to update. Untick the option or set `HOME2PLAY_NO_UPDATE_CHECK=1` to disable automatic checks.
 

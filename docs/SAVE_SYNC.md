@@ -2,7 +2,14 @@
 
 In **Saves**, select a game and click **Keep a copy now** to back up your progress. To go back to an earlier save, choose **Restore a copy…**. home2play backs up your current saves before restoring a snapshot. To take your saves to another Linux device, sync them or export them in Ludusavi format.
 
+Want to continue a game on another device? If both devices are on the same Wi-Fi, jump to [pairing the devices](#option-a-direct-sync-over-a-local-network-or-vpn). A local backup stays on this device until you transfer it.
+
+<details>
+<summary>Where to find your backups, including older save folders</summary>
+
 The default location for save copies is `~/home2play/saves`. When upgrading, home2play moves the old `~/Games/saves` folder if the new folder is missing or empty, then leaves a symbolic link for older backups and settings that reference the old path. If both folders already contain data, home2play keeps both and uses the new one. If the move fails, home2play keeps using the old folder for that session. The folder-sync default is `~/home2play/saves/sync`. Custom sync folders stay as configured.
+
+</details>
 
 ## Automatic snapshots
 
@@ -44,15 +51,22 @@ Both devices need the same version of home2play. Close your games first. In this
 
 ![Open Sync on LAN in the Saves tab](screenshots/lan_step1_open.png)
 
-**Step 2. Open pairing mode on the SteamOS device.** Pairing mode opens automatically when there are no saved devices; if you already have paired devices, click **Enable pairing mode**. Pairing mode stays open for up to two minutes. During pairing, home2play looks for nearby devices on the local network (UDP port `28842`). It also checks online Tailscale peers when both devices have the `tailscale` command installed.
+**Step 2. Check the SteamOS device.** If you see **Disable pairing mode**, the device is ready. Otherwise click **Enable pairing mode**. You have two minutes to start pairing.
 
-![The receiving device in pairing mode](screenshots/lan_step2_deck_code.png)
+![The SteamOS device showing one local address under This device](screenshots/lan_step2_deck_code.png)
 
-**Step 3. On the PC, select the SteamOS device under Devices in pairing mode and click Pair device.** The list refreshes automatically while idle. If the SteamOS device does not appear, enter one of the addresses it shows or its hostname. If you omit the port, home2play uses TCP port `28842`.
+**Step 3. On the PC, select the SteamOS device under Devices in pairing mode and click Pair device.**
 
-![Select the receiving device on the PC](screenshots/lan_step3_pc_connect.png)
+If the list is empty, copy the full address from **This device** on the SteamOS screen into **Other device’s IP or hostname** on the PC. Include the colon and the number after it. Use the address on your own screen. If you see more than one, choose the one for the network both devices share.
 
-If your firewall blocks discovery, check incoming UDP port `28842`. For pairing and sync, check the TCP port shown on the receiving device. The default is `28842`.
+![The PC with the SteamOS device selected](screenshots/lan_step3_pc_connect.png)
+
+<details>
+<summary>Network details if pairing fails</summary>
+
+Local discovery uses UDP port `28842`. home2play also checks online Tailscale peers when both devices have the `tailscale` command installed. Pairing and sync use the TCP port shown on the receiving device. If you leave out the port, home2play uses `28842`.
+
+</details>
 
 **Step 4. Compare the six digits on both screens.** The SteamOS device also shows the source IP of the request. If the digits match, click **The codes match** on both devices. If they differ, click **Cancel** on both. After both confirmations, each device appears in the other’s **Saved devices** list. Pairings from older releases need to be made again.
 

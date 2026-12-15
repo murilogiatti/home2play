@@ -40,8 +40,8 @@ GAMES = [
 PROTON = "UMU-Proton-11.0-2e"
 STEAM_UID = "10000001"
 DEVICES = {
-    "pc": {"name": "Living-room PC", "ips": ["192.168.0.20", "100.64.12.20"]},
-    "deck": {"name": "SteamOS", "ips": ["192.168.0.31", "100.64.12.31"]},
+    "pc": {"name": "Living-room PC", "ip": "192.168.0.20"},
+    "deck": {"name": "SteamOS", "ip": "192.168.0.31"},
 }
 
 
@@ -253,7 +253,7 @@ def patch_world(home: Path, device: str) -> None:
     save_sync_repo.device_label = lambda: name  # type: ignore[assignment]
     socket.gethostname = lambda: name  # type: ignore[assignment]
     lan_sync.list_network_interfaces = lambda: [  # type: ignore[assignment]
-        lan_sync.NetworkInterface(None, ip, None, None, False) for ip in DEVICES[device]["ips"]
+        lan_sync.NetworkInterface(None, DEVICES[device]["ip"], None, None, False)
     ]
     # Both demo devices live here. Keep the pairing server off the physical network.
     from home2play.ui_dialogs import lan_sync_dialog
@@ -635,7 +635,7 @@ def shoot_lan_host(out: Path) -> None:
     def address() -> str:
         for label in dlg.findChildren(QLabel):
             for line in label.text().splitlines():
-                if line.split(":")[0] == "192.168.0.31":
+                if line.split(":")[0] == DEVICES["deck"]["ip"]:
                     return line
         return ""
 
@@ -654,6 +654,10 @@ def shoot_lan_host(out: Path) -> None:
     _set_flag("host", {"address": address()})
     accept_text = tr("lan_sync.pair_accept")
     wait_for(lambda: _button(dlg, accept_text) is not None, 90, "host SAS")
+    # Show the fictional PC as the source of the loopback pairing request.
+    for label in dlg.findChildren(QLabel):
+        if label.text() == tr("lan_sync.pair_source", ip="127.0.0.1"):
+            label.setText(tr("lan_sync.pair_source", ip=DEVICES["pc"]["ip"]))
     grab(dlg, out / "lan_step4_deck_confirm.png")
     _set_flag("host_sas")
     _wait_flag("client_sas")

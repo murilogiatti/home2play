@@ -1,6 +1,19 @@
 # Troubleshooting
 
-## Run `--doctor` first
+## Where to start
+
+- **The AppImage won’t open.** Right-click it, open **Properties → Permissions** and make sure it can run as a program. If the message mentions FUSE, [try these steps](#the-appimage-fails-with-a-fuse-error).
+- **A game won’t open.** [Check the game’s launch log](#a-game-fails-to-start-or-closes-right-away).
+- **The other device doesn’t appear.** [Check the pairing window and network](#direct-save-sync-cannot-connect).
+
+To get a system report, open **Settings → System → Copy diagnostics**. Paste it into a text editor and review it before sharing.
+
+<a id="run---doctor-first"></a>
+
+<details>
+<summary>Get the report from a terminal if home2play won’t open</summary>
+
+Open a terminal in the folder containing the AppImage. Keep only one home2play version in that folder when using these commands.
 
 Run this command to check your OS, NTSync, FUSE, GPU, `bwrap` user namespaces, Steam installs, runtimes, libraries and helper tools.
 
@@ -8,7 +21,7 @@ Run this command to check your OS, NTSync, FUSE, GPU, `bwrap` user namespaces, S
 ./home2play-*-x86_64.AppImage --doctor
 ```
 
-Add `--share` before posting the report in a GitHub issue. It masks your home folder, username, hostname, drive labels and Steam account names. In the app, use **Settings > System > Copy diagnostics**.
+Add `--share` before posting the report in a GitHub issue. It masks your home folder, username, hostname, drive labels and Steam account names.
 
 ```bash
 ./home2play-*-x86_64.AppImage --doctor --share
@@ -17,6 +30,8 @@ Add `--share` before posting the report in a GitHub issue. It masks your home fo
 The command returns `0` when the checks pass, `1` for warnings and `2` for failures.
 
 Under `system / ntsync`, `active` means you can read and write `/dev/ntsync`. If you see `available` or `no_access`, check **Settings > System** for **Enable NTSync**.
+
+</details>
 
 ## The AppImage fails with a FUSE error
 
