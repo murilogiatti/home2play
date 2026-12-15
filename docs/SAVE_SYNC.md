@@ -28,17 +28,23 @@ If Steam is running when you restore Steam Cloud saves, home2play offers to clos
 
 ## Sync saves between devices
 
-Use direct sync when two devices can reach each other on a local network or through Tailscale. A shared folder works well when devices are online at different times and a file sync tool can deliver changes later. Close the game before syncing so its save files are ready to copy. If a game is open on this device or the other device, home2play warns you first (*No* is the default).
+Use direct sync when two devices can reach each other on a local network or through a VPN. A shared folder works well when devices are online at different times and a file sync tool can deliver changes later. Close the game before syncing so its save files are ready to copy. If a game is open on this device or the other device, home2play warns you first (*No* is the default).
 
-### Option A. Direct LAN or Tailscale sync (step by step)
+<a id="option-a-direct-lan-or-tailscale-sync-step-by-step"></a>
 
-Both devices need the same version of home2play and a connection over the local network or Tailscale. Close your games first. In this example, a **SteamOS** device syncs with a PC named **Living-room PC**. The same steps work for two PCs. The screenshots use fictional devices on one computer. Use the addresses, ports and pairing code shown on your own screens. You can start **Sync** on either device. Each device shares a copy of its current saves so you can review the changes before applying them.
+### Option A. Direct sync over a local network or VPN
+
+At home, connect both devices to the same network by Wi-Fi or Ethernet. You can skip the VPN.
+
+If the devices are on different networks, use a VPN that lets them reach each other by IP. Examples include Tailscale, ZeroTier, WireGuard and [Cloudflare Mesh](https://developers.cloudflare.com/mesh/). A VPN that only routes internet traffic won’t connect your devices. If the other device doesn’t appear in step 3, enter its VPN IP from your VPN app.
+
+Both devices need the same version of home2play. Close your games first. In this example, a **SteamOS** device syncs with a PC named **Living-room PC**. The same steps work for two PCs. The screenshots use fictional devices on one computer. Use the addresses, ports and pairing code shown on your own screens. You can start **Sync** on either device. Each device shares a copy of its current saves so you can review the changes before applying them.
 
 **Step 1. Open Sync on LAN on both devices.** Go to the **Saves** tab and click **Sync on LAN…**. Do this on the SteamOS device *and* on the PC, and leave both windows open until the end.
 
 ![Open Sync on LAN in the Saves tab](screenshots/lan_step1_open.png)
 
-**Step 2. Open pairing mode on the SteamOS device.** Pairing mode opens automatically when there are no saved devices; if you already have paired devices, click **Enable pairing mode**. Pairing mode stays open for up to two minutes. Automatic UDP discovery (port `28842`) only responds while pairing mode is open, on the same local network and for online peers on Tailscale when both devices have the `tailscale` command installed.
+**Step 2. Open pairing mode on the SteamOS device.** Pairing mode opens automatically when there are no saved devices; if you already have paired devices, click **Enable pairing mode**. Pairing mode stays open for up to two minutes. During pairing, home2play looks for nearby devices on the local network (UDP port `28842`). It also checks online Tailscale peers when both devices have the `tailscale` command installed.
 
 ![The receiving device in pairing mode](screenshots/lan_step2_deck_code.png)
 
@@ -73,9 +79,9 @@ Use **Preview (Dry-Run)** to inspect the plan without changing any files. Click 
 
 ![Five copies ready in the local folder after the review](screenshots/lan_step7_pc_done.png)
 
-Reviewing received saves does not stop sharing. Close the LAN sync window when finished. If a paired device refuses the connection, open Save Sync there and check its saved address (use the Tailscale address when not on the same Wi-Fi).
+Reviewing received saves does not stop sharing. Close the LAN sync window when finished. If a paired device refuses the connection, open Save Sync there and check its saved address (use its VPN IP when connecting over a VPN).
 
-To sync a third device, repeat with one pair at a time. LAN sync supports the same 2 GiB save limit as shared folder sync using streaming transfers; if one game fails, the remaining games continue and the failure is shown per game. Use **Edit address** if an IP changes, or **Forget device** to remove a pairing. For connection problems, see [LAN or Tailscale Save Sync cannot connect](TROUBLESHOOTING.md#lan-or-tailscale-save-sync-cannot-connect).
+To sync a third device, repeat with one pair at a time. LAN sync supports the same 2 GiB save limit as shared folder sync using streaming transfers; if one game fails, the remaining games continue and the failure is shown per game. Use **Edit address** if an IP changes, or **Forget device** to remove a pairing. For connection problems, see [Direct save sync cannot connect](TROUBLESHOOTING.md#direct-save-sync-cannot-connect).
 
 <details>
 <summary>How it stays safe</summary>
@@ -98,7 +104,7 @@ home2play reads and writes a folder it can access on each device. Syncthing can 
 
 **Copy ready in folder** means the local saves match the copy in the folder. The source column identifies who wrote the copy, not who received or applied it. If you only saved locally, the other device may still need to receive the folder and apply the copy.
 
-Use **Saves → View network backups…** to open the local copy of the LAN/Tailscale save folder without connecting. **Backup stored** means the folder has a save for a game that does not have a matching local installation. It remains a backup and is not applied until the game can be matched locally.
+Use **Saves → View network backups…** to open the local copy of the network save folder without connecting. **Backup stored** means the folder has a save for a game that does not have a matching local installation. It remains a backup and is not applied until the game can be matched locally.
 
 If a folder you used before is unavailable or loses its marker, check the mount or wait for the marker to arrive. home2play leaves the missing sync folder alone.
 

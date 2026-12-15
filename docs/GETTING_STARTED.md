@@ -2,23 +2,21 @@
 
 Allow about five minutes to set up home2play, plus the time it takes to copy or install your game.
 
-## 1. Download and run the AppImage
+## On Steam Deck, switch to **Desktop Mode** first.
 
-1. Download the latest `home2play-<version>-x86_64.AppImage` from [GitHub Releases](https://github.com/murilogiatti/home2play/releases).
-2. Open a terminal in the download folder, make the file executable and start it:
+1. Open the [latest release](https://github.com/murilogiatti/home2play/releases/latest) and download the file ending in `.AppImage` under **Assets**.
+2. Open **Downloads** in your file manager. Right-click the file and choose **Properties → Permissions**. Turn on **Allow executing file as program** or **Is executable**. The wording depends on your desktop.
+3. Close Properties and double-click the file. If asked, choose **Run** or **Execute**.
 
-```bash
-chmod +x home2play-*-x86_64.AppImage
-./home2play-*-x86_64.AppImage
-```
+Want a shortcut in your applications menu? Open the file with **Gear Lever** or another AppImage manager and choose the option to add it to the menu.
 
-You only need `chmod` once. After that you can double-click the AppImage in your file manager. home2play updates itself from the **Updates** card in **Settings**, so you don't have to download new versions by hand.
+For future updates, open **Settings → Updates** in home2play.
 
 > home2play is a desktop app: open it on the Linux desktop (on SteamOS, in Desktop Mode) and use it full screen. Gaming Mode (Gamescope), Big Picture and similar are not supported. The games you install still play from Gaming Mode through Steam.
 >
 > On SteamOS, put the AppImage in `~/Applications/`. Steam shortcut changes made while Steam is running wait in a queue until you close Steam.
 >
-> If the AppImage complains about `fuse` or `fusermount`, try `./home2play-*-x86_64.AppImage --appimage-extract-and-run` with only one release in the folder. See the FUSE section in [Troubleshooting](TROUBLESHOOTING.md).
+> If the AppImage complains about `fuse` or `fusermount`, see [Troubleshooting](TROUBLESHOOTING.md#the-appimage-fails-with-a-fuse-error).
 
 ## 2. Steam mode or Standalone mode
 
@@ -94,11 +92,11 @@ To sync with another PC or a SteamOS device, close the game on both devices and 
 
 1. Open **Saves > Sync on LAN…** on both devices. Both must run the same version of home2play.
 2. On the receiving device, pairing mode opens automatically when you have no saved devices; otherwise click **Enable pairing mode**. Note the address shown under **This device**.
-3. On the other device, enter that address and click **Pair device**.
+3. On the other device, enter that address (or the receiving device’s VPN IP if you’re on different networks) and click **Pair device**.
 4. Compare the six digits on both screens. Click **The codes match** on both if they match, or **Cancel** if they differ.
 5. Select the device under **Saved devices** and click **Sync**. Review the plan and click **Sync Now**. In a conflict, pick which device's save to keep.
 
-There's an illustrated [step-by-step guide](SAVE_SYNC.md#option-a-direct-lan-or-tailscale-sync-step-by-step).
+There's an illustrated [step-by-step guide](SAVE_SYNC.md#option-a-direct-sync-over-a-local-network-or-vpn).
 
 The connection is encrypted with TLS 1.3 and needs no extra software. If you'd rather sync through Syncthing, rclone, rsync or SFTP, use **Sync with a folder…**. More in [Save sync and backups](SAVE_SYNC.md).
 
