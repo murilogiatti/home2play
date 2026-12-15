@@ -434,3 +434,51 @@ def test_uninstall_snapshot_icon_errors_covered_and_steam_restore_status(tmp_pat
         res2 = uninstall.execute_uninstall(plan2, {uninstall.SHORTCUTS, uninstall.STEAM})
     assert uninstall.STEAM in res2.skipped and uninstall.STEAM not in res2.removed
     assert backup.is_dir()
+
+
+@pytest.mark.parametrize("damage", ["none", "truncated", "different", "wrong-path"])
+def test_uninstall_leaves_restorable_save_even_if_previous_zip_changed(tmp_path: Path, damage: str) -> None:
+    import zipfile
+
+    from home2play import save_sync
+
+    game = _install(tmp_path)
+    old = save_sync.auto_snapshot(game.prefix_dir, game.name, "manual", game_dir=game.game_dir, manual=True, keep=1)
+    assert old is not None
+    with zipfile.ZipFile(old) as archive:
+        slot, = archive.namelist()
+    if damage == "truncated":
+        old.write_bytes(b"truncated")
+    elif damage != "none":
+        with zipfile.ZipFile(old, "w") as archive:
+            archive.writestr(slot if damage == "different" else slot + ".other", b"x" * 1000 if damage == "different" else b"s" * 1000)
+    previous = old.read_bytes()
+    plan = un.plan_uninstall(game)
+    result = un.execute_uninstall(plan, {item.id for item in plan.items if item.checked})
+    assert not result.errors and not game.prefix_dir.exists()
+    assert result.snapshot and (result.snapshot == old) == (damage == "none")
+    assert old.read_bytes() == previous
+    dest = tmp_path / "restored"
+    (dest / "drive_c").mkdir(parents=True)
+    count, _ = save_sync.restore_snapshot_safely(result.snapshot, dest, game.name)
+    assert count == 1 and next(dest.rglob("slot1.sav")).read_bytes() == b"s" * 1000
+
+
+def test_new_snapshot_verification_failure_aborts_removal(tmp_path: Path, monkeypatch) -> None:
+    from home2play import save_sync
+
+    game = _install(tmp_path)
+    plan = un.plan_uninstall(game)
+    monkeypatch.setattr(save_sync, "_snapshot_matches", lambda *_: False)
+    result = un.execute_uninstall(plan, {item.id for item in plan.items if item.checked})
+    assert result.errors and not result.removed
+    assert game.exe_path.exists() and next(game.prefix_dir.rglob("slot1.sav")).read_bytes() == b"s" * 1000
+
+
+def test_managed_history_survives_rename(tmp_path: Path) -> None:
+    from home2play import save_sync
+
+    game = _install(tmp_path)
+    first = save_sync.auto_snapshot(game.prefix_dir, game.name, "manual", game_dir=game.game_dir)
+    again = save_sync.auto_snapshot(game.prefix_dir, "New title", "manual", game_dir=game.game_dir)
+    assert first is not None and first == again and first.parent.name.startswith("managed~")

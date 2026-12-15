@@ -8,7 +8,9 @@ The default location for save copies is `~/home2play/saves`. When upgrading, hom
 
 ![home2play Saves tab](screenshots/saves.png)
 
-home2play can take a save snapshot before operations such as uninstalling, adopting or moving a game. With after-play snapshots enabled, refreshing **Saves** after a recorded game session can also create a copy. Unchanged saves reuse the previous snapshot. To make a copy yourself, select a game and click **Keep a copy now**. Use **Restore a copy…** to return to an earlier save. home2play backs up existing saves before restoring a snapshot.
+home2play can take a save snapshot before operations such as uninstalling, adopting or moving a game. With after-play snapshots enabled, refreshing **Saves** after a recorded game session can also create a copy. Unchanged saves reuse the previous snapshot only after its contents are verified. A requested uninstall backup that fails verification stops removal. If no supported files are detected, there is no copy and removal can proceed. Check the locations below first.
+
+Managed installations use the manifest ID for new save copies. External histories use the title and prefix path, so moving an external prefix can start a new history. Older copies remain in place. When several installations could own a legacy copy, review it separately in Saves. A failed verification can leave a suspect ZIP on disk for manual recovery, excluded from rotation and restore choices. To make a copy yourself, select a game and click **Keep a copy now**. Use **Restore a copy…** to return to an earlier save. home2play backs up existing saves before restoring a snapshot.
 
 Under **Automatic copies**, **Snapshots kept per game** defaults to 3 and accepts 1 to 50. home2play counts the newest regular snapshots in `~/home2play/saves/snapshots` for each game. Lowering the limit can remove older regular copies immediately. Ludusavi imports and safety copies made before a restore, import or sync pull are kept outside this limit.
 

@@ -718,7 +718,7 @@ class SaveSyncTests(unittest.TestCase):
                 # Ensure distinct mtimes for deterministic rotation order.
                 os.utime(snap, (1000 + idx, 1000 + idx))
 
-            game_snap_dir = snaps / "test-game"
+            game_snap_dir = created[0].parent
             remaining = sorted(game_snap_dir.glob("*.zip"))
             self.assertEqual(len(remaining), 3)
             self.assertEqual(set(remaining), set(created[-3:]))

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.57.1
+
+- Verify the paths and contents of local save ZIPs before reuse and before publishing a new copy. If verification fails during a requested uninstall backup, removal stops. Suspect copies are kept for manual recovery.
+- Give each managed installation its own snapshot history and retention. External games use their title and prefix path. Older copies remain on disk and ambiguous histories stay separate in Saves.
+
 ## 0.57.0
 
 - Library covers and initials share a smaller cache. It shrinks when a game starts, the grid is hidden or memory pressure persists. Large covers can decode at thumbnail size, and switching views cancels queued work.

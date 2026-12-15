@@ -18,7 +18,7 @@ You only need `chmod` once. After that you can double-click the AppImage in your
 >
 > On SteamOS, put the AppImage in `~/Applications/`. Steam shortcut changes made while Steam is running wait in a queue until you close Steam.
 >
-> If the AppImage complains about `fuse` or `fusermount`, see the FUSE section in [Troubleshooting](TROUBLESHOOTING.md).
+> If the AppImage complains about `fuse` or `fusermount`, try `./home2play-*-x86_64.AppImage --appimage-extract-and-run` with only one release in the folder. See the FUSE section in [Troubleshooting](TROUBLESHOOTING.md).
 
 ## 2. Steam mode or Standalone mode
 

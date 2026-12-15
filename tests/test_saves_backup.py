@@ -50,7 +50,7 @@ def test_auto_snapshot_dedups_unchanged_saves_and_keeps_newest(tmp_path: Path) -
     first = save_sync.auto_snapshot(prefix, "My Game", "proton-change", keep=2, dest_root=snaps)
     again = save_sync.auto_snapshot(prefix, "My Game", "optiscaler", keep=2, dest_root=snaps)
     assert first is not None and again == first
-    game_dir = save_sync.snapshot_dir_for("My Game", snaps)
+    game_dir = save_sync.snapshot_dir_for("My Game", snaps, prefix_dir=prefix)
     assert _zips(game_dir) == [first]
 
     os.utime(first, (1000, 1000))  # distinct mtimes: rotation keeps the newest by mtime
@@ -714,7 +714,7 @@ def test_a36_concurrent_snapshot_and_index_updates_create_distinct_zips(tmp_path
     valid = [r for r in results if r is not None]
     assert len(valid) == 4
     assert len({r.name for r in valid}) == 4
-    snap_dir = save_sync.snapshot_dir_for("RaceGame", snaps)
+    snap_dir = save_sync.snapshot_dir_for("RaceGame", snaps, prefix_dir=pfx)
     idx_data = json.loads((snap_dir / ".index.json").read_text(encoding="utf-8"))
     assert len(idx_data.get("steamcloud_appids", {})) == 4
 
@@ -867,3 +867,22 @@ def test_snapshot_after_play_reads_the_exit_line_of_both_log_formats(tmp_path: P
     log.parent.mkdir()
     log.write_text(f"== {app}: starting My Game\n== {app}: exit code 0 at now\n")
     assert save_sync.snapshot_after_play(prefix, "My Game", log, dest_root=tmp_path / "snaps") is not None
+
+
+@pytest.mark.parametrize("appids", [(1, 2), (1, 1), (None, None)])
+def test_local_history_isolated_by_installation(tmp_path: Path, appids, monkeypatch) -> None:
+    root = tmp_path / "snapshots"
+    monkeypatch.setattr(save_sync, "snapshots_dir", lambda: root)
+    monkeypatch.setattr(save_sync, "default_saves_dir", lambda: tmp_path)
+    targets = []
+    copies = []
+    for n, appid in enumerate(appids):
+        prefix, _ = _prefix(tmp_path / str(n), str(n).encode())
+        targets.append(ssd.SaveTarget("Twin", prefix, None, appid, None))
+        copies.append(save_sync.auto_snapshot(prefix, "Twin", "manual", steam_appid=appid, keep=1))
+    save_sync.prune_all_snapshots(1, saves_dir=tmp_path)
+    assert copies[0].exists() and copies[1].exists()
+    rows = ssd.build_save_rows(targets, save_sync.list_save_archives(tmp_path))
+    assert [row.snapshots for row in rows] == [1, 1]
+    for n, row in enumerate(rows):
+        assert [entry.path for entry in ssd._snapshots_of(row.slug)] == [copies[n]]

@@ -49,6 +49,7 @@ from ..save_sync import (
     SyncGameTarget,
     SyncPlanItem,
     SyncRemoteChangedError,
+    _game_slug_hashed,
     _resolve_wine_root,
     _slugify,
     archive_has_steamcloud,
@@ -185,6 +186,8 @@ class SaveRow(NamedTuple):
     last_mtime: float
     size_bytes: int
     origin_hint: str = ""
+    legacy: tuple[str, ...] = ()
+    ambiguous: bool = False
 
 
 def snapshot_keep(settings: QSettings) -> int:
@@ -219,6 +222,8 @@ def collect_save_targets(win: MainWindow) -> list[SaveTarget]:
         )
     if win.paths is not None:
         for entry in win._steam_shortcuts:
+            if entry.appid_u32 in getattr(win, "_library_steam_games", {}):
+                continue
             compat = win.paths.compatdata_dir / str(entry.appid_u32)
             pfx = compat / "pfx" if (compat / "pfx").is_dir() else compat
             raw_dir = entry.start_dir.strip().strip('"')
@@ -229,22 +234,13 @@ def collect_save_targets(win: MainWindow) -> list[SaveTarget]:
         if ext.prefix_dir is not None and ext.runner != "linux":
             targets.append(SaveTarget(ext.name, ext.prefix_dir, ext.game_dir, None, None, ext.source))
     targets.extend(win._external_save_targets)
-    seen_by_slug: dict[str, list[tuple[Path | None, int | None]]] = {}
+    seen: set[tuple[str, Path | None]] = set()
     unique: list[SaveTarget] = []
     for t in targets:
-        slug = _slugify(t.name)
-        pfx_key = _resolved_prefix_key(t.prefix_dir)
-        prior = seen_by_slug.get(slug, [])
-        is_dup = any(
-            (pfx_key is None or prev_pfx is None)
-            or pfx_key == prev_pfx
-            or (t.steam_appid is not None and t.steam_appid == prev_appid)
-            for prev_pfx, prev_appid in prior
-        )
-        if is_dup:
-            continue
-        seen_by_slug.setdefault(slug, []).append((pfx_key, t.steam_appid))
-        unique.append(t)
+        key = (_game_slug_hashed(t.name), _resolved_prefix_key(t.prefix_dir) or t.prefix_dir)
+        if key not in seen:
+            seen.add(key)
+            unique.append(t)
     return unique
 
 
@@ -275,10 +271,25 @@ def build_save_rows(targets: list[SaveTarget], archives: list[SaveArchiveEntry])
         return ""
 
     rows: list[SaveRow] = []
+    owners: dict[str, int] = {}
     for t in targets:
-        slug = _slugify(t.name)
-        c, m, z = stats.pop(slug, [0, 0.0, 0])
-        rows.append(SaveRow(slug, t.name, t, int(c), m, int(z), _hint(slug, orphan=False)))
+        for key in {_slugify(t.name), _game_slug_hashed(t.name)}:
+            owners[key] = owners.get(key, 0) + 1
+    for t in targets:
+        current = snapshot_dir_for(t.name, prefix_dir=t.prefix_dir, game_dir=t.game_dir).name
+        aliases = (_game_slug_hashed(t.name), _slugify(t.name))
+        # Leave ambiguous legacy backups visible as unlinked, never guess their owner.
+        keys = [current] if current in stats else []
+        keys.extend(k for k in dict.fromkeys(aliases) if owners[k] == 1 and k in stats)
+        slug = keys[0] if keys else (_slugify(t.name) if owners[aliases[1]] == 1 else current)
+        totals = [stats.pop(k) for k in keys]
+        count = sum(int(v[0]) for v in totals)
+        latest = max((v[1] for v in totals), default=0.0)
+        size = sum(int(v[2]) for v in totals)
+        hint = max(keys, key=lambda k: latest_snap_name.get(k, (0.0, ""))[0], default=slug)
+        rows.append(SaveRow(
+            slug, t.name, t, count, latest, size, _hint(hint, orphan=False), tuple(keys[1:]), owners[aliases[1]] > 1,
+        ))
     for slug, (c, m, z) in sorted(stats.items()):
         rows.append(SaveRow(slug, snapshot_display_name(slug), None, int(c), m, int(z), _hint(slug, orphan=True)))
     return rows
@@ -322,7 +333,7 @@ def _scan_sync_origins(sync_roots: list[Path], local_device: str) -> dict[str, s
 
 def _format_save_origin(row: SaveRow, sync_origins: dict[str, str], local_device: str) -> tuple[str, str]:
     """Return (display_label, tooltip) for the Saves table Origin column."""
-    sync_dev = sync_origins.get(row.slug, "")
+    sync_dev = "" if row.ambiguous else sync_origins.get(row.slug, sync_origins.get(_slugify(row.name), ""))
     launcher = source_label(row.target.source) if row.target is not None else ""
     parts: list[str] = []
     if launcher:
@@ -348,10 +359,10 @@ def _format_save_origin(row: SaveRow, sync_origins: dict[str, str], local_device
     return "-", tip
 
 
-def _snapshots_of(slug: str) -> list[SaveArchiveEntry]:
+def _snapshots_of(slug: str, legacy: tuple[str, ...] = ()) -> list[SaveArchiveEntry]:
     return [
         a for a in list_save_archives()
-        if a.game_slug == slug and a.kind in ("save_snapshot", "state_snapshot")
+        if a.game_slug in (slug, *legacy) and a.kind in ("save_snapshot", "state_snapshot")
     ]
 
 
@@ -729,7 +740,7 @@ def _snapshot_now(win: MainWindow) -> None:
     if row is None or row.target is None or win._steam_busy:
         return
     t, keep = row.target, snapshot_keep(win.settings)
-    before = {a.path for a in _snapshots_of(row.slug)}
+    before = {a.path for a in _snapshots_of(row.slug, row.legacy)}
 
     def _ok(res: object) -> None:
         if not isinstance(res, Path):
@@ -755,7 +766,7 @@ def _restore_selected(win: MainWindow) -> None:
     if row is None or row.target is None or win._steam_busy:
         return
     t = row.target
-    snaps = _snapshots_of(row.slug)
+    snaps = _snapshots_of(row.slug, row.legacy)
     if not snaps:
         return
     kinds = {"save_snapshot": tr("saves.type_save_snapshot"), "state_snapshot": tr("saves.type_state_snapshot")}
@@ -895,6 +906,8 @@ def _open_folder(win: MainWindow) -> None:
     if row is None:
         return
     folder = snapshot_dir_for(row.name).parent / row.slug
+    if row.target is not None and not row.snapshots:
+        folder = snapshot_dir_for(row.name, prefix_dir=row.target.prefix_dir, game_dir=row.target.game_dir)
     folder.mkdir(parents=True, exist_ok=True)
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
@@ -1074,6 +1087,8 @@ def offer_existing_saves(win: MainWindow, game: StandaloneGame) -> None:
     parent = _dialog_parent(win)
     target = SaveTarget(game.name, game.prefix_dir, game.game_dir, game.steam_appid, game_log_dir(game) / "run.log")
     snaps = existing_snapshots_for(game.name, list_save_archives())
+    if len({a.game_slug for a in snaps}) > 1:
+        return  # Multiple independent histories. Never suggest one based on modification time alone.
     if snaps:
         newest = snaps[0]
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(newest.mtime))

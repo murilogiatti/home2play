@@ -351,9 +351,12 @@ def execute_uninstall(
                     game_dir=game.game_dir,
                     steam_appid=game.steam_appid or aid,
                 )
-            result.removed.append(SAVES)
+            if result.snapshot is None:
+                result.skipped.append(SAVES)
+            else:
+                result.removed.append(SAVES)
         except Exception as exc:
-            # Saves may live in either the prefix or the game's own directory.
+            # Abort before changing any selected files.
             logging.warning("Save snapshot failed before uninstalling %s: %s", game.name, exc)
             result.errors.append(f"{SAVES}: {exc}")
             return result

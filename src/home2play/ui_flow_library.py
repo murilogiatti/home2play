@@ -251,8 +251,6 @@ class LibraryFlow:
         self._standalone_games = standalone_games
         self._external_games = external_games
         self._update_remove_existing_state()
-        if self.stack.currentIndex() == PAGE_SAVES:  # otherwise it is rebuilt when the page opens
-            refresh_saves_page(cast("MainWindow", self), after_play=False, scan_sources=True)
         labels = (
             runner_labels
             if runner_labels is not None
@@ -269,6 +267,8 @@ class LibraryFlow:
             primary = primary_owned_shortcuts(entries, owned)
             repairs = None
         self._library_steam_games = {entry.appid_u32: owned[entry.appid_u32] for entry in primary.values()}
+        if self.stack.currentIndex() == PAGE_SAVES:  # otherwise it is rebuilt when the page opens
+            refresh_saves_page(cast("MainWindow", self), after_play=False, scan_sources=True)
         standalone_dirs = {os.path.normpath(str(g.game_dir)) for g in standalone_games}
         self._queue_shortcut_repairs(
             entries, standalone_games, repairs=repairs if self.paths is paths_snapshot else None,

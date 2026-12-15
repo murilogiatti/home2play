@@ -11,6 +11,7 @@ import stat
 import tempfile
 import time
 import zipfile
+import zlib
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
@@ -454,21 +455,24 @@ _PROTECTED_SNAPSHOT_RE = re.compile(
 )
 
 
-def _rotate_snapshots(snap_dir: Path, max_keep: int) -> int:
+def _rotate_snapshots(snap_dir: Path, max_keep: int, *, newest: Path | None = None) -> int:
     """Keep at most max_keep newest normal .zip snapshots in snap_dir (safety/imports preserved)."""
     if max_keep <= 0:
         return 0
     if snap_dir.is_symlink() or not snap_dir.is_dir():
         return 0
+    rejected = _read_snapshot_index(snap_dir).get("rejected", [])
     zips: list[tuple[float, str, Path]] = []
     for path in snap_dir.glob("*.zip"):
+        if isinstance(rejected, list) and path.name in rejected:
+            continue
         if path.is_symlink() or not path.is_file() or _PROTECTED_SNAPSHOT_RE.search(path.name):
             continue
         try:
             zips.append((path.stat().st_mtime, path.name, path))
         except OSError:
             continue
-    zips.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    zips.sort(key=lambda item: (item[2] == newest, item[0], item[1]), reverse=True)
     removed = 0
     for _, _, old_zip in zips[max_keep:]:
         try:
@@ -644,6 +648,8 @@ def _manifest_keep_overrides() -> dict[str, int]:
         for sg in list_standalone_games():
             pol = parse_game_save_policy(sg.meta.get("saves"))
             if pol.snapshot_mode == "keep" and pol.snapshot_keep is not None:
+                folder = snapshot_dir_for(sg.name, prefix_dir=sg.prefix_dir, game_dir=sg.game_dir)
+                overrides[folder.name] = pol.snapshot_keep
                 overrides[_game_slug_hashed(sg.name)] = pol.snapshot_keep
                 overrides[_slugify(sg.name)] = pol.snapshot_keep
     except Exception:
@@ -668,7 +674,7 @@ def prune_all_snapshots(
         index = _read_snapshot_index(folder)
         game_name = str(index.get("name") or "").strip()
         keep = manifest_keeps.get(folder.name)
-        if keep is None and game_name:
+        if keep is None and game_name and "~" not in folder.name:
             keep = manifest_keeps.get(_game_slug_hashed(game_name))
         if keep is None:
             pol = get_game_save_policy(game_name=game_name or folder.name)
@@ -742,6 +748,31 @@ def _check_save_entries_limits(entries: list[tuple[str, Path, Path]]) -> None:
     check_save_limits(items)
 
 
+def _snapshot_matches(path: Path, expected: str, count: int) -> bool:
+    """Re-read every archived byte, including CRCs, under the restore limits. Never trust the index alone."""
+    digest = hashlib.sha256()
+    try:
+        with os.fdopen(open_regular_fd(path), "rb") as stream:
+            before = file_identity(os.fstat(stream.fileno()))
+            with repo._open_revision_zip(stream) as zf:
+                entries = _validate_open_zip(zf)
+                if len(entries) != count:
+                    return False
+                for info in entries:
+                    parsed = _parse_sync_zip_entry(info.filename)
+                    _, sep, name = info.filename.partition("/")
+                    if (not sep or parsed is None or "/".join((parsed[0], *parsed[1])) != name
+                            or stat.S_ISLNK(info.external_attr >> 16) or info.is_dir()):
+                        return False
+                    digest.update(f"{name}\0{info.file_size}\0".encode())
+                    with zf.open(info) as src:
+                        while chunk := src.read(65536):
+                            digest.update(chunk)
+            return digest.hexdigest() == expected and before == file_identity(path.lstat())
+    except (OSError, ValueError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error):
+        return False
+
+
 def _write_saves_zip_atomic(
     prefix_dir: Path,
     target_zip: Path | None,
@@ -761,7 +792,6 @@ def _write_saves_zip_atomic(
     _check_save_entries_limits(entries)
     written = 0
     total_bytes = 0
-    has_content = False
     digest = hashlib.sha256()
     if target_zip is not None:
         fd, tmp_name = tempfile.mkstemp(prefix=f".{target_zip.stem}-", suffix=".zip.tmp", dir=target_zip.parent)
@@ -799,9 +829,7 @@ def _write_saves_zip_atomic(
                                 limit=_format_limit_bytes(_RESTORE_MAX_TOTAL_BYTES),
                             )
                         )
-                    if size:
-                        digest.update(f"{name}\0{size}\0".encode())
-                        has_content = True
+                    digest.update(f"{name}\0{size}\0".encode())
                     copied = 0
                     with (zf.open(f"{key_prefix}/{name}", "w", force_zip64=needs_zip64(size))
                           if zf is not None else nullcontext(None)) as dest:
@@ -818,8 +846,10 @@ def _write_saves_zip_atomic(
                     written += 1
                     seen.add(name)
         if written and tmp_zip is not None and target_zip is not None:
+            if not _snapshot_matches(tmp_zip, digest.hexdigest(), written):
+                raise OSError(f"Could not verify save snapshot: {target_zip.name}")
             os.replace(tmp_zip, target_zip)
-        return written, digest.hexdigest() if has_content else ""
+        return written, digest.hexdigest() if written else ""
     finally:
         if tmp_zip is not None:
             tmp_zip.unlink(missing_ok=True)
@@ -849,9 +879,25 @@ def _reserve_snapshot_zip(snap_dir: Path, stem_prefix: str) -> Path:
         return cand
 
 
-def snapshot_dir_for(game_name: str, dest_root: Path | None = None) -> Path:
+def snapshot_dir_for(
+    game_name: str, dest_root: Path | None = None, *, prefix_dir: Path | None = None,
+    game_dir: Path | None = None,
+) -> Path:
     """The folder holding a game's save snapshots."""
     root = dest_root or snapshots_dir()
+    if prefix_dir is not None:
+        # A title (even with the same Steam AppID) can have independent installations.
+        if game_dir is not None:
+            from .manifest import find_manifest, read_manifest_fields
+
+            manifest = find_manifest(game_dir)
+            fields = read_manifest_fields(manifest) if manifest is not None else None
+            if fields and fields.get("uid") and fields.get("prefix_dir") == prefix_dir:
+                # A managed move preserves the installation ID even when its prefix changes disks.
+                uid = hashlib.sha256(fields["uid"].encode()).hexdigest()[:32]
+                return root / f"managed~{uid}"
+        identity = os.fsencode(_resolve_wine_root(prefix_dir).resolve())
+        return root / f"{_game_slug_hashed(game_name)}~{hashlib.sha256(identity).hexdigest()[:20]}"
     _, path = _resolve_game_slug_dir(root, game_name, meta_file=_SNAPSHOT_INDEX, name_key="name")
     return path
 
@@ -975,14 +1021,14 @@ def snapshot_prefix_saves(
 
     With dedup, a matching content hash reuses the newest snapshot.
     """
-    snap_dir = snapshot_dir_for(game_name, dest_root)
+    snap_dir = snapshot_dir_for(game_name, dest_root, prefix_dir=prefix_dir, game_dir=game_dir)
+    if snap_dir.is_symlink():
+        raise OSError(f"Unsafe snapshot folder: {snap_dir}")
     with _snapshot_dir_lock(snap_dir):
         if not prefix_dir.is_dir() and not extra_dirs and not (game_dir and game_dir.is_dir()):
             return None
+        index = _read_snapshot_index(snap_dir)
         if dedup:
-            # Compare first, write only when something changed (no rewrite of an unchanged
-            # snapshot on a microSD card or a slow disk).
-            index = _read_snapshot_index(snap_dir)
             last_zip = snap_dir / Path(str(index.get("zip") or "")).name
             if last_zip.suffix == ".zip" and last_zip.is_file() and not last_zip.is_symlink() and index.get("digest"):
                 count, pre_digest = _write_saves_zip_atomic(
@@ -990,7 +1036,15 @@ def snapshot_prefix_saves(
                     game_dir=game_dir, steam_appid=steam_appid, extra_dirs=extra_dirs,
                 )
                 if count and pre_digest == index.get("digest"):
-                    return last_zip
+                    if _snapshot_matches(last_zip, pre_digest, count):
+                        if index.get("name") != game_name:
+                            index["name"] = game_name
+                            _write_snapshot_index(snap_dir, index)
+                        return last_zip
+                    # Keep suspect files for manual recovery, outside normal retention and restore choices.
+                    rejected = index.get("rejected")
+                    index["rejected"] = [*(rejected if isinstance(rejected, list) else []), last_zip.name]
+                    logging.warning("Previous save snapshot failed verification: %s", last_zip)
         safe_reason = _slugify(reason, fallback="op")
         stamp = time.strftime("%Y%m%d-%H%M%S")
         target_zip = _reserve_snapshot_zip(snap_dir, f"{stamp}-{safe_reason}")
@@ -1005,25 +1059,18 @@ def snapshot_prefix_saves(
         except BaseException:
             target_zip.unlink(missing_ok=True)
             raise
-        if dedup:
-            index = _read_snapshot_index(snap_dir)
-            last_zip = snap_dir / Path(str(index.get("zip") or "")).name
-            if (
-                index.get("digest") == digest
-                and last_zip.suffix == ".zip"
-                and last_zip.is_file()
-                and not last_zip.is_symlink()
-            ):
-                target_zip.unlink()
-                return last_zip
         if steam_appid is not None and any(name == "steamcloud" for name, _ in extra_dirs or ()):
-            remember_steamcloud_appid(snap_dir, target_zip.name, str(steam_appid))
-        index = _read_snapshot_index(snap_dir)
+            cloud = index.get("steamcloud_appids")
+            known = cloud if isinstance(cloud, dict) else {}
+            index["steamcloud_appids"] = {
+                **{k: v for k, v in known.items() if Path(k).name == k and (snap_dir / k).is_file()},
+                target_zip.name: str(steam_appid),
+            }
         if dedup:
             index.update(digest=digest, zip=target_zip.name)
         index["name"] = game_name
-        _write_snapshot_index(snap_dir, index)
-        _rotate_snapshots(snap_dir, max_keep)
+        atomic_write_bytes(snap_dir / _SNAPSHOT_INDEX, json.dumps(index, sort_keys=True).encode("utf-8"))
+        _rotate_snapshots(snap_dir, max_keep, newest=target_zip)
         return target_zip
 
 
@@ -1097,7 +1144,9 @@ def snapshot_after_play(
         played = run_log.stat().st_mtime
     except OSError:
         return None
-    snap_dir = snapshot_dir_for(game_name, dest_root)
+    snap_dir = snapshot_dir_for(game_name, dest_root, prefix_dir=prefix_dir, game_dir=game_dir)
+    if snap_dir.is_symlink():
+        raise OSError(f"Unsafe snapshot folder: {snap_dir}")
     with _snapshot_dir_lock(snap_dir):
         seen = _read_snapshot_index(snap_dir).get("played")
         if isinstance(seen, (int, float)) and played <= float(seen):
@@ -2835,8 +2884,11 @@ def list_save_archives(
         if gdir.is_symlink() or not gdir.is_dir():
             continue
         slug = gdir.name
+        rejected = _read_snapshot_index(gdir).get("rejected", [])
         try:
             for child in gdir.iterdir():
+                if isinstance(rejected, list) and child.name in rejected:
+                    continue
                 if child.is_symlink():
                     continue
                 if child.is_file():

@@ -132,7 +132,7 @@ def test_snapshot_keep_n_retention_and_prune(tmp_path: Path) -> None:
         assert res is not None
         time.sleep(0.01)
 
-    snap_dir = save_sync.snapshot_dir_for(game.name, snap_root)
+    snap_dir = save_sync.snapshot_dir_for(game.name, snap_root, prefix_dir=game.prefix_dir, game_dir=game.game_dir)
     zips = sorted(snap_dir.glob("*.zip"))
     assert len(zips) == 2
 
@@ -150,7 +150,7 @@ def test_snapshot_keep_n_retention_and_prune(tmp_path: Path) -> None:
     )
     removed = save_sync.prune_all_snapshots(5, saves_dir=tmp_path)
     assert removed == 2
-    assert len(list(save_sync.snapshot_dir_for(other_name, snap_root).glob("*.zip"))) == 1
+    assert len(list(save_sync.snapshot_dir_for(other_name, snap_root, prefix_dir=other_pfx).glob("*.zip"))) == 1
 
 
 def test_sync_excluded_folder_and_reinclude(tmp_path: Path) -> None:
