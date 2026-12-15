@@ -691,10 +691,19 @@ def _format_limit_bytes(num_bytes: int) -> str:
         return f"{num_bytes / (1024 ** 3):.2f} GiB"
     if num_bytes >= 1024 ** 2:
         mib = num_bytes / (1024 ** 2)
-        return f"{int(mib)} MiB" if num_bytes % (1024 ** 2) == 0 else f"{mib:.1f} MiB"
+        return f"{mib:.1f}".removesuffix(".0") + " MiB"
     if num_bytes >= 1024:
         return f"{num_bytes / 1024:.1f} KiB"
     return f"{num_bytes} B"
+
+
+def _format_excess_size(size: int, limit: int) -> str:
+    """Show the exact excess when rounding would hide why the backup was refused."""
+    actual = _format_limit_bytes(size)
+    maximum = _format_limit_bytes(limit)
+    if size > limit and actual == maximum:
+        return f"{maximum} + {size - limit} B"
+    return actual
 
 
 def check_save_limits(
@@ -714,7 +723,7 @@ def check_save_limits(
                 tr(
                     "saves.file_too_large",
                     name=name,
-                    size=_format_limit_bytes(size),
+                    size=_format_excess_size(size, _RESTORE_MAX_FILE_BYTES),
                     limit=_format_limit_bytes(_RESTORE_MAX_FILE_BYTES),
                 )
             )
@@ -723,7 +732,7 @@ def check_save_limits(
         raise error_cls(
             tr(
                 "saves.total_too_large",
-                size=_format_limit_bytes(total),
+                size=_format_excess_size(total, _RESTORE_MAX_TOTAL_BYTES),
                 limit=_format_limit_bytes(_RESTORE_MAX_TOTAL_BYTES),
             )
         )
@@ -817,7 +826,7 @@ def _write_saves_zip_atomic(
                             tr(
                                 "saves.file_too_large",
                                 name=src_file.name,
-                                size=_format_limit_bytes(size),
+                                size=_format_excess_size(size, _RESTORE_MAX_FILE_BYTES),
                                 limit=_format_limit_bytes(_RESTORE_MAX_FILE_BYTES),
                             )
                         )
@@ -825,7 +834,7 @@ def _write_saves_zip_atomic(
                         raise RuntimeError(
                             tr(
                                 "saves.total_too_large",
-                                size=_format_limit_bytes(total_bytes + size),
+                                size=_format_excess_size(total_bytes + size, _RESTORE_MAX_TOTAL_BYTES),
                                 limit=_format_limit_bytes(_RESTORE_MAX_TOTAL_BYTES),
                             )
                         )
@@ -1957,7 +1966,7 @@ def _write_save_entries(
                 tr(
                     "saves.file_too_large",
                     name=src_file.name,
-                    size=_format_limit_bytes(fsize),
+                    size=_format_excess_size(fsize, _RESTORE_MAX_FILE_BYTES),
                     limit=_format_limit_bytes(_RESTORE_MAX_FILE_BYTES),
                 )
             )
@@ -1966,7 +1975,7 @@ def _write_save_entries(
             raise RuntimeError(
                 tr(
                     "saves.total_too_large",
-                    size=_format_limit_bytes(total_uncompressed + fsize),
+                    size=_format_excess_size(total_uncompressed + fsize, _RESTORE_MAX_TOTAL_BYTES),
                     limit=_format_limit_bytes(_RESTORE_MAX_TOTAL_BYTES),
                 )
             )
@@ -1980,7 +1989,7 @@ def _write_save_entries(
                         tr(
                             "saves.file_too_large",
                             name=src_file.name,
-                            size=_format_limit_bytes(file_bytes),
+                            size=_format_excess_size(file_bytes, _RESTORE_MAX_FILE_BYTES),
                             limit=_format_limit_bytes(_RESTORE_MAX_FILE_BYTES),
                         )
                     )
@@ -1988,7 +1997,7 @@ def _write_save_entries(
                     raise RuntimeError(
                         tr(
                             "saves.total_too_large",
-                            size=_format_limit_bytes(total_uncompressed + file_bytes),
+                            size=_format_excess_size(total_uncompressed + file_bytes, _RESTORE_MAX_TOTAL_BYTES),
                             limit=_format_limit_bytes(_RESTORE_MAX_TOTAL_BYTES),
                         )
                     )

@@ -994,3 +994,17 @@ def test_library_defers_size_reads_and_background_art_is_non_modal(tmp_path: Pat
     finally:
         win.close()
         app.processEvents()
+
+
+@pytest.mark.parametrize("files", [1, 4])
+def test_save_limit_message_distinguishes_one_byte_overflow(files: int) -> None:
+    limit = 512 * 1024**2
+    items = [(f"slot{i}.sav", limit) for i in range(files)]
+    save_sync.check_save_limits(items)
+    if files == 1:
+        items[0] = ("slot0.sav", limit + 1)
+    else:
+        items.append(("extra.sav", 1))
+    with pytest.raises(RuntimeError) as exc:
+        save_sync.check_save_limits(items)
+    assert "+ 1 B" in str(exc.value)

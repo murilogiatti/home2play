@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.58.1
+
+- If a save exceeds a backup limit by so little that both sizes round to the same number, home2play now shows the extra bytes. The limits remain 512 MiB per file and 2 GiB per backup before compression.
+- The updated guides show how to reuse an existing installation, check which saves are backed up and review conflicts before syncing.
+
 ## 0.58.0
 
 - If you enable after-play backups and leave home2play open, it can now save a local copy when a Standalone game exits successfully. It checks the run log and whether any process still uses the prefix. Refresh **Saves** to check the latest recorded session. Sync still requires your confirmation.
