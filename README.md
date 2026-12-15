@@ -15,7 +15,7 @@ The app is available in **English** and **Brazilian Portuguese**. Change the lan
 
 [![Latest release](https://img.shields.io/github/v/release/murilogiatti/home2play?label=latest%20release)](https://github.com/murilogiatti/home2play/releases/latest)
 
-[Download home2play](https://github.com/murilogiatti/home2play/releases/latest) · [Open the AppImage](#download-and-open-the-appimage) · [Install your first game](docs/GETTING_STARTED.md#3-install-your-first-game)
+[Download home2play](https://github.com/murilogiatti/home2play/releases/latest) · [Watch the videos](#video-guides) · [Open the AppImage](#download-and-open-the-appimage) · [Install your first game](docs/GETTING_STARTED.md#3-install-your-first-game)
 
 <a id="install-and-download-appimage"></a>
 
@@ -36,6 +36,18 @@ If you see a [FUSE error](docs/TROUBLESHOOTING.md#the-appimage-fails-with-a-fuse
 1. Open **Install game** and choose your Windows installer (`.exe` or `.msi`) or the folder where you unpacked the game.
 2. Check that the suggested `.exe` starts the game. Choose where to store it and click **Add to library**.
 3. Open **Library**, select the game and click **Play**. You’ll find available backups in **Saves**.
+
+## Video guides
+
+### Add a game to your library (30 seconds)
+
+https://github.com/user-attachments/assets/fdbd58a5-a49d-4641-bfbe-02f949763784
+
+### Sync saves and review conflicts (35 seconds)
+
+https://github.com/user-attachments/assets/c34f5ad4-c71c-4d13-a043-9f6c9ff416ea
+
+Both videos use fictional games. The sync demo pairs two profiles on one computer.
 
 ## Features
 
