@@ -1186,3 +1186,36 @@ def test_zip_limits_before_open(tmp_path: Path, size: int, count: int) -> None:
             repo.read_revision(path)
         with pytest.raises(zipfile.BadZipFile):
             save_sync.archive_has_steamcloud(path)
+
+
+@pytest.mark.parametrize("cloud", [False, True])
+def test_running_steam_only_blocks_actual_cloud_restore(tmp_path: Path, cloud: bool) -> None:
+    src, dest, sync = tmp_path / "src", tmp_path / "dest", tmp_path / "sync"
+    _save(src, b"new")
+    _save(dest, b"old")
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    if cloud:
+        (remote / "slot.sav").write_bytes(b"cloud")
+    assert push_game_saves(GAME, src, sync, extra_dirs=(("steamcloud", remote),)) is not None
+    extra = (("steamcloud", tmp_path / "local"),)
+    item = plan_sync_all([save_sync.SyncGameTarget(GAME, dest, extra_dirs=extra)], sync)[0]
+    assert ssd._pull_targets_cloud(item, "") is cloud
+    check = Mock(return_value=True)
+
+    def pull() -> None:
+        pull_game_saves(GAME, dest, sync, extra_dirs=extra, steam_running=check, snapshots_root=tmp_path / "snaps")
+
+    if cloud:
+        with pytest.raises(RuntimeError, match=ssd.tr("saves.steam_running")[:10]):
+            pull()
+        check.assert_called_once()
+        assert (dest / REL).read_bytes() == b"old"
+        assert not (tmp_path / "local/slot.sav").exists()
+        check.return_value = False
+        pull()
+        assert (tmp_path / "local/slot.sav").read_bytes() == b"cloud"
+    else:
+        pull()
+        check.assert_not_called()
+    assert (dest / REL).read_bytes() == b"new"

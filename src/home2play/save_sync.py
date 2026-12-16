@@ -972,8 +972,8 @@ def snapshot_steamcloud_appid(snapshot_zip: Path) -> str | None:
 
 def archive_has_steamcloud(archive_path: Path) -> bool:
     """True when a snapshot zip holds Steam cloud ("steamcloud") files."""
-    with repo._open_revision_zip(archive_path) as zf:
-        for info in zf.infolist()[:_RESTORE_MAX_ENTRIES]:
+    with os.fdopen(open_regular_fd(archive_path), "rb") as source, repo._open_revision_zip(source) as zf:
+        for info in zf.infolist():
             parsed = None if info.is_dir() else _parse_sync_zip_entry(info.filename)
             if parsed is not None and parsed[0] == "steamcloud":
                 return True
@@ -2063,6 +2063,7 @@ def pull_game_saves(
     max_keep: int = SNAPSHOT_KEEP_DEFAULT,
     extra_dirs: ExtraDirs | None = None,
     rev_id: str = "",
+    steam_running: Callable[[], bool] | None = None,
     expected_heads: set[str] | frozenset[str] | None = None,
     skipped: list[str] | None = None,
 ) -> tuple[int, Path | None]:
@@ -2116,6 +2117,14 @@ def pull_game_saves(
             ) from exc
         try:
             _validate_restore_archive(copy, game_name=game_name, steam_appid=steam_appid)
+            # Recheck the verified private copy: the shared file can change after the preview.
+            if (
+                steam_running is not None
+                and any(name == "steamcloud" for name, _ in extra_dirs or ())
+                and archive_has_steamcloud(copy)
+                and steam_running()
+            ):
+                raise RuntimeError(tr("saves.steam_running"))
             snap_path = snapshot_prefix_saves(
                 prefix_dir,
                 game_name,

@@ -48,3 +48,17 @@ def test_remove_shortcut_worker_restarts_before_done(tmp_path: Path) -> None:
     assert worker.restart_failed is True
     assert steam_vdf.load_shortcuts(paths.shortcuts_vdf) == []
     assert appid
+
+
+def test_extracted_appimage_keeps_nested_launcher_off_fuse(tmp_path: Path, monkeypatch) -> None:
+    from home2play.fsutil import clean_child_env
+
+    monkeypatch.setenv("APPIMAGE", str(tmp_path / "home2play.AppImage"))
+    monkeypatch.delenv("APPIMAGE_EXTRACT_AND_RUN", raising=False)
+    monkeypatch.setenv("APPDIR", "/tmp/.mount_home2play")
+    assert "APPIMAGE_EXTRACT_AND_RUN" not in ui_workers_library._standalone_launcher_env()
+    monkeypatch.setenv("APPDIR", "/tmp/appimage_extracted_123")
+    env = ui_workers_library._standalone_launcher_env()
+    assert env["APPIMAGE_EXTRACT_AND_RUN"] == "1"
+    assert "APPDIR" not in env and "APPIMAGE" not in env
+    assert "APPIMAGE_EXTRACT_AND_RUN" not in clean_child_env(env)

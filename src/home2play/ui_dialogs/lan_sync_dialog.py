@@ -463,7 +463,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             srv.stop()
 
     def _open_received_review() -> None:
-        if not state["open"] or state["review_open"] or state["preparing"] or win._closing_pending:
+        if not state["open"] or state["review_open"] or state["preparing"] or win._closing_pending or _receiving_sync():
             return
         srv = server_box[0]
         if srv is not None:
@@ -484,6 +484,13 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             act.state == "syncing" and act.active_requests == 0
             and time.monotonic() - act.updated_at >= SYNC_IDLE_SECS
         )
+
+    def _receiving_sync() -> bool:
+        srv = server_box[0]
+        if srv is None:
+            return False
+        act = srv.activity
+        return act.state == "syncing" and not _interrupted(act)
 
     def _auto_review_received() -> None:
         srv = server_box[0]
@@ -518,6 +525,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
                 host_prompt.hide()
                 _load_peers()
         peer = act.peer_device or tr("lan_sync.unknown_peer")
+        _on_peer_selected()
         btn_apply_received.setVisible(act.recv > 0)
         failures = _prep_failures() + act.failures
         _show_failures(share_failures, failures, dict(act.game_names) | share_game_names)
@@ -671,7 +679,10 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         return str(item.data(Qt.ItemDataRole.UserRole) or "") if item is not None else ""
 
     def _on_peer_selected() -> None:
-        enabled = bool(_selected_peer_id()) and not state["preparing"]
+        available = not state["preparing"] and not _receiving_sync()
+        btn_apply_received.setEnabled(available)
+        btn_review_partial.setEnabled(available)
+        enabled = available and bool(_selected_peer_id())
         for button in (btn_connect, btn_edit, btn_forget):
             button.setEnabled(enabled)
 
@@ -850,7 +861,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     discovery_timer.timeout.connect(_refresh_discovery)
 
     def _connect_and_sync() -> None:
-        if state["preparing"]:
+        if state["preparing"] or _receiving_sync():
             return
         peer_id = _selected_peer_id()
         if not peer_id:
@@ -895,6 +906,11 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
                 _fit_height()
                 return
             if res.pulled:
+                lbl_connect_status.setText(
+                    tr("lan_sync.share_completed_recv", device=res.peer_device, recv=res.pulled, sent=res.pushed)
+                )
+                btn_review_partial.setVisible(True)
+                _fit_height()
                 _open_received_review()
             else:
                 lbl_connect_status.setText(tr("lan_sync.share_completed_sent", device=res.peer_device, sent=res.pushed))
@@ -920,7 +936,23 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
                 return
             if not state["open"] or win._closing_pending:
                 return
-            worker = SteamOpWorker(lambda: _job(to_prepare))
+            if _receiving_sync():
+                _set_preparing(False)
+                lbl_connect_status.setText(tr("lan_sync.err.busy"))
+                return
+            srv = server_box[0]
+
+            def _exchange() -> LanSyncResult:
+                if srv is None:
+                    return _job(to_prepare)  # The local listener could not start.
+                if not srv.begin_outgoing(SYNC_IDLE_SECS):
+                    raise RuntimeError(tr("lan_sync.err.busy"))
+                try:
+                    return _job(to_prepare)
+                finally:
+                    srv.end_outgoing()
+
+            worker = SteamOpWorker(_exchange)
             win._track_worker(worker)
             worker.finished_ok.connect(_ok)
             worker.failed.connect(_fail)

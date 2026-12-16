@@ -1044,6 +1044,8 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         self.games_sent: set[str] = set()
         self.activity_updated_at = 0.0
         self.active_requests = 0
+        self.outgoing = False
+        self.sync_requests = 0
         self.revision_hashes: dict[tuple[str, int, int, int, int], str] = {}
         self.lock = threading.Lock()
         self.blocked_pair_ips: set[str] = set()
@@ -1101,7 +1103,7 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
             now = time.monotonic()
             pair = self._active_pair(now)
             return LanSyncActivity(
-                state=self.activity_state,
+                state="syncing" if self.sync_requests else self.activity_state,
                 peer_device=self.activity_peer,
                 sent=self.pulled_by_peers,
                 recv=self.pushed_by_peers,
@@ -1125,12 +1127,14 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         with self.lock:
             self.active_requests += 1
 
-    def request_finished(self, authenticated: bool) -> None:
+    def request_finished(self, sync_request: bool) -> None:
         with self.lock:
             self.active_requests -= 1
             # Only the syncing peer's own requests count as activity: /info polls must not keep it "syncing".
-            if authenticated and self.activity_state == "syncing":
-                self.activity_updated_at = time.monotonic()
+            if sync_request:
+                self.sync_requests -= 1
+                if self.activity_state == "syncing":
+                    self.activity_updated_at = time.monotonic()
 
     def _clear_pair(self, *, block: bool = False) -> None:
         if block and self.pending_pair is not None:
@@ -1354,12 +1358,12 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             self.rfile.set_deadline(time.monotonic() + HEADER_DEADLINE_SECS)
         self._preauth_slot = False
         self._request_counted = False
-        self._authenticated = False
+        self._sync_request = False
         try:
             super().handle_one_request()
         finally:
             if self._request_counted:
-                self.server.request_finished(self._authenticated)
+                self.server.request_finished(self._sync_request)
             if self._preauth_slot:
                 self.server.preauth_sem.release()
 
@@ -1398,9 +1402,18 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
         if trusted is None or not hmac.compare_digest(trusted["cert_fp"], self._client_fingerprint()):
             self.send_error(403)
             return False
+        if self.path != "/info":
+            # Claim the incoming session under the same lock as the local Sync button.
+            with self.server.lock:
+                busy = self.server.outgoing
+                if not busy and (self.path == "/manifest" or self._parse_rev_path() is not None):
+                    self._sync_request = True
+                    self.server.sync_requests += 1
+            if busy:
+                self.send_error(423)
+                return False
         self._peer_name = trusted["device"]
         self._peer_quota_key = peer_id
-        self._authenticated = True
         return True
 
     def _send(
@@ -1465,7 +1478,6 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             # Copy this device's current saves first: games played after the window opened count too.
             refresh_failures: Sequence[tuple[str, str]] = ()
             if self.server.refresh_replica is not None:
-                self.server.record_activity(state="syncing", peer_device=self._peer_name)
                 try:
                     refresh_failures = self.server.refresh_replica()
                 except Exception:
@@ -1797,6 +1809,26 @@ class LanSyncServer:
         self.cert_fp = ""
         self.port = 0
 
+    def begin_outgoing(self, idle_seconds: float) -> bool:
+        """Reserve the replica without holding a mutex during network I/O."""
+        srv = self._httpd
+        if srv is None:
+            return False
+        with srv.lock:
+            if srv.outgoing or srv.sync_requests or (
+                srv.activity_state == "syncing"
+                and (srv.active_requests or time.monotonic() - srv.activity_updated_at < idle_seconds)
+            ):
+                return False
+            srv.outgoing = True
+            return True
+
+    def end_outgoing(self) -> None:
+        srv = self._httpd
+        if srv is not None:
+            with srv.lock:
+                srv.outgoing = False
+
     @property
     def stats(self) -> tuple[int, int]:
         if self._httpd is None:
@@ -1968,6 +2000,8 @@ def _https_response(
             conn.connect()
         except ConnectionRefusedError as exc:
             raise _ConnectionError(tr("lan_sync.err.peer_not_listening", address=format_address(host, port))) from exc
+        except ssl.SSLEOFError as exc:
+            raise LanSyncError(tr("lan_sync.err.closed")) from exc
         except OSError as exc:
             error = LanSyncError if streaming or isinstance(exc, ssl.SSLError) else _ConnectionError
             raise error(tr("lan_sync.err.connect", host=host, port=port, detail=exc)) from exc
@@ -2031,6 +2065,8 @@ def _https_response(
     except (OSError, http.client.HTTPException) as exc:
         if streaming and (not isinstance(exc, ssl.SSLError) or isinstance(exc, ssl.SSLEOFError)):
             raise _RevisionError(_revision_io_reason(exc)) from exc
+        if isinstance(exc, ssl.SSLEOFError):
+            raise LanSyncError(tr("lan_sync.err.closed")) from exc
         error = LanSyncError if isinstance(exc, ssl.SSLError) else _ConnectionError
         raise error(tr("lan_sync.err.connect", host=host, port=port, detail=exc)) from exc
     finally:
@@ -2061,6 +2097,8 @@ def _https_request(
 
 
 def _check_status(status: int) -> None:
+    if status == 423:
+        raise LanSyncError(tr("lan_sync.err.busy"))
     if status == 426:
         raise LanSyncError(tr("lan_sync.err.version_mismatch"))
     if status in (401, 403):

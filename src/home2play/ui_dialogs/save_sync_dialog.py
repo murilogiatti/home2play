@@ -853,6 +853,18 @@ def _confirm_steam_restore(parent: QWidget | None) -> bool:
     return box.clickedButton() == close
 
 
+def _pull_targets_cloud(item: SyncPlanItem, rev_id: str) -> bool:
+    if not any(name == "steamcloud" for name, _ in item.extra_dirs):
+        return False
+    candidates = [head for head in item.heads if not rev_id or head.rev_id == rev_id]
+    try:
+        return not candidates or any(archive_has_steamcloud(head.path) for head in candidates)
+    except zipfile.BadZipFile as exc:
+        raise RuntimeError(tr("lan_sync.failure_invalid_zip")) from exc
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise SyncRemoteChangedError("Cannot inspect the reviewed copy") from exc
+
+
 def _steam_running_for_restore() -> bool:
     invalidate_process_cache()
     return is_steam_running()
@@ -1549,7 +1561,7 @@ def open_save_sync_dialog(
     plan_req = {"id": 0}
 
     class _PlanSyncWorker(QThread):
-        ready = Signal(int, list, list, dict)
+        ready = Signal(int, list, list, object)  # tuple keys cannot pass through QVariantMap
         failed = Signal(int, str)
 
         def __init__(
@@ -1749,8 +1761,8 @@ def open_save_sync_dialog(
                         elif action == "PULL" or pull_rev:
                             if item.source == "nexus" and is_nexus_running():
                                 raise RuntimeError(tr("saves.nexus_running"))
-                            has_steam_cloud = any(name == "steamcloud" for name, _ in item.extra_dirs)
-                            if has_steam_cloud and _steam_running_for_restore():
+                            has_cloud = _pull_targets_cloud(item, pull_rev)
+                            if has_cloud and _steam_running_for_restore():
                                 if not self._confirm("", close_steam=True):
                                     continue
                                 if close_steam_for_edit(_steam_running_for_restore, shutdown_steam, self.status.emit):
@@ -1763,7 +1775,7 @@ def open_save_sync_dialog(
                                     if not proceed:
                                         continue
                             skipped_home: list[str] = []
-                            if has_steam_cloud and _steam_running_for_restore():
+                            if has_cloud and _steam_running_for_restore():
                                 raise RuntimeError(tr("saves.steam_running"))
                             restored, _ = pull_game_saves(
                                 item.game_name,
@@ -1774,6 +1786,7 @@ def open_save_sync_dialog(
                                 max_keep=self._max_keep,
                                 extra_dirs=item.extra_dirs,
                                 rev_id=pull_rev,
+                                steam_running=_steam_running_for_restore,
                                 expected_heads=expected_heads,
                                 skipped=skipped_home,
                             )

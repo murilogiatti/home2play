@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import linecache
 import logging
 import os
 import sys
@@ -419,6 +420,8 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         self.setWindowTitle(f"{__app_name__} v{__version__}")
         self.resize(1080, 700)
         self.setMinimumSize(840, 560)
+        # PySide inspects module sources on import. Reuse that memory for widgets.
+        linecache.clearcache()
         self._build_ui()
         self._setup_mount_poll()
         self._apply_saved_theme()

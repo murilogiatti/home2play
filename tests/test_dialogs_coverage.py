@@ -721,7 +721,9 @@ def test_lan_host_treats_idle_client_as_interrupted_only_without_active_requests
     )
     server = Mock(activity=activity, stats=(0, 0), port=1234)
     monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
-    monkeypatch.setattr(lan_sync_dialog, "list_trusted_peers", lambda: {})
+    monkeypatch.setattr(lan_sync_dialog, "list_trusted_peers", lambda: {
+        "other": {"device": "Other PC", "address": "192.0.2.1"},
+    })
     review = Mock()
     monkeypatch.setattr(save_sync_dialog, "open_save_sync_dialog", review)
     syncing = tr("lan_sync.share_syncing", device="Other PC", sent=0, recv=2)
@@ -730,13 +732,17 @@ def test_lan_host_treats_idle_client_as_interrupted_only_without_active_requests
 
     def watch(dialog: QDialog) -> bool:
         texts = {label.text() for label in dialog.findChildren(QLabel)}
+        dialog.findChild(QListWidget, "lan_peers").setCurrentRow(0)
+        connect = _button(dialog, "lan_sync.btn_connect")
         if active_requests == 0:
             if not review.called:
                 return False
+            assert connect.isEnabled()
             assert interrupted in texts and not server.stop.called
             return _escape(dialog)
         assert interrupted not in texts
         if syncing in texts:
+            assert not connect.isEnabled()
             seen_at.append(monotonic())
         if seen_at and monotonic() - seen_at[0] > 1.0:
             return _escape(dialog)

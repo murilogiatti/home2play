@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -393,6 +394,17 @@ class ShortcutsRefreshWorker(QThread):
         )
 
 
+def _standalone_launcher_env() -> dict[str, str]:
+    """Keep the AppImage runtime in extraction mode for the nested home2play run."""
+    env = clean_child_env()
+    if os.environ.get("APPIMAGE") and (
+        os.environ.get("APPIMAGE_EXTRACT_AND_RUN") == "1"
+        or Path(os.environ.get("APPDIR", "")).name.startswith("appimage_extracted_")
+    ):
+        env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+    return env
+
+
 class LaunchPrepWorker(QThread):
     """Prepare launch command, working directory, and environment for a game."""
 
@@ -453,7 +465,7 @@ class LaunchPrepWorker(QThread):
                     fallback_name,
                     ["bash", str(obj.launch_script)],
                     obj.game_dir,
-                    clean_child_env(),
+                    _standalone_launcher_env(),
                 )
                 return
 

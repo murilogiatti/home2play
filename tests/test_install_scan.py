@@ -66,6 +66,7 @@ def test_install_decisions_change_list_and_can_be_undone(install_window, monkeyp
     assert win.btn_scan_classify.text() == tr("scan_folders.not_game")
     win.btn_scan_classify.click()
     assert _names(win) == set()
+    assert win.games_list.item(0, 0).text() == tr("add.only_other_programs")
     win.chk_show_other_programs.setChecked(True)
     assert _names(win) == {"Adventure", "Editor"}
     _choose(win, "Editor")

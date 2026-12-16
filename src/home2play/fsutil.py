@@ -793,7 +793,7 @@ def copy_or_move_dir_contents(src_dir: Path, dst_dir: Path, move: bool) -> None:
                 atomic_copy_file(item, target)
 
 
-_APPIMAGE_ENV_KEYS = ("APPIMAGE", "APPDIR", "ARGV0", "OWD")
+_APPIMAGE_ENV_KEYS = ("APPIMAGE", "APPDIR", "ARGV0", "OWD", "APPIMAGE_EXTRACT_AND_RUN")
 _PATH_ENV_KEYS = ("PATH", "LD_LIBRARY_PATH", "QT_PLUGIN_PATH")
 # Set for home2play's own interpreter/Qt or API tokens; a game, installer or Steam must never inherit them.
 _APP_ONLY_ENV_KEYS = (

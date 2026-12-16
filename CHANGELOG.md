@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.58.2
+
+- If you started the AppImage in extraction mode, **Play** now uses the same mode for Standalone games. This avoids exit code 127 on systems where FUSE cannot mount the AppImage.
+- When the scanner finds only programs it cannot identify as games, the list shows how to reveal them.
+- LAN sync now blocks a second transfer in the opposite direction. After a transfer, review the copies and choose **Sync Now** to apply pending saves.
+- When you sync saves, home2play asks you to close Steam only if the incoming copy includes Steam Cloud files for a configured destination. Conflict reviews keep the local save details.
+- The window uses about 3.5 MiB less memory at startup (median PSS 107.4 to 103.8 MiB in a synthetic offscreen run).
+
 ## 0.58.1
 
 - If a save exceeds a backup limit by so little that both sizes round to the same number, home2play now shows the extra bytes. The limits remain 512 MiB per file and 2 GiB per backup before compression.

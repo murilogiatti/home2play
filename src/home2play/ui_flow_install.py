@@ -967,7 +967,8 @@ class InstallFlow:
         else:
             self.games_list.setRowCount(1)
             self.games_list.setSpan(0, 0, 1, self.games_list.columnCount())
-            empty_item = QTableWidgetItem(tr("add.no_games_detected"))
+            message = tr("add.only_other_programs") if others else tr("add.no_games_detected")
+            empty_item = QTableWidgetItem(message)
             empty_item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.games_list.setItem(0, 0, empty_item)
         self.games_list.blockSignals(False)

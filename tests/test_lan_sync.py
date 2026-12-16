@@ -963,6 +963,11 @@ def test_server_refuses_to_serve_old_saves_when_copying_the_current_ones_fails(t
         peer_id = _pair(srv, tmp_path / "client.json")
         with pytest.raises(lan_sync.LanSyncError, match=re.escape(tr("lan_sync.err.peer_saves_unavailable"))):
             lan_sync.sync_with_peer(peer_id, client, trusted_path=tmp_path / "client.json")
+        deadline = time.monotonic() + 2
+        while srv.activity.active_requests and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert srv.begin_outgoing(120)
+        srv.end_outgoing()
     assert not lan_sync.list_repo_revisions(client)
 
 
@@ -1030,6 +1035,14 @@ def test_server_tracks_live_activity_and_sync_complete(tmp_path: Path) -> None:
     with lan_sync.LanSyncServer(repo_host, "Laptop", bind_host="127.0.0.1", port=0, trusted_path=t_host) as srv:
         assert srv.activity.state == "waiting"
         peer_id = _pair(srv, t_cli)
+        assert srv.begin_outgoing(120)
+        try:
+            with pytest.raises(lan_sync.LanSyncError) as error:
+                lan_sync.sync_with_peer(peer_id, repo_cli, trusted_path=t_cli)
+            assert str(error.value) == lan_sync.tr("lan_sync.err.busy")
+            assert srv.stats == (0, 0)
+        finally:
+            srv.end_outgoing()
         res = lan_sync.sync_with_peer(peer_id, repo_cli, trusted_path=t_cli)
         assert res.pulled == 1 and res.pushed == 1
 
