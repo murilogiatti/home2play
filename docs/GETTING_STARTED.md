@@ -63,7 +63,7 @@ For more detail on each step and on supported installers, see [Installing and ad
 
 ## 4. Adopt games you already have
 
-You can bring in games from Heroic, Lutris, Bottles, Faugus, Hydra or UMU. The wizard also accepts old Steam shortcuts and loose game folders.
+You can bring in games from Heroic, Lutris, Bottles, Faugus, Hydra or UMU. The wizard also accepts existing Steam shortcuts and loose game folders.
 
 If you still have the original launcher, try **Games → External → Play** first. You can play that way without moving anything.
 
@@ -103,14 +103,14 @@ To sync with another PC or a SteamOS device, close the game on both devices and 
 4. Compare the six digits on both screens. Click **The codes match** on both if they match, or **Cancel** if they differ.
 5. Select the device under **Saved devices** and click **Sync**. Review the plan and click **Sync Now**. If the saves differ and you’re unsure which one to keep, choose **Skip**.
 
-There's an illustrated [step-by-step guide](SAVE_SYNC.md#option-a-direct-sync-over-a-local-network-or-vpn).
+See the illustrated [step-by-step guide](SAVE_SYNC.md#option-a-direct-sync-over-a-local-network-or-vpn).
 
 The connection is encrypted with TLS 1.3 and needs no extra software. If you'd rather sync through Syncthing, rclone, rsync or SFTP, use **Sync with a folder…**. More in [Save sync and backups](SAVE_SYNC.md).
 
 ### Settings
 
-Under **Free up space**, the **Open folder** and **Back up saves (.zip)** buttons let you inspect an item and keep its saves before you remove anything. More in [Settings, components and cleanup](SETTINGS_AND_CLEANUP.md).
+Settings is one scrolling page with theme and language, updates, components, free space, backup and diagnostics, and removal of home2play data. Under **Free up space**, the **Open folder** and **Back up saves (.zip)** buttons let you inspect an item and keep its saves before you remove anything. More in [Settings, components and cleanup](SETTINGS_AND_CLEANUP.md).
 
 ## 6. If something goes wrong
 
-Open [Troubleshooting](TROUBLESHOOTING.md) and choose the problem you see. If you need to report it, use **Settings → Backup and diagnostics → Copy diagnostics**. Review the report before posting it.
+Open [Troubleshooting](TROUBLESHOOTING.md) and choose the problem you see. If you need to report it, use **Settings → Backup and diagnostics → Copy diagnostics**. Read the report before you post it.

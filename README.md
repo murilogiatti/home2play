@@ -7,7 +7,7 @@
 
 **Your Windows games, at home on Linux.**
 
-Install and play Windows games on Linux and SteamOS. home2play uses Proton to run them. You can start with an installer, a game folder or a game you already play through another launcher.
+home2play installs and runs Windows games on Linux and SteamOS through Proton. You can start from an installer, a game folder or a game you already play in another launcher.
 
 Open home2play full screen on your Linux desktop. On Steam Deck, manage games in **Desktop Mode** and play them through Steam in **Gaming Mode**. The home2play window itself doesn’t support Gaming Mode or Big Picture.
 
@@ -51,7 +51,7 @@ Both videos use fictional games. The sync demo pairs two profiles on one compute
 
 ## Features
 
-### Two ways to play, one library
+### Steam mode and Standalone mode
 
 - **Steam mode:** home2play adds your game to Steam as a non-Steam shortcut with cover artwork. Steam runs the game with its own Proton and overlay.
 - **Standalone mode:** home2play runs the game itself with `umu-run` and UMU-Proton, without needing Steam. You launch from **Games**, the application menu, or the desktop.
@@ -60,7 +60,7 @@ SteamOS offers Steam mode only. On desktop Linux with Steam installed, use **Con
 
 ### Find a game
 
-Browse your games in a sortable List view or a Steam-style Covers view, mark favorites (`★`), track playtime, and filter by `All`, `Steam`, `Standalone`, `External`, or `★ Favorites` (`Ctrl+F` to search).
+Browse games in a sortable List view or a Steam-style Covers view, mark favorites (`★`), track playtime and filter by `All`, `Steam`, `Standalone`, `External`, or `★ Favorites` (`Ctrl+F` to search).
 
 ### Supported installers
 
@@ -82,11 +82,11 @@ To sync between devices, use a shared folder (Syncthing, rclone, rsync or SFTP),
 
 home2play manages UMU-Proton, `umu-launcher` (`umu-run`), MangoHud and OptiScaler. The built-in updater checks digital signatures.
 
-Need help? Choose **Settings → Backup and diagnostics → Copy diagnostics**. Review the report before sharing it. If the app won’t open, see [Troubleshooting](docs/TROUBLESHOOTING.md).
+For help, choose **Settings → Backup and diagnostics → Copy diagnostics** and read the report before you share it. If the app won’t open, see [Troubleshooting](docs/TROUBLESHOOTING.md).
 
 ### Cleanup and recovery
 
-Review the selected files before cleanup or removal. Check the last 100 receipts under **Settings → Free up space → History**. After an interruption, verify the installation and any recovery notices before retrying. Third-party patches can affect compatibility.
+home2play lists the files before it cleans up or removes anything, and the last 100 receipts are under **Settings → Free up space → History**. After an interruption, check the installation and any recovery notices before you retry. Third-party patches can affect compatibility.
 
 ## Screenshots
 
@@ -128,8 +128,6 @@ QT_QPA_PLATFORM=offscreen "./$APP" --smoke-test
 </details>
 
 Prepare Proton and UMU online before offline use. Updates, artwork and some games may need a connection.
-
-New to home2play? Read [Getting started](docs/GETTING_STARTED.md) next.
 
 ### Verify the download
 
