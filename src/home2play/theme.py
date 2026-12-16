@@ -343,19 +343,6 @@ QToolButton#More {
 }
 QToolButton#More:hover { background-color: $btn_hover_bg; }
 QToolButton#More::menu-indicator { image: none; }
-QToolButton#ZoomBtn {
-    background: transparent; border: 1px solid transparent; border-radius: 6px; color: $section_fg;
-    font-weight: 700; font-size: 16px; min-width: 26px; min-height: 26px; padding: 0;
-}
-QToolButton#ZoomBtn:hover { background-color: $btn_hover_bg; }
-QToolButton#ZoomBtn:focus { border: 1px solid $focus_border; }
-QSlider::groove:horizontal { height: 4px; background: $btn_border; border-radius: 2px; }
-QSlider::sub-page:horizontal { background: #1d6fa5; border-radius: 2px; }
-QSlider::handle:horizontal {
-    width: 14px; height: 14px; margin: -6px 0; border-radius: 7px; background: #2279b5;
-    border: 1px solid $primary_border;
-}
-QSlider::handle:horizontal:focus { border: 2px solid $focus_border; }
 QSplitter#SideSplitter::handle { background: transparent; }
 QSplitter#SideSplitter::handle:hover { background: $btn_border; border-radius: 3px; margin: 40px 5px; }
 QFrame#GameDetail { background-color: $bg_surface; border: 1px solid $border_subtle; border-radius: 14px; }

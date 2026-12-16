@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QSlider,
     QSplitter,
     QToolButton,
     QVBoxLayout,
@@ -213,56 +212,3 @@ class SideSplitter(QSplitter):
             if width > 0:
                 self._width = max(self._min, min(self._max, width))
                 self._settings.setValue(self._key, self._width)
-
-
-class ZoomControl(QWidget):
-    """A small  -  slider  +  control (percent). Stores its value in the settings and emits valueChanged."""
-
-    valueChanged = Signal(int)
-
-    def __init__(self, settings: QSettings, key: str, name: str, *, low: int = 70, high: int = 150, step: int = 10,
-                 default: int = 100, smaller: str = "", larger: str = "") -> None:
-        super().__init__()
-        self.setObjectName("ZoomControl")
-        self._settings = settings
-        self._key = key
-        self._step = step
-        try:
-            stored = int(str(settings.value(key, default)))
-        except (TypeError, ValueError):
-            stored = default
-        self.slider = QSlider(Qt.Orientation.Horizontal)
-        self.slider.setRange(low, high)
-        self.slider.setSingleStep(step)
-        self.slider.setPageStep(step)
-        self.slider.setFixedWidth(110)
-        self.slider.setValue(max(low, min(high, stored)))
-        self.slider.setToolTip(name)
-        self.slider.setAccessibleName(name)
-        self.setAccessibleName(name)
-        self.btn_smaller = QToolButton()
-        self.btn_smaller.setText("\u2212")
-        self.btn_smaller.setObjectName("ZoomBtn")
-        self.btn_smaller.setToolTip(smaller or name)
-        self.btn_smaller.setAccessibleName(smaller or name)
-        self.btn_larger = QToolButton()
-        self.btn_larger.setText("+")
-        self.btn_larger.setObjectName("ZoomBtn")
-        self.btn_larger.setToolTip(larger or name)
-        self.btn_larger.setAccessibleName(larger or name)
-        self.btn_smaller.clicked.connect(lambda: self.slider.setValue(self.slider.value() - self._step))
-        self.btn_larger.clicked.connect(lambda: self.slider.setValue(self.slider.value() + self._step))
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(4)
-        lay.addWidget(self.btn_smaller)
-        lay.addWidget(self.slider)
-        lay.addWidget(self.btn_larger)
-        self.slider.valueChanged.connect(self._changed)
-
-    def value(self) -> int:
-        return int(self.slider.value())
-
-    def _changed(self, value: int) -> None:
-        self._settings.setValue(self._key, int(value))
-        self.valueChanged.emit(int(value))

@@ -49,8 +49,6 @@ if TYPE_CHECKING:
 COVER = QSize(180, 270)  # decoded size: sharp up to the largest zoom (Steam's 600x900 capsule ratio)
 BASE_COVER = QSize(120, 180)  # what 100 % shows
 VIEW_KEY = "library/view"
-ZOOM_KEY = "library/zoom"
-ZOOM_RANGE = (70, 150)
 _KEY_ROLE = Qt.ItemDataRole.UserRole + 1  # same role the table uses for the row key
 _MAX_PIXMAP_CACHE = 112  # the same memory as 256 tiles of 120 x 180
 # Every entry is a COVER-sized tile. Keep one LRU for file keys and temporary name tiles.
@@ -388,8 +386,7 @@ class LibraryGridView(QListView):
         return max(2 * self.frameWidth(), self.height() - self.viewport().height()) + 2
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802
-        """Room for one row of covers at 100 %; it does not grow with the zoom, or the page gets its own
-        scroll bar (and the zoom slider shifts under the finger) when the covers are enlarged."""
+        """Room for one row of covers."""
         hint = super().minimumSizeHint()
         row = min(self.gridSize().height(), BASE_COVER.height() + 52)
         return QSize(hint.width(), max(hint.height(), row + self._chrome()))
@@ -424,24 +421,12 @@ class LibraryGridView(QListView):
             self.clearSelection()
 
 
-def zoom_percent(win: MainWindow) -> int:
-    try:
-        value = int(str(win.settings.value(ZOOM_KEY, 100)))
-    except (TypeError, ValueError):
-        value = 100
-    return max(ZOOM_RANGE[0], min(ZOOM_RANGE[1], value))
-
-
-def apply_zoom(grid: QListView, percent: int) -> None:
-    """Cover size in the grid: the icon follows the zoom, the cell adds room for the name."""
-    icon = QSize(round(BASE_COVER.width() * percent / 100), round(BASE_COVER.height() * percent / 100))
+def apply_cover_size(grid: QListView) -> None:
+    """Cover size in the grid: the icon is the base cover, the cell adds room for the name."""
+    icon = QSize(BASE_COVER)
     grid.setIconSize(icon)
     grid.setGridSize(QSize(icon.width() + 28, icon.height() + 52))
     grid.updateGeometry()
-
-
-def set_zoom(win: MainWindow, percent: int) -> None:
-    apply_zoom(win.library_grid, max(ZOOM_RANGE[0], min(ZOOM_RANGE[1], percent)))
 
 
 def build_library_grid(win: MainWindow) -> LibraryGridView:
@@ -450,7 +435,7 @@ def build_library_grid(win: MainWindow) -> LibraryGridView:
     grid = LibraryGridView(model)
     grid.setObjectName("LibraryGrid")
     grid.setViewMode(QListView.ViewMode.IconMode)
-    apply_zoom(grid, zoom_percent(win))
+    apply_cover_size(grid)
     grid.setResizeMode(QListView.ResizeMode.Adjust)
     grid.setMovement(QListView.Movement.Static)
     grid.setWordWrap(True)
@@ -496,8 +481,6 @@ def sync_views(win: MainWindow, empty: bool, *, skip_grid: bool = False) -> None
     win.shortcuts_list.setVisible(not empty and not as_grid)
     win.library_grid.setVisible(as_grid)
     win.game_detail.setVisible(win.shortcuts_list.rowCount() > 0)
-    if hasattr(win, "library_zoom"):
-        win.library_zoom.setVisible(as_grid)
     for btn, view in ((win.btn_view_list, "list"), (win.btn_view_grid, "grid")):
         btn.setChecked(("grid" if grid_mode(win) else "list") == view)
     if as_grid and not skip_grid:

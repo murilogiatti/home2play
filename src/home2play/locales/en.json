@@ -1408,6 +1408,7 @@
   "settings.appearance_hint": "Choose how home2play looks and which language it uses.",
   "settings.comp_ok": "Ready",
   "settings.comp_missing": "Missing",
+  "settings.comp_not_needed": "Not needed",
   "settings.comp_optional": "Optional",
   "settings.comp_proton_name": "Compatibility layer (Proton)",
   "settings.comp_umu_name": "Game launcher runtime",
@@ -1457,11 +1458,5 @@
   "remove_all.summary_app_data": "home2play settings, logs and caches",
   "remove_all.summary_system_changes": "recorded system changes",
   "remove_all.summary_games_kept": "Your games ({games}), prefixes and saves stay on disk.",
-  "remove_all.summary_games_and_unchecked": "Your games ({games}), prefixes and saves, plus {items}.",
-  "library.zoom": "Cover size",
-  "library.zoom_out": "Smaller covers",
-  "library.zoom_in": "Larger covers",
-  "saves.zoom": "Text size",
-  "saves.zoom_out": "Smaller text",
-  "saves.zoom_in": "Larger text"
+  "remove_all.summary_games_and_unchecked": "Your games ({games}), prefixes and saves, plus {items}."
 }

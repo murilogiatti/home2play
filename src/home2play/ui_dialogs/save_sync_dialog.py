@@ -92,7 +92,7 @@ from ..ui_cards import (
     section_card,
     show_text_dialog,
 )
-from ..ui_kit import Banner, Collapsible, SideSplitter, ZoomControl, link_button
+from ..ui_kit import Banner, Collapsible, SideSplitter, link_button
 from ..ui_kit import label as kit_label
 from ..ui_workers import SteamOpWorker
 from ..ui_workers_library import close_steam_for_edit
@@ -443,11 +443,6 @@ def build_saves_page(win: MainWindow) -> QWidget:
     win.btn_saves_details.setCheckable(True)
     win.btn_saves_details.setChecked(False)
     top.addWidget(win.btn_saves_details)
-    win.saves_zoom = ZoomControl(
-        win.settings, SAVES_ZOOM_KEY, tr("saves.zoom"), low=80, high=150,
-        smaller=tr("saves.zoom_out"), larger=tr("saves.zoom_in"),
-    )
-    top.addWidget(win.saves_zoom)
 
     win.chk_saves_orphans = QCheckBox(tr("saves.show_orphans", count=0))
     win.chk_saves_orphans.setChecked(_setting_bool(win.settings, SHOW_ORPHANS_KEY, False))
@@ -490,17 +485,6 @@ def build_saves_page(win: MainWindow) -> QWidget:
     table.setMinimumHeight(330)
     table.currentCellChanged.connect(lambda *_a: update_saves_action_states(win))
     win.saves_list = table
-    base_font, base_row = table.font(), table.verticalHeader().defaultSectionSize()
-
-    def _apply_zoom(percent: int) -> None:
-        font = table.font()
-        font.setPointSizeF(max(6.0, (base_font.pointSizeF() if base_font.pointSizeF() > 0 else 10.0) * percent / 100))
-        table.setFont(font)
-        table.horizontalHeader().setFont(font)
-        table.verticalHeader().setDefaultSectionSize(round(base_row * percent / 100))
-
-    win.saves_zoom.valueChanged.connect(_apply_zoom)
-    _apply_zoom(win.saves_zoom.value())
     card_layout.addWidget(table, 1)
 
     def _toggle_details(on: bool) -> None:
@@ -637,7 +621,6 @@ def build_saves_page(win: MainWindow) -> QWidget:
 
 
 SHOW_ORPHANS_KEY = "saves/show_orphans"
-SAVES_ZOOM_KEY = "saves/zoom"
 
 
 def _apply_orphan_filter(win: MainWindow) -> None:

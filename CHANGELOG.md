@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.60.4
+
+- The cover size slider in **Games** and the text size slider in **Saves** were removed; covers and the table keep one fixed size.
+- In **Settings**, the components list no longer marks Proton, umu-run and the performance overlay as "Missing" on SteamOS, where Steam provides them; they show "Not needed" with the reason.
+- A `umu-run` or MangoHud installed on the system now counts as ready, and no longer offers a download.
+
 ## 0.60.3
 
 - On the Steam Deck, raising the cover size in **Games** to the maximum no longer makes a scroll bar appear beside the game panel, so the slider reaches 150%.

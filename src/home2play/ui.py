@@ -98,7 +98,7 @@ from .ui_flow_install import InstallFlow
 from .ui_flow_library import LibraryFlow
 from .ui_flow_saves import SavesFlow
 from .ui_flow_settings import SettingsFlow
-from .ui_kit import SideSplitter, ZoomControl
+from .ui_kit import SideSplitter
 from .ui_maintenance import _update_maint_summary, build_remove_data_card, refresh_maintenance_health
 from .ui_pages import build_appearance_card, build_backup_diagnostics_card
 from .ui_runtimes import apply_runtimes_mode, build_runtimes_page
@@ -180,9 +180,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     btn_more_actions: QToolButton
     game_detail: QFrame
     library_splitter: SideSplitter
-    library_zoom: ZoomControl
     saves_splitter: SideSplitter
-    saves_zoom: ZoomControl
     lbl_game_cover: QLabel
     lbl_game_name: QLabel
     chip_game_source: QLabel

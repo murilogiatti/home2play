@@ -171,13 +171,20 @@ def build_runtimes_page(win: MainWindow) -> QWidget:
 
 
 def _installed(component: str) -> bool:
-    from .runtime_manager import get_umu_run_path, list_default_proton_dirs, official_mangohud_installed
+    from .runtime_manager import (
+        find_system_umu_run,
+        get_umu_run_path,
+        list_default_proton_dirs,
+        official_mangohud_installed,
+        system_mangohud_installed,
+    )
 
+    # What a game can actually use: the managed copy or one the system already provides.
     if component == "umu":
-        return get_umu_run_path().is_file()
+        return get_umu_run_path().is_file() or find_system_umu_run() is not None
     if component == "umu_proton":
         return bool(list_default_proton_dirs())
-    return official_mangohud_installed()
+    return official_mangohud_installed() or system_mangohud_installed()
 
 
 def apply_runtimes_mode(win: MainWindow) -> None:
@@ -233,18 +240,33 @@ def show_runtime_health(win: MainWindow, data: dict) -> None:
             messages.append(f"{'✓' if ok else '✗'} {name} ({uses.get(name, '')})")
     win.lbl_rt_tools.setText("  ·  ".join(messages))
 
+    # On SteamOS Steam provides these: an absent copy is not a problem, so it is not "Missing".
+    env = win.mode_env
+    not_needed = tr("settings.comp_not_needed")
     if hasattr(win, "chip_rt_proton"):
         has_proton = _installed("umu_proton") or bool(protons)
-        set_chip(win.chip_rt_proton, tr("settings.comp_ok") if has_proton else tr("settings.comp_missing"),
-                 "ok" if has_proton else "warn")
+        if not has_proton and env.component_note("umu_proton"):
+            set_chip(win.chip_rt_proton, not_needed, "")
+            win.lbl_maint_proton.setText(env.component_note("umu_proton"))
+        else:
+            set_chip(win.chip_rt_proton, tr("settings.comp_ok") if has_proton else tr("settings.comp_missing"),
+                     "ok" if has_proton else "warn")
     if hasattr(win, "chip_rt_umu"):
         has_umu = _installed("umu")
-        set_chip(win.chip_rt_umu, tr("settings.comp_ok") if has_umu else tr("settings.comp_missing"),
-                 "ok" if has_umu else "warn")
+        if not has_umu and env.component_note("umu"):
+            set_chip(win.chip_rt_umu, not_needed, "")
+            win.lbl_maint_umu.setText(env.component_note("umu"))
+        else:
+            set_chip(win.chip_rt_umu, tr("settings.comp_ok") if has_umu else tr("settings.comp_missing"),
+                     "ok" if has_umu else "warn")
     if hasattr(win, "chip_rt_mangohud"):
         has_mh = _installed("mangohud")
-        set_chip(win.chip_rt_mangohud, tr("settings.comp_ok") if has_mh else tr("settings.comp_optional"),
-                 "ok" if has_mh else "")
+        if not has_mh and env.component_note("mangohud"):
+            set_chip(win.chip_rt_mangohud, not_needed, "")
+            win.lbl_maint_mangohud.setText(env.component_note("mangohud"))
+        else:
+            set_chip(win.chip_rt_mangohud, tr("settings.comp_ok") if has_mh else tr("settings.comp_optional"),
+                     "ok" if has_mh else "")
     opti_ok = optiscaler_downloaded()
     if hasattr(win, "chip_rt_optiscaler"):
         set_chip(win.chip_rt_optiscaler, tr("settings.comp_ok") if opti_ok else tr("settings.comp_optional"),

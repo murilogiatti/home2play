@@ -864,14 +864,6 @@ def build_library_page(win: MainWindow) -> QWidget:
 
     win.btn_view_list = QPushButton(tr("library.view_list"))
     win.btn_view_grid = QPushButton(tr("library.view_grid"))
-    from .ui_library_grid import ZOOM_KEY, ZOOM_RANGE, set_zoom
-
-    win.library_zoom = ui_kit.ZoomControl(
-        win.settings, ZOOM_KEY, tr("library.zoom"), low=ZOOM_RANGE[0], high=ZOOM_RANGE[1],
-        smaller=tr("library.zoom_out"), larger=tr("library.zoom_in"),
-    )
-    win.library_zoom.valueChanged.connect(lambda v: set_zoom(win, v))
-    filter_row.addWidget(win.library_zoom)
     for btn, view, desc in (
         (win.btn_view_list, "list", tr("library.list_accessible_desc")),
         (win.btn_view_grid, "grid", tr("library.grid_accessible_desc")),
