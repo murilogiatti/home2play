@@ -118,22 +118,22 @@ def test_unmounted_disk_lists_games_as_unavailable(tmp_path: Path, media: Path) 
 
 
 def test_disk_library_found_again_at_new_mount_point(tmp_path: Path, media: Path) -> None:
-    lib = library.ensure_library(media / "SD" / "DeckInstall", label="SD")
+    lib = library.ensure_library(media / "SD" / "home2play", label="SD")
     src = _source_game(tmp_path)
     game = standalone.install_standalone_game("Indie", src / "game.exe", src, library=lib)
 
     (media / "SD").rename(media / "SD-renamed")  # remounted under another name
 
     libs = library.discover_libraries()
-    assert [entry.root for entry in libs if entry.id == lib.id] == [media / "SD-renamed" / "DeckInstall"]
+    assert [entry.root for entry in libs if entry.id == lib.id] == [media / "SD-renamed" / "home2play"]
     listed = standalone.list_standalone_games()
     assert len(listed) == 1
     assert listed[0].uid == game.uid
-    assert listed[0].prefix_dir == (media / "SD-renamed" / "DeckInstall" / "Prefixes" / game.uid).resolve()
+    assert listed[0].prefix_dir == (media / "SD-renamed" / "home2play" / "Prefixes" / game.uid).resolve()
 
 
 def test_absent_game_cache_on_internal_disk_is_not_an_orphan(tmp_path: Path, media: Path) -> None:
-    sd_root = media / "SD" / "DeckInstall"
+    sd_root = media / "SD" / "home2play"
     with mock.patch.object(library, "fs_type_of", side_effect=lambda p, t=None: "exfat" if "SD" in str(p) else "ext4"):
         lib = library.ensure_library(sd_root, label="SD")
         src = _source_game(tmp_path)
@@ -156,11 +156,11 @@ def test_install_tab_lists_libraries_disks_and_absent_games(tmp_path: Path, medi
 
     from home2play import ui, ui_flow_install
 
-    lib = library.ensure_library(media / "SD" / "DeckInstall", label="SD")
+    lib = library.ensure_library(media / "SD" / "home2play", label="SD")
     src = _source_game(tmp_path)
     standalone.install_standalone_game("Indie", src / "game.exe", src, library=lib)
     (media / "USB").mkdir()  # a mounted disk without a library
-    old = library.ensure_library(media / "OLD" / "DeckInstall", label="OLD")
+    old = library.ensure_library(media / "OLD" / "home2play", label="OLD")
     src2 = _source_game(tmp_path, "Gone")
     standalone.install_standalone_game("Gone", src2 / "game.exe", src2, library=old)
     (media / "OLD").rename(tmp_path / "OLD-ejected")

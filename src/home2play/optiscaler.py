@@ -9,7 +9,7 @@ import re
 import shutil
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -63,13 +63,12 @@ _SKIPPED_SCRIPT_SUFFIXES = frozenset({".bat", ".sh", ".cmd"})
 
 
 def _normalize_fg_mode(fg_mode: str) -> str:
-    """Normalize legacy 'default' FG mode to 'auto' and validate against OPTISCALER_FG_MODES."""
-    normalized = "auto" if fg_mode == "default" else fg_mode
-    if normalized not in OPTISCALER_FG_MODES:
+    """Validate against OPTISCALER_FG_MODES."""
+    if fg_mode not in OPTISCALER_FG_MODES:
         raise ValueError(
             f"Unsupported OptiScaler FG mode {fg_mode!r}; expected one of {OPTISCALER_FG_MODES}."
         )
-    return normalized
+    return fg_mode
 
 
 class OptiScalerConflictError(RuntimeError):
@@ -412,17 +411,8 @@ def swap_proxy_override(winedll: str, previous: str, current: str) -> str:
 
 def inspect_optiscaler_state(exe_path: Path) -> OptiScalerState | None:
     """Inspect the game directory for an OptiScaler installation manifest."""
-    launch_dir = exe_path.parent.resolve()
     exe_dir = optiscaler_executable(exe_path).parent.resolve()
-    state = _read_state_manifest(exe_dir)
-    legacy = _read_state_manifest(launch_dir) if launch_dir != exe_dir else None
-    if legacy is not None:
-        return replace(
-            state or legacy,
-            complete=legacy.complete and (state is None or state.complete),
-            needs_repair=True,
-        )
-    return state
+    return _read_state_manifest(exe_dir)
 
 
 def _read_state_manifest(exe_dir: Path) -> OptiScalerState | None:
@@ -819,14 +809,6 @@ def install_optiscaler_for_game(
         raise FileNotFoundError(f"OptiScaler.dll not found in payload directory: {source_dir}")
 
     existing_state = _read_state_manifest(exe_dir)
-    legacy = _read_state_manifest(launch_dir) if launch_dir != exe_dir else None
-    if legacy is not None and not legacy.complete:
-        raise RuntimeError("Remove the incomplete OptiScaler installation before reinstalling.")
-    legacy_ini: str | None = None
-    if legacy is not None and existing_state is None:
-        ini_path = legacy.exe_dir / "OptiScaler.ini"
-        if ini_path in legacy.installed_files and ini_path.is_file() and not ini_path.is_symlink():
-            legacy_ini = ini_path.read_text(encoding="utf-8", errors="replace")
     managed_paths: set[Path] = set()
     backed_up_files: list[Path] = []
     if existing_state is not None:
@@ -848,7 +830,7 @@ def install_optiscaler_for_game(
         raise OptiScalerConflictError(target_proxy_path)
 
     prefix_snapshot: Path | None = (
-        previous.prefix_snapshot if (previous := existing_state or legacy) is not None else None
+        existing_state.prefix_snapshot if existing_state is not None else None
     )
     if auto_snapshot and prefix_dir is not None and prefix_dir.is_dir():
         from .save_sync import snapshot_prefix_state
@@ -980,10 +962,7 @@ def install_optiscaler_for_game(
 
                 if is_payload_root and low_name == "optiscaler.ini":
                     saw_ini = True
-                    ini_raw = (
-                        legacy_ini if legacy_ini is not None
-                        else src_file.read_text(encoding="utf-8", errors="replace")
-                    )
+                    ini_raw = src_file.read_text(encoding="utf-8", errors="replace")
                     dst_ini = _write_patched_ini(
                         exe_dir,
                         ini_raw,
@@ -1021,7 +1000,7 @@ def install_optiscaler_for_game(
         if not saw_ini:
             dst_ini = _write_patched_ini(
                 exe_dir,
-                legacy_ini if legacy_ini is not None else "",
+                "",
                 backend=backend,
                 fg_mode=fg_mode,
                 spoof_mode=spoof_mode,
@@ -1034,8 +1013,6 @@ def install_optiscaler_for_game(
             _journal()
 
         state = _state(True)
-        if legacy is not None:
-            _remove_state_files(legacy, track=track)
         _write_state_manifest(state)
     except BaseException:
         if _restore_install_files(originals, exe_dir):

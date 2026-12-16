@@ -23,7 +23,6 @@ from .app_paths import open_settings
 from .app_paths import saves_dir as default_saves_dir
 from .fsutil import atomic_write_bytes, file_identity, file_lock, is_within, needs_zip64, open_regular_fd
 from .i18n import tr
-from .library import LIBRARY_DIRNAMES
 from .steam_prefixes import (
     _RESTORE_MAX_ENTRIES,
     _RESTORE_MAX_FILE_BYTES,
@@ -51,8 +50,8 @@ def sync_dir() -> Path:
 # SNAPSHOT_KEEP_DEFAULT (steam_prefixes): snapshots kept per game unless the Backup/Sync screen changes it.
 # Per-game sidecar in snapshots/<slug>/: {"digest": last content hash, "zip": its file, "played": run.log mtime}.
 _SNAPSHOT_INDEX = ".index.json"
-# Run-log line game_runner writes when a game ends ("== DeckInstall:" in logs of earlier versions).
-_RUN_EXIT_MARKERS = (b"== home2play: exit code", b"== DeckInstall: exit code")
+# Run-log line game_runner writes when a game ends.
+_RUN_EXIT_MARKERS = (b"== home2play: exit code",)
 
 _META_MAX_BYTES = 1024 * 1024
 _PREFIX_STATE_MAX_BYTES = 256 * 1024 * 1024
@@ -188,20 +187,11 @@ def _game_slug_hashed(game_name: str, fallback: str = "game") -> str:
     return f"{base}-{digest}"
 
 
-def _resolve_game_slug_dir(root: Path, game_name: str, *, meta_file: str, name_key: str) -> tuple[str, Path]:
-    """Resolve a game's folder under root without ASCII slug collisions, preserving legacy folders."""
+def _resolve_game_slug_dir(root: Path, game_name: str, *, meta_file: str = "", name_key: str = "") -> tuple[str, Path]:
+    """Resolve a game's folder under root using the hashed slug scheme."""
+    del meta_file, name_key
     hashed = _game_slug_hashed(game_name)
-    hashed_dir = root / hashed
-    legacy = _slugify(game_name)
-    if legacy == hashed or hashed_dir.exists():
-        return hashed, hashed_dir
-    legacy_dir = root / legacy
-    if legacy_dir.is_dir() and not legacy_dir.is_symlink():
-        meta = _read_sync_meta(legacy_dir / meta_file)
-        recorded = str(meta.get(name_key) or "").strip() if meta else ""
-        if not recorded or recorded == game_name.strip():
-            return legacy, legacy_dir
-    return hashed, hashed_dir
+    return hashed, root / hashed
 
 
 _PREFIX_SYSTEM_PREFIXES = ("/usr", "/bin", "/sbin", "/opt", "/etc", "/lib", "/lib64", "/boot", "/proc", "/sys", "/dev")
@@ -624,14 +614,10 @@ def set_game_save_policy(
     s = settings if isinstance(settings, QSettings) else open_settings(QSettings)
     policies = _read_settings_policies(s)
     key = _game_slug_hashed(game_name)
-    legacy_key = _slugify(game_name)
     if payload:
         policies[key] = payload
-        if legacy_key != key:
-            policies.pop(legacy_key, None)
     else:
         policies.pop(key, None)
-        policies.pop(legacy_key, None)
     if policies:
         s.setValue(GAME_POLICIES_KEY, json.dumps(policies, separators=(",", ":"), sort_keys=True))
     else:
@@ -1210,13 +1196,12 @@ def restore_snapshot_safely(
     steam_appid: int | None = None,
     dest_root: Path | None = None,
     extra_dirs: ExtraDirs | None = None,
-    skipped: list[str] | None = None,
 ) -> tuple[int, Path | None]:
     """Snapshot the current saves (never rotated away), then restore snapshot_zip.
 
     Returns (items restored, safety snapshot). A failed safety snapshot aborts the restore.
-    Legacy home/ entries are skipped and appended to skipped. Steam cloud files go only into the
-    cloud folder of the Steam app recorded for the snapshot (SteamCloudAppMismatch otherwise).
+    Steam cloud files go only into the cloud folder of the Steam app recorded for the snapshot
+    (SteamCloudAppMismatch otherwise).
     """
     if snapshot_zip.is_symlink() or not snapshot_zip.is_file():
         raise FileNotFoundError(f"Snapshot not found: {snapshot_zip}")
@@ -1224,9 +1209,7 @@ def restore_snapshot_safely(
         has_cloud = archive_has_steamcloud(snapshot_zip)
         if has_cloud and any(name == "steamcloud" for name, _ in extra_dirs or ()):
             want = snapshot_steamcloud_appid(snapshot_zip)
-            # Snapshots taken before the app id was recorded: only the app's own ones (never an import).
-            legacy_ok = want is None and "ludusavi-import" not in snapshot_zip.name and steam_appid is not None
-            if not legacy_ok and (want is None or want != str(steam_appid)):
+            if want is None or want != str(steam_appid):
                 raise SteamCloudAppMismatch(want, steam_appid)
     if state:
         state_snap = snapshot_prefix_state(
@@ -1242,22 +1225,18 @@ def restore_snapshot_safely(
         prefix_dir, game_name, "pre-restore", keep=0,
         game_dir=game_dir, steam_appid=steam_appid, dest_root=dest_root, extra_dirs=extra_dirs,
     )
-    skipped_list = skipped if skipped is not None else []
     try:
         count = _restore_saves_archive(
             snapshot_zip,
             prefix_dir,
             game_dir,
             extra_dirs=extra_dirs,
-            skipped=skipped_list,
             game_name=game_name,
             steam_appid=steam_appid,
             enforce_game_roots=False,
         )
     except Exception as exc:
         raise _wrap_restore_error(exc, safety) from exc
-    if count == 0 and skipped_list:
-        raise RuntimeError(tr("save_sync.home_only_unsupported", name=game_name))
     return count, safety
 
 
@@ -1575,37 +1554,23 @@ def _sync_root_token(sync_root: Path) -> str:
         return str(sync_root)
 
 
-def _sync_base_key(sync_root: Path, slug: str) -> str:
-    try:
-        root = str(sync_root.resolve())
-    except OSError:
-        root = str(sync_root)
-    return f"{root}|{slug}"
-
-
 def _sync_base_scoped_key(sync_root: Path, slug: str) -> str:
     return f"v2|{_device_scope_id()}|{_sync_root_token(sync_root)}|{slug}"
 
 
 def _sync_base_entry(data: dict[str, object], sync_root: Path, slug: str) -> object:
-    """Resolve the sync base entry, honoring N-1 legacy updates if an older DeckInstall ran last."""
+    """Resolve the sync base entry for this device or machine."""
     root_token = _sync_root_token(sync_root)
     scoped_key = _sync_base_scoped_key(sync_root, slug)
-    legacy_key = _sync_base_key(sync_root, slug)
     scoped = data.get(scoped_key)
-    legacy = data.get(legacy_key)
     if isinstance(scoped, dict):
-        # If an N-1 client updated the legacy key since our last v2 write, prefer the newer legacy state.
-        mirror = scoped.get("legacy_mirror")
-        if isinstance(mirror, dict) and isinstance(legacy, dict) and legacy != mirror:
-            return legacy
         return scoped
     others = [
         v for k, v in data.items()
         if isinstance(k, str) and k.startswith("v2|") and k.endswith(f"|{root_token}|{slug}") and k != scoped_key
     ]
     if not others:
-        return legacy
+        return None
     # Another id recorded on this same computer (its id was lost: "Remove everything", a cleaned
     # home): that base is this device's. A different computer on a shared microSD never matches
     # (machine-ids are unique per OS install; a cloned install with a copied one is misconfigured).
@@ -1642,15 +1607,6 @@ def _read_sync_base_pair(prefix_dir: Path, sync_root: Path, slug: str) -> tuple[
     return "", ""
 
 
-def _link_key(sync_root: Path, game_dir: Path | None, game_name: str) -> str:
-    """Legacy absolute-path link key (kept for N/N-1 interoperability)."""
-    try:
-        root = str(sync_root.resolve())
-    except OSError:
-        root = str(sync_root)
-    return f"{root}|link|{game_dir if game_dir is not None else game_name}"
-
-
 def _portable_link_key(sync_root: Path, game_dir: Path | None, game_name: str) -> str:
     """Mountpoint-independent link key (uses manifest uid when available, else full path/name)."""
     ident: str
@@ -1681,16 +1637,7 @@ def _read_sync_link(prefix_dir: Path, sync_root: Path, game_dir: Path | None, ga
         return "", ""
     if not isinstance(data, dict):
         return "", ""
-    pkey = _portable_link_key(sync_root, game_dir, game_name)
-    lkey = _link_key(sync_root, game_dir, game_name)
-    value = data.get(pkey)
-    legacy = data.get(lkey)
-    if isinstance(value, dict):
-        mirror = value.get("legacy_mirror")
-        if isinstance(mirror, dict) and isinstance(legacy, dict) and legacy != mirror:
-            value = legacy
-    elif isinstance(legacy, dict):
-        value = legacy
+    value = data.get(_portable_link_key(sync_root, game_dir, game_name))
     if not isinstance(value, dict):
         return "", ""
     slug, save_id = value.get("slug"), value.get("save_id")
@@ -1715,12 +1662,7 @@ def _record_sync_link(
                     data = loaded if isinstance(loaded, dict) else {}
                 except ValueError:
                     data = {}
-            legacy_entry = {"slug": slug, "save_id": save_id}
-            data[_portable_link_key(sync_root, game_dir, game_name)] = {
-                **legacy_entry,
-                "legacy_mirror": legacy_entry,
-            }
-            data[_link_key(sync_root, game_dir, game_name)] = legacy_entry
+            data[_portable_link_key(sync_root, game_dir, game_name)] = {"slug": slug, "save_id": save_id}
             atomic_write_bytes(state_path, json.dumps(data, indent=2).encode("utf-8"))
     except OSError:
         logging.warning("Could not record the sync link of %s in %s", game_name, prefix_dir, exc_info=True)
@@ -1805,12 +1747,15 @@ def _record_sync_base(
                         data = loaded
                 except ValueError:
                     data = {}
-            legacy_entry = {"remote": digest, "local": local_digest or digest, "rev": rev_id}
-            scoped: dict[str, object] = {**legacy_entry, "legacy_mirror": legacy_entry, "at": time.time()}
+            scoped: dict[str, object] = {
+                "remote": digest,
+                "local": local_digest or digest,
+                "rev": rev_id,
+                "at": time.time(),
+            }
             if tag := repo.machine_tag():
                 scoped["machine"] = tag
             data[_sync_base_scoped_key(sync_root, slug)] = scoped
-            data[_sync_base_key(sync_root, slug)] = legacy_entry
             atomic_write_bytes(state_path, json.dumps(data, indent=2).encode("utf-8"))
     except OSError:
         logging.warning("Could not record sync base for %s in %s", slug, prefix_dir, exc_info=True)
@@ -2033,16 +1978,14 @@ def _parse_sync_zip_entry(
     game_dir: Path | None = None,
     steam_appid: int | None = None,
 ) -> tuple[str, tuple[str, ...]] | None:
-    """Extract (section, rel_parts) for valid users/, ProgramData/, game/, home/, or extra save entries."""
+    """Extract (section, rel_parts) for valid users/, ProgramData/, game/, or extra save entries."""
     del game_dir, steam_appid
     if not filename or filename.startswith("/") or "\\" in filename:
         return None
     parts = Path(filename).parts
     if any(p in ("..", "", ".") for p in parts):
         return None
-    if parts and parts[0] == "registry":  # Wine registry exports from older versions: ignored
-        return None
-    valid_sections = ("users", "ProgramData", "game", "home", *EXTRA_SECTIONS)
+    valid_sections = ("users", "ProgramData", "game", *EXTRA_SECTIONS)
     if len(parts) >= 2 and parts[0] in valid_sections:
         found = parts[0], parts[1:]
     elif len(parts) >= 3 and parts[1] in valid_sections:
@@ -2065,7 +2008,6 @@ def pull_game_saves(
     rev_id: str = "",
     steam_running: Callable[[], bool] | None = None,
     expected_heads: set[str] | frozenset[str] | None = None,
-    skipped: list[str] | None = None,
 ) -> tuple[int, Path | None]:
     """Verify a private copy of the shared version, snapshot local saves, then restore that copy.
 
@@ -2135,7 +2077,6 @@ def pull_game_saves(
                 steam_appid=steam_appid,
                 extra_dirs=extra_dirs,
             )
-            skipped_list = skipped if skipped is not None else []
             try:
                 restored_files = _restore_saves_archive(
                     copy,
@@ -2143,7 +2084,6 @@ def pull_game_saves(
                     game_dir,
                     source.created_at or None,
                     extra_dirs=extra_dirs,
-                    skipped=skipped_list,
                     game_name=game_name,
                     steam_appid=steam_appid,
                 )
@@ -2153,8 +2093,6 @@ def pull_game_saves(
             copy.unlink(missing_ok=True)
 
         if restored_files == 0:
-            if skipped_list:
-                raise RuntimeError(tr("save_sync.home_only_unsupported", name=game_name))
             return 0, snap_path
 
         if source.content_digest and prefix_dir.is_dir():
@@ -2302,17 +2240,13 @@ def _restore_saves_archive(
     game_dir: Path | None,
     remote_updated_at: float | None = None,
     extra_dirs: ExtraDirs | None = None,
-    skipped: list[str] | None = None,
     *,
     verify_only: bool = False,
     game_name: str = "",
     steam_appid: int | None = None,
     enforce_game_roots: bool = True,
 ) -> int:
-    """Extract bounded save entries into explicitly selected prefix, game and extra roots.
-
-    Legacy "home" entries are not restored and their paths are appended to skipped.
-    """
+    """Extract bounded save entries into explicitly selected prefix, game and extra roots."""
     root_prefix = _unwrap_prefix_root(prefix_dir)
     extras = {name: root for name, root in (extra_dirs or ()) if name in EXTRA_SECTIONS}
     staged_by_target: dict[Path, Path] = {}
@@ -2329,13 +2263,6 @@ def _restore_saves_archive(
                 enforce_game_roots=enforce_game_roots,
             )
             has_prefix = root_prefix.is_dir() or not extras  # an extras-only game (no prefix) never gets one created
-            if has_prefix and not root_prefix.is_dir():  # nor a native game whose archive holds only home files
-                sections = {
-                    p[0]
-                    for info in infolist[:_RESTORE_MAX_ENTRIES]
-                    if (p := _parse_sync_zip_entry(info.filename))
-                }
-                has_prefix = not sections or bool(sections - {"home"})
 
             if has_prefix:
                 if root_prefix.is_symlink():
@@ -2365,10 +2292,6 @@ def _restore_saves_archive(
                 if parsed is None:
                     continue
                 section, rel_parts = parsed
-                if section == "home":
-                    if skipped is not None:
-                        skipped.append("/".join(rel_parts))
-                    continue
                 # Block symlink entries stored in POSIX zip attributes.
                 if stat.S_ISLNK((info.external_attr >> 16) & 0o170000):
                     continue
@@ -2669,12 +2592,8 @@ def list_unlinked_sync_copies(sync_root: Path, plan: Sequence[SyncPlanItem]) -> 
 
 
 def _ancestry_still_arriving(state: repo.RepoState, ids: Iterable[str]) -> bool:
-    """True when a revision names a parent that is not here yet (and can still arrive).
-
-    A legacy parent (an old latest.zip that an older DeckInstall has since rewritten) never
-    comes back, so it is not "arriving".
-    """
-    return any(i not in state.revisions and not i.startswith(repo.LEGACY_PARENT_PREFIX) for i in ids)
+    """True when a revision names a parent that is not here yet (and can still arrive)."""
+    return any(i not in state.revisions for i in ids)
 
 
 def _plan_action_detailed(
@@ -2862,17 +2781,9 @@ class SaveArchiveEntry:
     size_bytes: int
 
 
-def list_save_archives(
-    saves_dir: Path | None = None,
-    legacy_backups_dir: Path | None = None,
-    *,
-    home_dir: Path | None = None,
-) -> list[SaveArchiveEntry]:
-    """List backup and snapshot ZIP archives across current and legacy save folders."""
+def list_save_archives(saves_dir: Path | None = None) -> list[SaveArchiveEntry]:
+    """List backup and snapshot ZIP archives in the saves folder."""
     base_saves = saves_dir or default_saves_dir()
-    legacy_dirs = (legacy_backups_dir,) if legacy_backups_dir is not None else tuple(
-        (home_dir or Path.home()) / "Backups" / name for name in LIBRARY_DIRNAMES
-    )
     seen: set[Path] = set()
     entries: list[SaveArchiveEntry] = []
 
@@ -2898,14 +2809,13 @@ def list_save_archives(
             )
         )
 
-    for bdir in (base_saves / "backups", *legacy_dirs):
-        if not bdir.is_dir() or bdir.is_symlink():
-            continue
+    bdir = base_saves / "backups"
+    if bdir.is_dir() and not bdir.is_symlink():
         try:
             for child in bdir.iterdir():
                 _add_entry(child, "backup", child.name, "")
         except OSError:
-            continue
+            pass
 
     snapshots_root = base_saves / "snapshots" if saves_dir is not None else snapshots_dir()
     try:

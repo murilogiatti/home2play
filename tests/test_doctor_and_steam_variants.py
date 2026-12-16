@@ -133,22 +133,6 @@ def test_clean_child_env_drops_appimage_paths() -> None:
     assert env == {"PATH": "/usr/bin", "HOME": "/home/u"}
 
 
-def test_old_dedicated_gpu_option_is_dropped_from_launch_lines() -> None:
-    # The GPU is always automatic now: the PRIME variables of the removed option go on any rewrite.
-    from home2play import launch_presets
-
-    nvidia = (
-        "__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only "
-        "MANGOHUD=1 MANGOHUD_CONFIG=font_size=32 PROTON_LOG=0 %command% -dx11 DRI_PRIME=1"
-    )
-    # Only those variables go: the user's own options and the game's arguments stay as written.
-    expected = "MANGOHUD=1 MANGOHUD_CONFIG=font_size=32 PROTON_LOG=0 %command% -dx11 DRI_PRIME=1"
-    assert launch_presets.migrate_launch_options(nvidia) == expected
-    assert launch_presets.migrate_launch_options("DRI_PRIME=1 %command%") == "%command%"
-    assert launch_presets.migrate_launch_options("DRI_PRIME=1 -dx11 DRI_PRIME=1") == "-dx11 DRI_PRIME=1"
-    assert "prime" not in launch_presets.FLAGS and "prime" not in launch_presets.parse_presets(nvidia)
-
-
 def test_debug_log_preset_round_trip() -> None:
     from home2play import launch_presets
 

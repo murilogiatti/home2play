@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
 
 from . import save_sync_repo
-from .app_paths import config_dir, formerly_fixed_path
+from .app_paths import config_dir
 from .fsutil import FileIdentity, file_identity, file_lock, open_regular_fd
 from .i18n import tr
 
@@ -97,9 +97,7 @@ HEADER_DEADLINE_SECS = 30.0
 MIN_FREE_DISK_BYTES = 1 * 1024 * 1024 * 1024  # 1 GiB minimum free space after PUT
 MAX_PEER_SESSION_BYTES = 8 * 1024 * 1024 * 1024
 _TRUSTED_PEERS_FILENAME = "lan_trusted_peers.json"
-DEFAULT_TRUSTED_PEERS_PATH = formerly_fixed_path(
-    config_dir() / _TRUSTED_PEERS_FILENAME, config_dir(home=Path.home()) / _TRUSTED_PEERS_FILENAME,
-)
+DEFAULT_TRUSTED_PEERS_PATH = config_dir() / _TRUSTED_PEERS_FILENAME
 
 
 class LanSyncError(RuntimeError):

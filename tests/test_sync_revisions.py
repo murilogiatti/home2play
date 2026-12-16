@@ -305,21 +305,6 @@ def test_transport_leftovers_are_ignored(two: dict[str, Path]) -> None:
     assert list(state.revisions) == [pushed.stem] and state.waiting == []
 
 
-def test_a_lost_legacy_parent_is_not_reported_as_still_arriving(tmp_path: Path) -> None:
-    state = repo.RepoState()
-    rev = repo.Revision(rev_id="a" * 32, path=tmp_path / "x.zip", parents=(repo.LEGACY_PARENT_PREFIX + "b" * 32,),
-                        save_id="s", content_digest="c" * 64, file_count=1, uncompressed_bytes=1, created_at=1.0)
-    other = repo.Revision(rev_id="d" * 32, path=tmp_path / "y.zip", parents=(), save_id="s",
-                          content_digest="e" * 64, file_count=1, uncompressed_bytes=1, created_at=2.0)
-    state.revisions = {rev.rev_id: rev, other.rev_id: other}
-    assert not save_sync._ancestry_still_arriving(state, rev.parents)
-    assert save_sync._ancestry_still_arriving(state, ["f" * 32])
-    action, reason, *_ = save_sync._plan_action_detailed(
-        state, state.distinct_heads(), True, None, tmp_path, tmp_path, "g"
-    )
-    assert action == "CONFLICT" and "still arriving" not in reason
-
-
 def test_cleanup_keeps_heads_recent_ancestors_and_history(two: dict[str, Path]) -> None:
     _start_both(two)  # B synced v1 and stays offline from now on
     for i in range(2, 8):
@@ -557,26 +542,6 @@ def test_sync_link_survives_microsd_remount_at_new_mountpoint(tmp_path: Path) ->
 
     slug, sid = save_sync._read_sync_link(pfx, sync_root, mount_b_game, "MyGame")
     assert (slug, sid) == ("MyGame", "sid-123")
-
-
-def test_sync_base_honors_n_minus_1_legacy_update(tmp_path: Path) -> None:
-    pfx = tmp_path / "pfx"
-    pfx.mkdir()
-    sync_root = tmp_path / "sync"
-    sync_root.mkdir()
-    save_sync_repo.open_sync_root(sync_root, initialize=True)
-
-    save_sync._record_sync_base(pfx, sync_root, "G", "digest-a", rev_id="rev-a")
-    assert save_sync._read_sync_base_rev(pfx, sync_root, "G") == "rev-a"
-
-    # Simulate v0.42.1 (N-1) updating only the legacy key to rev-b
-    state_path = pfx / save_sync._SYNC_BASE_FILE
-    data = json.loads(state_path.read_text(encoding="utf-8"))
-    data[save_sync._sync_base_key(sync_root, "G")] = {"remote": "digest-b", "local": "digest-b", "rev": "rev-b"}
-    state_path.write_text(json.dumps(data), encoding="utf-8")
-
-    # N must see rev-b instead of stale rev-a
-    assert save_sync._read_sync_base_rev(pfx, sync_root, "G") == "rev-b"
 
 
 def test_save_sync_c3_exact_entry_limit_push_and_pull_symmetry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -20,7 +20,7 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
 
-from .library import LIBRARY_DIRNAMES_LOWER
+from .library import LIBRARY_DIRNAME
 
 _MAX_DEPTH = 4
 _MAX_ENTRIES = 6000
@@ -93,7 +93,7 @@ _CONTAINER_NAMES = frozenset(
     {
         "games", "jogos", "common", "steamapps", "heroic", "lutris", "faugus", "faugus-launcher",
         "downloads", "desktop", "documents", "documentos", "área de trabalho", "transferências",
-        "syncthing", *LIBRARY_DIRNAMES_LOWER, "media", "mnt", "run",
+        "syncthing", LIBRARY_DIRNAME.lower(), "media", "mnt", "run",
     }
 )
 
@@ -612,7 +612,7 @@ def _is_container(path: Path) -> bool:
     # counts where such folders live, so a game called "Run" or "Games" is still walked.
     name = resolved.name.lower()
     if name in _CONTAINER_NAMES and (
-        resolved.parent == home or resolved.parent.name.lower() in ("steamapps", "heroic", *LIBRARY_DIRNAMES_LOWER)
+        resolved.parent == home or resolved.parent.name.lower() in ("steamapps", "heroic", LIBRARY_DIRNAME.lower())
         or os.path.ismount(resolved.parent) or name in ("common", "steamapps")
     ):
         return True

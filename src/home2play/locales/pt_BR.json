@@ -1,5 +1,5 @@
 {
-  "launcher.appimage_missing": "O home2play não foi encontrado em {path}, ~/.local/bin/home2play ou ~/.local/bin/deckinstall.",
+  "launcher.appimage_missing": "O home2play não foi encontrado em {path} nem em ~/.local/bin/home2play.",
   "launcher.python_missing": "O interpretador Python do home2play não foi encontrado em {path}.",
   "launcher.env_defined": "<definida>",
   "archive.unsafe_symlink_attribute": "Atributo de link simbólico inseguro no arquivo {name}.",
@@ -770,11 +770,9 @@
   "saves.column_now_tip": "Espaço que uma cópia dos saves ocuparia agora, sem contar caches e logs.",
   "saves.nexus_running": "Feche o Nexus Launcher antes de restaurar. Com ele aberto, a nuvem do Xbox pode sobrescrever os saves restaurados.",
   "saves.nexus_cloud_warning": "Jogo do Nexus (Microsoft Store/Game Pass): na próxima vez que você abrir o jogo, a nuvem do Xbox pode pedir para escolher entre estes saves e os da nuvem.",
-  "saves.home_skipped": "{count} arquivo(s) de fora do jogo foram ignorados.",
   "saves.too_many_entries": "O backup de saves excede o limite máximo de arquivos ({limit}).",
   "saves.file_too_large": "O arquivo de save {name} é grande demais ({size}; o limite é {limit}).",
   "saves.total_too_large": "Os saves são grandes demais para fazer backup ({size}; o limite é {limit}).",
-  "save_sync.home_only_unsupported": "Não foi possível restaurar {name}: este backup contém apenas arquivos antigos da pasta pessoal, que não são mais suportados.",
   "saves.steam_running": "Feche a Steam antes de restaurar saves da Nuvem Steam. Com ela aberta, a sincronização pode sobrescrever os arquivos restaurados.",
   "saves.close_steam_and_continue": "Fechar a Steam e continuar",
   "saves.steamcloud_appid_mismatch": "Não foi possível restaurar os saves da Nuvem Steam. A cópia é do AppID {snap} e o jogo selecionado usa {target}.",

@@ -1114,10 +1114,10 @@ def sync_prefix_symlinks(
     paths: SteamPaths,
     links_root: Path | None = None,
 ) -> tuple[int, int]:
-    """Create Shortix-style named symlinks in ~/Games/.prefixes/<Game> -> compatdata/<appid>."""
-    from .standalone import get_legacy_prefixes_dir
+    """Create Shortix-style named symlinks in Prefixes/<Game> -> compatdata/<appid>."""
+    from .standalone import get_prefixes_dir
 
-    root = links_root or get_legacy_prefixes_dir()
+    root = links_root or get_prefixes_dir()
     root.mkdir(parents=True, exist_ok=True)
     # On-disk name shared with earlier releases.
     manifest_file = root / ".deckinstall_links.json"

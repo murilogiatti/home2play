@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .app_paths import config_dir, formerly_fixed_path, open_settings
+from .app_paths import config_dir, open_settings
 from .fsutil import symlink_points_to
 from .launcher_scan import ExternalLauncherGame
 from .standalone import resolve_game_icon
@@ -28,9 +28,7 @@ from .steam_prefixes import (
 from .steam_vdf import add_or_update_shortcut
 
 _PRESETS_FILENAME = "external_launch_presets.json"
-_PRESETS_FALLBACK_FILE = formerly_fixed_path(
-    config_dir() / _PRESETS_FILENAME, config_dir(home=Path.home()) / _PRESETS_FILENAME,
-)
+_PRESETS_FALLBACK_FILE = config_dir() / _PRESETS_FILENAME
 
 
 def _external_game_preset_key(ext: ExternalLauncherGame) -> str:

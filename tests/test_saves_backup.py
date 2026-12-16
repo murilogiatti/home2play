@@ -74,11 +74,11 @@ def test_snapshot_after_play_once_per_finished_session(tmp_path: Path) -> None:
     snaps = tmp_path / "snaps"
     log = tmp_path / "logs" / "run.log"
     log.parent.mkdir()
-    log.write_text("== DeckInstall: starting My Game\n")  # still running: no exit line yet
+    log.write_text("== home2play: starting My Game\n")  # still running: no exit line yet
     kw = {"dest_root": snaps}
     assert save_sync.snapshot_after_play(prefix, "My Game", log, **kw) is None
 
-    log.write_text("== DeckInstall: starting My Game\n== DeckInstall: exit code 0 at now\n")
+    log.write_text("== home2play: starting My Game\n== home2play: exit code 0 at now\n")
     first = save_sync.snapshot_after_play(prefix, "My Game", log, **kw)
     assert first is not None and "after-play" in first.name
     assert save_sync.snapshot_after_play(prefix, "My Game", log, **kw) is None  # same session
@@ -417,7 +417,7 @@ def test_backup_sync_page_lists_games_and_snapshots_now(tmp_path: Path) -> None:
         mock.patch.object(ui.MainWindow, "_refresh_games"),
         mock.patch.object(ui.MainWindow, "_redetect_steam"),
         mock.patch.object(
-            ssd, "list_save_archives", lambda: save_sync.list_save_archives(tmp_path / "x", tmp_path / "legacy")
+            ssd, "list_save_archives", lambda: save_sync.list_save_archives(tmp_path / "x")
         ),
         mock.patch.object(save_sync, "snapshots_dir", return_value=tmp_path / "x" / "snapshots"),
     ):
@@ -550,19 +550,12 @@ class TestSavesBackupNewFeatures(unittest.TestCase):
             self.assertEqual((sys32 / "dxgi.dll").read_bytes(), b"orig-dxgi")
 
 
-def test_save_sync_slug_collision_and_legacy_compat(tmp_path: Path) -> None:
+def test_save_sync_slug_collision(tmp_path: Path) -> None:
     snaps = tmp_path / "snapshots"
     # Fresh games with colliding ASCII punctuation get distinct folders.
     d1 = save_sync.snapshot_dir_for("Halo: Reach", snaps)
     d2 = save_sync.snapshot_dir_for("Halo - Reach", snaps)
     assert d1 != d2
-
-    # Legacy folder belonging to "Halo: Reach" is preserved on lookup, while "Halo - Reach" stays isolated.
-    legacy = snaps / "halo-reach"
-    legacy.mkdir(parents=True)
-    (legacy / ".deckinstall_snapshot.json").write_text(json.dumps({"name": "Halo: Reach"}), encoding="utf-8")
-    assert save_sync.snapshot_dir_for("Halo: Reach", snaps) == legacy
-    assert save_sync.snapshot_dir_for("Halo - Reach", snaps) != legacy
 
     # pre-sync-pull snapshots are protected from rotation.
     assert save_sync._PROTECTED_SNAPSHOT_RE.search("20260101-120000-pre-sync-pull.zip")
@@ -860,12 +853,11 @@ def test_dialog_ludusavi_setting_dir_and_export_overwrite_confirmation(tmp_path:
             app.processEvents()
 
 
-@pytest.mark.parametrize("app", ["home2play", "DeckInstall"])  # this version's run logs and earlier ones
-def test_snapshot_after_play_reads_the_exit_line_of_both_log_formats(tmp_path: Path, app: str) -> None:
+def test_snapshot_after_play_reads_the_exit_line(tmp_path: Path) -> None:
     prefix, _save = _prefix(tmp_path)
     log = tmp_path / "logs" / "run.log"
     log.parent.mkdir()
-    log.write_text(f"== {app}: starting My Game\n== {app}: exit code 0 at now\n")
+    log.write_text("== home2play: starting My Game\n== home2play: exit code 0 at now\n")
     assert save_sync.snapshot_after_play(prefix, "My Game", log, dest_root=tmp_path / "snaps") is not None
 
 

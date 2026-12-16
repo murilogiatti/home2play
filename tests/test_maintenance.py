@@ -67,7 +67,7 @@ class MaintenanceTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            games_dir = home / "Games"
+            games_dir = home / "home2play" / "Games"
             prefixes_dir = games_dir / ".prefixes"
             active_prefix = prefixes_dir / "ActiveGame"
             (active_prefix / "drive_c" / "users").mkdir(parents=True)
@@ -149,9 +149,9 @@ class MaintenanceTests(unittest.TestCase):
                 candidates = find_cleanup_candidates(None, include_system_caches=True, home_dir=home)
                 self.assertEqual({c.path for c in candidates}, {older, current})
                 _write_standalone_manifest(
-                    home / "Games",
+                    home / "home2play" / "Games",
                     "PinnedGame",
-                    home / "Games" / ".prefixes" / "PinnedGame",
+                    home / "home2play" / "Games" / ".prefixes" / "PinnedGame",
                     proton_name=older.name,
                 )
                 candidates = find_cleanup_candidates(None, include_system_caches=True, home_dir=home)

@@ -45,9 +45,6 @@ from . import __app_name__, ui_kit
 from .i18n import available_languages, tr
 from .modes import is_immutable_os
 from .runtime_manager import check_ntsync, enable_ntsync
-from .standalone import (
-    uses_library_layout,
-)
 from .steam_paths import is_gamescope_session
 from .ui_cards import (
     SHORTCUT_DESKTOP_KEY,
@@ -500,11 +497,6 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.add_library_combo.setAccessibleDescription(tr("add.library_tooltip"))
     win.add_library_combo.currentIndexChanged.connect(win._remember_library_choice)
     run_form.addRow(tr("add.library"), win.add_library_combo)
-    if not uses_library_layout():
-        win.add_library_combo.setVisible(False)
-        label_item = run_form.labelForField(win.add_library_combo)
-        if label_item is not None:
-            label_item.setVisible(False)
 
     win.chk_keep_in_place = QCheckBox(tr("add.keep_in_place"))
     win.chk_keep_in_place.setChecked(False)

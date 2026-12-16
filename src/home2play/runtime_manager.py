@@ -33,7 +33,7 @@ from typing import IO, TYPE_CHECKING, Any, ParamSpec, TypeVar
 import requests
 
 from . import __version__
-from .app_paths import cache_dir, data_dir, env, formerly_fixed_path
+from .app_paths import cache_dir, data_dir, env
 from .fsutil import (
     FileIdentity,
     atomic_write_bytes,
@@ -250,7 +250,7 @@ def detect_gpu_profile() -> GpuProfile:
 
 def get_runtime_dir() -> Path:
     """Return the portable home2play runtime root directory."""
-    return formerly_fixed_path(data_dir() / "runtime", data_dir(home=Path.home()) / "runtime")
+    return data_dir() / "runtime"
 
 
 def get_umu_dir() -> Path:

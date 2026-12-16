@@ -1,5 +1,5 @@
 {
-  "launcher.appimage_missing": "home2play was not found at {path}, ~/.local/bin/home2play or ~/.local/bin/deckinstall.",
+  "launcher.appimage_missing": "home2play was not found at {path} or ~/.local/bin/home2play.",
   "launcher.python_missing": "The Python interpreter for home2play was not found at {path}.",
   "launcher.env_defined": "<set>",
   "archive.unsafe_symlink_attribute": "Unsafe symlink attribute in archive {name}.",
@@ -770,11 +770,9 @@
   "saves.column_now_tip": "Estimated size of a save copy made now, excluding caches and logs.",
   "saves.nexus_running": "Close Nexus Launcher before restoring. While it runs, the Xbox cloud may overwrite the restored saves.",
   "saves.nexus_cloud_warning": "Nexus game (Microsoft Store/Game Pass): next time you open the game, the Xbox cloud may ask you to pick between these saves and the cloud ones.",
-  "saves.home_skipped": "{count} file(s) outside the game were skipped.",
   "saves.too_many_entries": "Save backup exceeds the maximum entry count ({limit}).",
   "saves.file_too_large": "Save file {name} is too large ({size}; limit is {limit}).",
   "saves.total_too_large": "Saves are too large to back up ({size}; limit is {limit}).",
-  "save_sync.home_only_unsupported": "Cannot restore {name}: this backup only contains legacy home-folder files, which are no longer supported.",
   "saves.steam_running": "Close Steam before restoring Steam Cloud saves. While it runs, Steam may sync over the restored files.",
   "saves.close_steam_and_continue": "Close Steam and continue",
   "saves.steamcloud_appid_mismatch": "Couldn't restore these Steam Cloud saves. The backup is for AppID {snap} and the selected game uses {target}.",

@@ -51,8 +51,6 @@ MAX_ZIP_DIRECTORY_BYTES = 96 * 1024 * 1024
 _DEFAULT_MAX_ENTRIES = 20_000
 _DEFAULT_MAX_FILE_BYTES = 512 * 1024 * 1024
 _DEFAULT_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
-# Some current revisions still reference synthetic parents from older releases.
-LEGACY_PARENT_PREFIX = "legacy-"
 
 
 class SyncFolderUnavailable(RuntimeError):
@@ -227,7 +225,7 @@ def is_new_sync_root(sync_root: Path) -> bool:
 
 
 def sync_root_id(sync_root: Path) -> str:
-    """Return the additive root_id recorded in .deckinstall-sync.json, or '' for legacy markers."""
+    """Return the root_id recorded in .deckinstall-sync.json, or '' when absent."""
     marker = sync_root / ROOT_MARKER
     try:
         if marker.is_file() and not marker.is_symlink():
@@ -347,8 +345,6 @@ def _appid_or_none(value: object) -> int | None:
 
 
 def _valid_parent_id(rev_id: str) -> bool:
-    if rev_id.startswith(LEGACY_PARENT_PREFIX):
-        return _is_hex(rev_id[len(LEGACY_PARENT_PREFIX):], 32)
     return _is_hex(rev_id, 32)
 
 

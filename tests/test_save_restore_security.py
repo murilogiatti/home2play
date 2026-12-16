@@ -179,7 +179,6 @@ def test_local_snapshot_never_writes_game_or_registry_entries(tmp_path: Path) ->
     snap = snaps / "local.zip"
     with zipfile.ZipFile(snap, "w") as f:
         f.writestr("snap/game/old_root/slot1.sav", b"OLD")
-        f.writestr("registry/users/steamuser/Documents/reg.sav", b"FROM_REGISTRY")
         f.writestr("snap/users/steamuser/Documents/My Games/x.sav", b"SAVE")
 
     with mock.patch.object(save_sync, "_home_root", return_value=home):

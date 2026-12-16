@@ -282,7 +282,8 @@ def build_save_rows(targets: list[SaveTarget], archives: list[SaveArchiveEntry])
     for t in targets:
         current = snapshot_dir_for(t.name, prefix_dir=t.prefix_dir, game_dir=t.game_dir).name
         aliases = (_game_slug_hashed(t.name), _slugify(t.name))
-        # Leave ambiguous legacy backups visible as unlinked, never guess their owner.
+        # State snapshots and Ludusavi imports are filed under the plain game name: fold them into the
+        # installed game, unless several games share that name (then they stay unlinked, never guessed).
         keys = [current] if current in stats else []
         keys.extend(k for k in dict.fromkeys(aliases) if owners[k] == 1 and k in stats)
         slug = keys[0] if keys else (_slugify(t.name) if owners[aliases[1]] == 1 else current)
@@ -1022,10 +1023,8 @@ def _restore_selected(win: MainWindow) -> None:
 
     def _ok(res: object) -> None:
         data = res if isinstance(res, tuple) else ()
-        count, safety, skipped = data[:3] if len(data) >= 3 else (0, None, 0)
+        count, safety, _ = data[:3] if len(data) >= 3 else (0, None, 0)
         msg = tr("saves.snapshot_restored", name=t.name, count=count, safety=safety or "-")
-        if skipped:
-            msg += "\n" + tr("saves.home_skipped", count=skipped)
         _info(win, msg)
         _offer_snapshot_cleanup(win, t, entry, data)
 
@@ -1092,17 +1091,16 @@ def _restore_job(t: SaveTarget, entry: SaveArchiveEntry) -> object:
         raise RuntimeError(tr("saves.steam_running"))
     if _is_wine_game_running():
         raise RuntimeError(tr("saves.game_running"))
-    skipped: list[str] = []
     try:
         count, safety = restore_snapshot_safely(
             entry.path, t.prefix_dir, t.name, state=entry.kind == "state_snapshot",
-            game_dir=t.game_dir, steam_appid=t.steam_appid, extra_dirs=t.extra_dirs, skipped=skipped,
+            game_dir=t.game_dir, steam_appid=t.steam_appid, extra_dirs=t.extra_dirs,
         )
     except SteamCloudAppMismatch as exc:
         raise RuntimeError(
             tr("saves.steamcloud_appid_mismatch", snap=exc.snap_appid or "?", target=exc.target_appid or "?")
         ) from exc
-    return count, safety, len(skipped)
+    return count, safety, 0
 
 
 def _restore_and_verify_job(t: SaveTarget, entry: SaveArchiveEntry) -> object:
@@ -1335,10 +1333,8 @@ def offer_existing_saves(win: MainWindow, game: StandaloneGame) -> None:
 
         def _restored(res: object) -> None:
             data = res if isinstance(res, tuple) else ()
-            count, safety, skipped = data[:3] if len(data) >= 3 else (0, None, 0)
+            count, safety, _ = data[:3] if len(data) >= 3 else (0, None, 0)
             msg = tr("saves.snapshot_restored", name=game.name, count=count, safety=safety or "-")
-            if skipped:
-                msg += "\n" + tr("saves.home_skipped", count=skipped)
             _info(win, msg)
             _offer_snapshot_cleanup(win, target, newest, data)
 
@@ -1653,14 +1649,8 @@ def open_save_sync_dialog(
     if folder_override is not None:
         saved_dir = str(folder_override)
     else:
-        # On-disk name shared with earlier releases.
-        legacy_default = Path.home() / "Sync" / "DeckInstallSaves"
         default_sync = str(sync_dir())
-        configured_dir = str(win.settings.value("save_sync/folder", default_sync) or default_sync)
-        if configured_dir == str(legacy_default) and not legacy_default.exists():
-            configured_dir = default_sync
-            win.settings.setValue("save_sync/folder", configured_dir)
-        saved_dir = configured_dir
+        saved_dir = str(win.settings.value("save_sync/folder", default_sync) or default_sync)
     sync_dir_edit = QLineEdit(saved_dir)
     btn_browse = QPushButton(tr("install.browse"))
     folder_row.addWidget(sync_dir_edit, 1)
@@ -1964,7 +1954,6 @@ def open_save_sync_dialog(
                                     )
                                     if not proceed:
                                         continue
-                            skipped_home: list[str] = []
                             if has_cloud and _steam_running_for_restore():
                                 raise RuntimeError(tr("saves.steam_running"))
                             restored, _ = pull_game_saves(
@@ -1978,12 +1967,9 @@ def open_save_sync_dialog(
                                 rev_id=pull_rev,
                                 steam_running=_steam_running_for_restore,
                                 expected_heads=expected_heads,
-                                skipped=skipped_home,
                             )
                             if restored > 0:
                                 pulled += 1
-                            if skipped_home:
-                                errors.append(f"{item.game_name}: {tr('saves.home_skipped', count=len(skipped_home))}")
                             if pull_rev and len(item.heads) > 1:
                                 # Publish the chosen saves only if the reviewed versions are still current.
                                 push_game_saves(

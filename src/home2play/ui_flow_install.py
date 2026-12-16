@@ -62,7 +62,6 @@ from .standalone import (
     get_games_dir,
     planned_game_dir,
     repaired_shortcut_start_dir,
-    uses_library_layout,
 )
 from .steam_paths import SteamPaths
 from .steam_vdf import ShortcutEntry
@@ -362,8 +361,6 @@ class InstallFlow:
 
     def _selected_library(self) -> tuple[bool, Library | None]:
         """Return (ok, library) for the install target; creates the library folder when needed."""
-        if not uses_library_layout():
-            return True, None
         data = str(self.add_library_combo.currentData() or "")
         kind, _, raw = data.partition(":")
         try:

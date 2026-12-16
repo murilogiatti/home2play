@@ -20,11 +20,10 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .app_paths import cache_dir as app_cache_dir
 from .app_paths import data_dir, saves_dir
 from .fsutil import desktop_exec_tokens, file_sha256, fsync_directory, remove_path_or_tree
 from .i18n import tr
-from .library import LIBRARY_DIRNAMES
+from .library import LIBRARY_DIRNAME
 from .manifest import find_manifest, new_uid
 from .operations import ReceiptItem, journal_dir, journal_lock, path_identity, record_receipt, write_journal
 from .steam_compat import get_compat_tool_map
@@ -79,9 +78,7 @@ _PREFIX_SAFE_CACHE_RELPATHS = (
     "AppData/Local/D3DSCache",
 )
 
-_OLD_APP_LOG_RE = re.compile(
-    r"^(?:home2play(?:-faults)?\.log\.[0-9]+|deckinstall(?:-faults)?\.log(?:\.[0-9]+)?)$"
-)
+_OLD_APP_LOG_RE = re.compile(r"^home2play(?:-faults)?\.log\.[0-9]+$")
 
 
 def _steam_library_accessible(lib_root: Path) -> bool:
@@ -223,7 +220,7 @@ class _ScanContext:
         home_dir: Path | None,
         selected_paths: set[Path] | None,
     ) -> None:
-        from .standalone import get_legacy_games_dir, list_standalone_games
+        from .standalone import get_games_dir, list_standalone_games
 
         self.paths = paths
         self.selected_paths = selected_paths
@@ -260,15 +257,12 @@ class _ScanContext:
             if home_dir is not None
             else Path(os.environ.get("XDG_DATA_HOME", "").strip() or (home / ".local" / "share")).expanduser()
         )
-        self.games_dir = (home_dir / "Games") if home_dir is not None else get_legacy_games_dir()
+        self.games_dir = (home_dir / LIBRARY_DIRNAME / "Games") if home_dir is not None else get_games_dir()
         self.standalone_prefixes_dir = self.games_dir / ".prefixes"
         self.standalone_games = list_standalone_games()
         self.custom_home_games = []
         if self._custom_home:
-            self.custom_home_games = [
-                *list_standalone_games(self.games_dir),
-                *(game for name in LIBRARY_DIRNAMES for game in list_standalone_games(self.home / name / "Games")),
-            ]
+            self.custom_home_games = list_standalone_games(self.home / LIBRARY_DIRNAME / "Games")
         self.external_scan_failed = False
         self.standalone_prefix_paths = self._protected_standalone_prefixes()
         self.active_external_prefixes = self._active_external_prefixes()
@@ -886,7 +880,6 @@ def _find_imported_save_backups(ctx: _ScanContext) -> Iterator[_Found]:
         return
     archives = list_save_archives(
         saves_dir=saves_dir(ctx.home) if ctx._custom_home else None,
-        home_dir=ctx.home,
     )
     for archive in archives:
         if archive.kind != "backup" or not _safe_scan_root(archive.path.parent):
@@ -928,18 +921,8 @@ def _find_unused_umu_database(ctx: _ScanContext) -> Iterator[_Found]:
             yield _plain("Runtime Data", database.name, database, database.stat().st_size), None
 
 
-def _find_old_protonfixes_cache(ctx: _ScanContext) -> Iterator[_Found]:
-    """Offer the protonfixes cache directory left behind by older DeckInstall versions."""
-    fixed = app_cache_dir(home=ctx.home)
-    roots = (fixed,) if ctx._custom_home else (app_cache_dir(), fixed)
-    for root in dict.fromkeys(roots):
-        cache = root / "protonfixes"
-        if _safe_scan_root(root) and cache.is_dir() and not cache.is_symlink():
-            yield _plain("Runtime Data", cache.name, cache), 0
-
-
 def _find_old_app_logs(ctx: _ScanContext) -> Iterator[_Found]:
-    """Offer rotated home2play logs and legacy deckinstall logs, never the active logs."""
+    """Offer rotated home2play logs, never the active logs."""
     fixed = data_dir(home=ctx.home)
     roots = (fixed,) if ctx._custom_home else (data_dir(), fixed)
     for root in dict.fromkeys(roots):
@@ -1011,7 +994,7 @@ def _find_managed_shader_caches(ctx: _ScanContext) -> Iterator[_Found]:
 
     roots = {item.root for item in ctx.libraries if item.available}
     if ctx._custom_home:
-        roots.update(ctx.home / name for name in LIBRARY_DIRNAMES)
+        roots.add(ctx.home / LIBRARY_DIRNAME)
     else:
         roots.add(lib.internal_library_root())
     seen: set[Path] = set()
@@ -1051,7 +1034,7 @@ def _find_library_leftovers(ctx: _ScanContext) -> Iterator[_Found]:
     libraries = ctx.libraries
     roots = {item.root for item in libraries if item.available}
     if ctx._custom_home:
-        roots.update(ctx.home / name for name in LIBRARY_DIRNAMES)
+        roots.add(ctx.home / LIBRARY_DIRNAME)
     else:
         roots.add(lib.internal_library_root())
     games = ctx.custom_home_games if ctx._custom_home else ctx.standalone_games
@@ -1083,7 +1066,7 @@ def _find_library_leftovers(ctx: _ScanContext) -> Iterator[_Found]:
 
     logs = data_dir(home=ctx.home) / "logs" if ctx._custom_home else game_logs_root()
     game_roots = {r / lib.GAMES for r in roots if lib_data_by_root.get(r) is not None}
-    if not ctx._custom_home and get_games_dir() != ctx.games_dir:
+    if not ctx._custom_home:
         game_roots.add(get_games_dir())
     for games_root in game_roots:
         if not _safe_scan_root(games_root):
@@ -1162,7 +1145,6 @@ RULES: tuple[CleanupRule, ...] = (
     CleanupRule("old_compat_tools", "runtimes", _find_old_compat_tools, deep=True),
     CleanupRule("runtime_leftovers", "runtimes", _find_runtime_leftovers, deep=True),
     CleanupRule("unused_umu_database", "runtimes", _find_unused_umu_database, deep=True),
-    CleanupRule("old_protonfixes_cache", "runtimes", _find_old_protonfixes_cache, deep=True),
 )
 
 

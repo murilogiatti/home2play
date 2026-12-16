@@ -113,7 +113,7 @@ def test_v2_library_survives_new_mount_point(tmp_path: Path) -> None:
 
 def test_cleanup_protects_prefix_recorded_only_in_v2(tmp_path: Path) -> None:
     home_dir = tmp_path / "home"
-    games_dir = home_dir / "Games"
+    games_dir = home_dir / "home2play" / "Games"
     prefixes_dir = games_dir / ".prefixes"
     game_dir = games_dir / "Active"
     game_dir.mkdir(parents=True)

@@ -331,7 +331,7 @@ class StandaloneAndVdfTests(unittest.TestCase):
                 from home2play import cleanup
 
                 stale = [
-                    c for c in cleanup.find_cleanup_candidates(home_dir=root)
+                    c for c in cleanup.find_cleanup_candidates()
                     if c.category == "Orphan Game Cache"
                 ]
                 self.assertEqual([c.path for c in stale], [cache])
@@ -339,7 +339,7 @@ class StandaloneAndVdfTests(unittest.TestCase):
                     "My Game", exe, source, keep_in_place=True, create_menu_shortcut=False
                 )
                 # The Maintenance delete rescans first: the cache has an owner now, so it stays.
-                deleted, freed, errors = cleanup.delete_cleanup_candidates_checked(candidates=stale, home_dir=root)
+                deleted, freed, errors = cleanup.delete_cleanup_candidates_checked(candidates=stale)
                 self.assertEqual((deleted, freed), (0, 0))
                 self.assertTrue(errors)
                 self.assertEqual((cache / "existing.cache").read_bytes(), b"keep-cache")
@@ -429,7 +429,7 @@ class StandaloneAndVdfTests(unittest.TestCase):
             steam_root = root / "Steam"
             paths = _make_steam_paths(steam_root)
 
-            games_dir = home_dir / "Games"
+            games_dir = home_dir / "home2play" / "Games"
             prefixes_dir = games_dir / ".prefixes"
 
             active_game_dir = games_dir / "ActiveGame"
@@ -969,26 +969,24 @@ class TestStandaloneNewFeatures(unittest.TestCase):
                 self.assertTrue((game.cache_dir / "dxvk").is_dir())
                 self.assertTrue((game.cache_dir / "mesa").is_dir())
 
-                # Create an orphaned shader cache under games_dir/.caches
-                orphan_dir = games_dir / ".caches" / "dead-game-cache"
+                # Create an orphaned shader cache under get_shader_caches_dir()
+                orphan_dir = standalone.get_shader_caches_dir() / "dead-game-cache"
                 orphan_dir.mkdir(parents=True)
                 (orphan_dir / "dxvk.cache").write_bytes(b"abcdef")
 
-                orphans = find_orphan_shader_caches(games_dir=games_dir)
+                orphans = find_orphan_shader_caches()
                 self.assertEqual([o.name for o in orphans], ["dead-game-cache"])
                 self.assertEqual(orphans[0].size_bytes, 6)
 
                 from home2play import cleanup
 
                 cands = [
-                    c for c in cleanup.find_cleanup_candidates(home_dir=tmp_path)
+                    c for c in cleanup.find_cleanup_candidates()
                     if c.category == "Orphan Game Cache"
                 ]
                 self.assertEqual([c.path for c in cands], [orphan_dir])
                 self.assertTrue(cleanup.is_default_checked(cands[0]))  # caches come back by themselves
-                deleted, freed, errors = cleanup.delete_cleanup_candidates_checked(
-                    candidates=cands, home_dir=tmp_path
-                )
+                deleted, freed, errors = cleanup.delete_cleanup_candidates_checked(candidates=cands)
                 self.assertEqual((deleted, freed, errors), (1, 6, []))
                 self.assertFalse(orphan_dir.exists())
                 self.assertTrue(game.cache_dir.is_dir())

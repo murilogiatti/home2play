@@ -84,7 +84,7 @@ def test_relocate_journal_kept_when_target_disk_unmounted(tmp_path: Path, monkey
     unmounted_target = tmp_path / "unmounted_sd" / "DeckInstall"
     new_dir = unmounted_target / "Games" / "G"
 
-    jdir = tmp_path / "state" / "DeckInstall" / "relocations"
+    jdir = tmp_path / "state" / "home2play" / "relocations"
     jdir.mkdir(parents=True)
     jfile = jdir / "g1.json"
     jfile.write_text(json.dumps({

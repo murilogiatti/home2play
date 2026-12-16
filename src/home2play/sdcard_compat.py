@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .extractor import check_disk_space
 from .fsutil import file_sha256
-from .library import LIBRARY_DIRNAMES, NON_UNIX_FS, fs_type_of, library_root_on_disk
+from .library import NON_UNIX_FS, fs_type_of, library_root_on_disk
 from .steam_paths import SteamPaths, dir_size_bytes, read_library_paths
 from .steam_prefixes import _raise_oserror
 from .steam_vdf import _steam_transaction_lock
@@ -111,10 +111,7 @@ def list_microsd_compatdata_targets(
         target = (
             vol / "steamapps" / "compatdata"
             if (vol / "steamapps").is_dir()
-            else next(
-                (vol / name / "compatdata" for name in LIBRARY_DIRNAMES if (vol / name / "compatdata").is_dir()),
-                library_root_on_disk(vol) / "compatdata",
-            )
+            else library_root_on_disk(vol) / "compatdata"
         )
         try:
             key = Path(os.path.realpath(target))

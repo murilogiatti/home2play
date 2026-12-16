@@ -14,16 +14,12 @@ from typing import NoReturn
 from . import __app_name__, __version__
 from .app_paths import (
     data_dir,
-    env,
-    migrate_command_link,
-    migrate_legacy_dirs,
-    migrate_saves_dir,
-    refresh_legacy_desktop_entries,
+    discover_desktop_entry_id,
+    install_command_link,
 )
 
 _MAX_FAULTS_LOG_BYTES = 2 * 1024 * 1024
 _LOG_CONFIGURED = False
-_PATHS_INITIALIZED = False
 
 
 class _PrivateRotatingFileHandler(logging.handlers.RotatingFileHandler):
@@ -50,15 +46,6 @@ def _data_log_dir() -> Path:
     return data_dir()
 
 
-def initialize_paths() -> None:
-    """Move old data folders into place; every entry point (CLI, `run`, the window) needs them."""
-    global _PATHS_INITIALIZED
-    if not _PATHS_INITIALIZED:
-        migrate_legacy_dirs()
-        migrate_saves_dir()
-        _PATHS_INITIALIZED = True
-
-
 def install_desktop_integration() -> None:
     """Point the `home2play` command and the menu entries at this AppImage.
 
@@ -73,9 +60,9 @@ def install_desktop_integration() -> None:
         appimage = get_running_appimage()
     if appimage is not None and appimage.name.endswith(".prev"):
         return  # the backup kept by an update: started by hand to compare, never installed
-    migrate_command_link(appimage)
+    install_command_link(appimage)
     if appimage is not None:
-        refresh_legacy_desktop_entries(appimage)
+        discover_desktop_entry_id(appimage)
 
 
 def configure_logging() -> None:
@@ -145,7 +132,6 @@ def run(argv: list[str] | None = None) -> NoReturn:
 
     Handles --version and --doctor without importing PySide6 or touching Qt/GL.
     """
-    initialize_paths()
     args = sys.argv[1:] if argv is None else list(argv)
     if args and args[0] == "run":
         if len(args) < 2 or not args[1].strip():
@@ -165,10 +151,6 @@ def run(argv: list[str] | None = None) -> NoReturn:
         raise SystemExit(doctor_main(args))
 
     configure_logging()
-    if not env("LIBRARY_DIR").strip():  # a library chosen by hand is left where it is
-        from .library import migrate_library_dir
-
-        migrate_library_dir()  # the interface only: never while a game started by home2play runs
     from .steam_paths import configure_qt_environment
 
     # Before any Qt import: portal theme only on the desktop, XWayland in Gaming Mode (SIGSEGV on the Deck).

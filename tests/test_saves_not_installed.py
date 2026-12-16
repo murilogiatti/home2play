@@ -68,7 +68,7 @@ def test_uninstalled_game_keeps_its_row_with_real_name(tmp_path: Path) -> None:
     (prefix / SAVE_REL).write_bytes(b"x")
     snaps = tmp_path / "x" / "snapshots"
     save_sync.auto_snapshot(prefix, "Héllo: World", "uninstall", dest_root=snaps)
-    archives = save_sync.list_save_archives(tmp_path / "x", tmp_path / "legacy")
+    archives = save_sync.list_save_archives(tmp_path / "x")
     with mock.patch.object(save_sync, "snapshots_dir", return_value=snaps):
         rows = ssd.build_save_rows([], archives)  # the game is gone from every list
     assert len(rows) == 1 and rows[0].target is None and rows[0].snapshots == 1
@@ -94,7 +94,7 @@ def test_page_imports_backup_of_games_not_installed(tmp_path: Path) -> None:
         mock.patch.object(ui.MainWindow, "_refresh_games"),
         mock.patch.object(ui.MainWindow, "_redetect_steam"),
         mock.patch.object(
-            ssd, "list_save_archives", lambda: save_sync.list_save_archives(tmp_path / "x", tmp_path / "legacy")
+            ssd, "list_save_archives", lambda: save_sync.list_save_archives(tmp_path / "x")
         ),
         mock.patch.object(save_sync, "snapshots_dir", return_value=snaps),
     ):
@@ -285,7 +285,7 @@ def test_existing_snapshots_match_the_installed_game_by_name(tmp_path: Path) -> 
     snaps = tmp_path / "snaps"
     first, *_ = lds.import_ludusavi_to_snapshot(_backup(tmp_path, "Returnal™"), home=tmp_path / "h", dest_root=snaps)
     assert first is not None
-    archives = save_sync.list_save_archives(tmp_path / "x", tmp_path / "legacy")  # empty roots: nothing
+    archives = save_sync.list_save_archives(tmp_path / "x")  # empty roots: nothing
     assert ssd.existing_snapshots_for("Returnal", archives) == []
     entry = save_sync.SaveArchiveEntry(first, "save_snapshot", "", first.parent.name, 1.0, 1)
     with mock.patch.object(save_sync, "snapshots_dir", return_value=snaps):

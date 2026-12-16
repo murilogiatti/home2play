@@ -14,11 +14,11 @@ from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .app_paths import save_dir_pair
+from .app_paths import saves_dir
 from .fsutil import open_regular_fd, unescape_mount
 from .fsutil import read_mountinfo as _read_mountinfo
 from .gameinfo import detect_game_tech, is_unreal_binary_name
-from .library import LIBRARY_DIRNAMES_LOWER
+from .library import LIBRARY_DIRNAME
 
 # AppID hint files are a few bytes; a game folder from anywhere must not make the scan read gigabytes.
 _HINT_FILE_MAX_BYTES = 64 * 1024
@@ -571,7 +571,7 @@ HOME_SCAN_MAX_DIRS = 20000
 HOME_SCAN_SKIP = frozenset(
     {
         "compatdata", "prefixes", "pfx", "drive_c", "node_modules", "steamapps", "shadercache",
-        *LIBRARY_DIRNAMES_LOWER, "lost+found", "system volume information", "__pycache__", "snap",
+        LIBRARY_DIRNAME.lower(), "lost+found", "system volume information", "__pycache__", "snap",
         ".git", ".hg", ".svn", "site-packages", "dist-packages", "venv", ".venv", "virtualenv",
         "bower_components", ".cache", ".npm", ".yarn", ".pnpm-store", ".tox", ".mypy_cache",
         ".pytest_cache", ".ruff_cache",
@@ -665,7 +665,7 @@ def find_home_game_dirs(
     """
     found: list[Path] = []
     queue: deque[tuple[Path, int]] = deque([(home, 0)])
-    save_roots = save_dir_pair(home)
+    save_roots = (saves_dir(home),)
     visited = 0
     while queue and visited < max_dirs:
         if should_stop is not None and should_stop():
@@ -849,7 +849,7 @@ def scan_all_games(
         home_res = home.resolve()
     except OSError:
         home_res = home
-    save_roots = {Path(os.path.realpath(path)) for path in save_dir_pair(home_res)}
+    save_roots = {Path(os.path.realpath(saves_dir(home_res)))}
     scan_roots = roots if roots is not None else default_scan_folders()
     containers = {Path(os.path.realpath(root)) for root in scan_roots}
     max_workers = min(8, os.cpu_count() or 4)
@@ -935,7 +935,7 @@ def scan_all_games(
                         if (
                             low in _SKIP_DISK_CHILDREN
                             or low in HOME_SCAN_SKIP
-                            or low in LIBRARY_DIRNAMES_LOWER
+                            or low == LIBRARY_DIRNAME.lower()
                         ):
                             continue
                         try:

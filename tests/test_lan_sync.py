@@ -1056,7 +1056,7 @@ def test_server_tracks_live_activity_and_sync_complete(tmp_path: Path) -> None:
 
 
 def test_save_origin_shows_remote_device_and_ludusavi(tmp_path: Path) -> None:
-    from home2play.save_sync import SaveArchiveEntry
+    from home2play.save_sync import SaveArchiveEntry, snapshot_dir_for
     from home2play.ui_dialogs.save_sync_dialog import (
         SaveTarget,
         _format_save_origin,
@@ -1073,7 +1073,7 @@ def test_save_origin_shows_remote_device_and_ludusavi(tmp_path: Path) -> None:
             path=tmp_path / "20261130-190000_ludusavi-import.zip",
             kind="save_snapshot",
             label="ludu",
-            game_slug="hollow-knight",
+            game_slug=snapshot_dir_for("Hollow Knight", prefix_dir=t_ludu.prefix_dir).name,
             mtime=200.0,
             size_bytes=1024,
         ),
@@ -1086,15 +1086,15 @@ def test_save_origin_shows_remote_device_and_ludusavi(tmp_path: Path) -> None:
             size_bytes=512,
         ),
     ]
-    rows = {r.slug: r for r in build_save_rows([t_deck, t_ludu, t_local, t_steam], archives)}
+    rows = {r.name: r for r in build_save_rows([t_deck, t_ludu, t_local, t_steam], archives)}
     sync_origins = {"stellar-blade": "Valve Galileo"}
     local_dev = "ROG Strix G16"
 
-    assert _format_save_origin(rows["stellar-blade"], sync_origins, local_dev)[0] == "Valve Galileo"
-    assert _format_save_origin(rows["hollow-knight"], sync_origins, local_dev)[0] == "Ludusavi"
+    assert _format_save_origin(rows["Stellar Blade"], sync_origins, local_dev)[0] == "Valve Galileo"
+    assert _format_save_origin(rows["Hollow Knight"], sync_origins, local_dev)[0] == "Ludusavi"
     assert _format_save_origin(rows["old-game"], sync_origins, local_dev)[0] == "Ludusavi"
-    assert _format_save_origin(rows["kiborg"], sync_origins, local_dev)[0] == "ROG Strix G16"
-    assert _format_save_origin(rows["returnal"], sync_origins, local_dev)[0] == "Steam"
+    assert _format_save_origin(rows["Kiborg"], sync_origins, local_dev)[0] == "ROG Strix G16"
+    assert _format_save_origin(rows["Returnal"], sync_origins, local_dev)[0] == "Steam"
 
 
 def _zip_ok(data: bytes) -> bool:

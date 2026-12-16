@@ -73,7 +73,7 @@ def test_adopt_interrupted_reconciles_nothing_moved_all_done_and_unmounted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    jdir = tmp_path / "state" / "DeckInstall" / "adoptions"
+    jdir = tmp_path / "state" / "home2play" / "adoptions"
     jdir.mkdir(parents=True)
 
     # 1. Nothing moved (target mounted) -> journal auto-cleaned

@@ -238,27 +238,6 @@ def apply_presets(
     )
 
 
-def _drop_prime(opts: str) -> str:
-    """Cut the old PRIME variables out of the variables before the command (never the game's arguments)."""
-    head, sep, tail = opts.partition("%command%")
-    if not sep:  # no %command%: only the leading variables are variables
-        out: list[str] = []
-        lead = len(opts) - len(opts.lstrip())
-        pos = lead
-        while (m := _ENV_TOKEN_RE.match(opts, pos)) is not None:
-            if not _PRIME_RE.fullmatch(m.group(0)):
-                out.append(m.group(0))
-            pos = m.end()
-        return opts[:lead] + "".join(out) + opts[pos:]
-    head = _PRIME_RE.sub(lambda m: "" if m.start() == 0 or head[m.start() - 1].isspace() else m.group(0), head)
-    return head + sep + tail
-
-
-def migrate_launch_options(opts: str) -> str:
-    """Drop obsolete PRIME environment variables from saved launch options."""
-    return _drop_prime(opts)
-
-
 def active_flags(opts: str) -> list[str]:
     """Names (from FLAGS) of the presets turned on in `opts`, in display order.
 

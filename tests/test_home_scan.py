@@ -6,7 +6,6 @@ import time
 from pathlib import Path
 from unittest import mock
 
-import pytest
 from conftest import pe_exe_bytes
 
 from home2play import scanner
@@ -64,12 +63,10 @@ def test_custom_roots_keep_container_behaviour(tmp_path: Path) -> None:
 
 def test_scan_skips_save_storage_in_default_and_custom_roots() -> None:
     home = Path.home()
-    old_saves = home / "Games" / "saves"
     new_saves = home / "home2play" / "saves"
     game = home / "Games" / "Example"
     _exe(game / "Game.exe")
-    for saves in (old_saves, new_saves):
-        _exe(saves / "Backup" / "Game.exe")
+    _exe(new_saves / "Backup" / "Game.exe")
 
     assert scanner.find_home_game_dirs(home) == [game]
     assert [found.root_dir for found in scanner.scan_all_games()] == [game]
@@ -77,10 +74,9 @@ def test_scan_skips_save_storage_in_default_and_custom_roots() -> None:
     assert scanner.scan_all_games([new_saves / "Backup"]) == []
 
 
-@pytest.mark.parametrize("linked_name", ["Games", "home2play"])
-def test_scan_skips_saves_on_a_linked_disk(tmp_path: Path, linked_name: str) -> None:
+def test_scan_skips_saves_on_a_linked_disk(tmp_path: Path) -> None:
     disk = tmp_path / "disk"
-    parent = Path.home() / linked_name
+    parent = Path.home() / "home2play"
     backup = disk / "saves" / "Backup"
     game = disk / "Example"
     _exe(backup / "Backup.exe")

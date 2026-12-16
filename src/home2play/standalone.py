@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from . import library as _lib
-from .app_paths import data_dir, env, formerly_fixed_path
+from .app_paths import data_dir, env
 from .extractor import check_disk_space
 from .fsutil import (
     CopyCancelledError,
@@ -98,7 +98,7 @@ GAMES_DIR = _DEFAULT_GAMES_DIR
 PREFIXES_DIR = _DEFAULT_PREFIXES_DIR
 APPLICATIONS_DIR = _DEFAULT_APPLICATIONS_DIR
 _UMU_PATH = Path("runtime/umu/umu-run")
-UMU_RUN_PATH = formerly_fixed_path(data_dir() / _UMU_PATH, data_dir(home=Path.home()) / _UMU_PATH)
+UMU_RUN_PATH = data_dir() / _UMU_PATH
 # On-disk name shared with earlier releases.
 _LIBRARY_INDEX_DIR = ".deckinstall-library"
 
@@ -113,21 +113,16 @@ def get_applications_dir() -> Path:
     return Path.home() / ".local" / "share" / "applications"
 
 
-def _legacy_layout() -> bool:
+def _games_dir_overridden() -> bool:
     """True when the games folder is overridden (HOME2PLAY_GAMES_DIR, GAMES_DIR or a patched
-    get_games_dir): the old ~/Games layout (<dir>, <dir>/.prefixes, <dir>/.caches) is used then."""
+    get_games_dir): games, prefixes and caches then live side by side inside that folder."""
     return get_games_dir() != internal_library_root() / _lib.GAMES
-
-
-def uses_library_layout() -> bool:
-    """True when new installs go to a home2play library (not to an overridden games folder)."""
-    return not _legacy_layout()
 
 
 def get_games_dir() -> Path:
     """Return the games directory of the internal library (under the internal library root).
 
-    HOME2PLAY_GAMES_DIR or a patched GAMES_DIR selects the old layout (<dir>, <dir>/.prefixes).
+    HOME2PLAY_GAMES_DIR or a patched GAMES_DIR selects a single-folder layout (<dir>, <dir>/.prefixes).
     """
     env_dir = env("GAMES_DIR").strip()
     if env_dir:
@@ -144,26 +139,16 @@ def get_prefixes_dir() -> Path:
         return get_games_dir() / ".prefixes"
     if PREFIXES_DIR != _DEFAULT_PREFIXES_DIR:
         return PREFIXES_DIR
-    if _legacy_layout():
+    if _games_dir_overridden():
         return get_games_dir() / ".prefixes"
     return internal_library_root() / _lib.PREFIXES
 
 
 def get_shader_caches_dir() -> Path:
     """Return the shader caches directory of the internal library."""
-    if _legacy_layout():
+    if _games_dir_overridden():
         return get_games_dir() / ".caches"
     return internal_library_root() / _lib.CACHES
-
-
-def get_legacy_games_dir() -> Path:
-    """Return the pre-library games folder (~/Games), still scanned until games are migrated."""
-    return get_games_dir() if _legacy_layout() else _DEFAULT_GAMES_DIR
-
-
-def get_legacy_prefixes_dir() -> Path:
-    """Return the pre-library prefixes folder (~/Games/.prefixes), also used for Steam prefix links."""
-    return get_prefixes_dir() if _legacy_layout() else _DEFAULT_PREFIXES_DIR
 
 
 _LISTING_MEMO: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
@@ -192,7 +177,7 @@ def _library_roots_on_disks() -> list[Path]:
     if memo is not None and memo["disk_roots"] is not None:
         return list(memo["disk_roots"])
     roots: list[Path] = []
-    if _legacy_layout():
+    if _games_dir_overridden():
         return roots
     for mount in list_mount_points():
         roots.extend(root for root, _data in _lib.disk_libraries(mount))
@@ -214,7 +199,7 @@ def _find_library_root_cached(game_dir: Path) -> Path | None:
 
 def _games_roots_for(game_dir: Path) -> list[Path]:
     """Games folders home2play manages: empty wrappers are pruned up to (not including) them."""
-    roots = [get_games_dir(), get_legacy_games_dir()]
+    roots = [get_games_dir()]
     lib_root = _find_library_root_cached(game_dir)
     if lib_root is not None:
         roots.append(lib_root / _lib.GAMES)
@@ -223,13 +208,9 @@ def _games_roots_for(game_dir: Path) -> list[Path]:
 
 def _managed_roots(sub: str, game_dir: Path | None = None) -> list[Path]:
     """Folders where home2play may keep prefixes (sub=Prefixes) or caches (sub=Caches)."""
-    if sub == _lib.PREFIXES:
-        roots = [get_prefixes_dir(), get_legacy_prefixes_dir()]
-    else:
-        roots = [get_shader_caches_dir(), get_legacy_games_dir() / ".caches"]
-    if not _legacy_layout():
-        roots.extend(r / sub for r in _lib.internal_library_roots())
-        roots.extend(r / sub for r in _library_roots_on_disks())
+    roots = [get_prefixes_dir()] if sub == _lib.PREFIXES else [get_shader_caches_dir()]
+    roots.append(_lib.internal_library_root() / sub)
+    roots.extend(r / sub for r in _library_roots_on_disks())
     if game_dir is not None:
         lib_root = _find_library_root_cached(game_dir)
         if lib_root is not None:
@@ -305,7 +286,7 @@ def _get_protected_dirs() -> set[Path]:
         home / "Public",
         home / "Templates",
         home / "Games",
-        *(home / name / sub for name in _lib.LIBRARY_DIRNAMES for sub in ("", "Games", "Prefixes", "Caches")),
+        *(home / _lib.LIBRARY_DIRNAME / sub for sub in ("", "Games", "Prefixes", "Caches")),
         get_games_dir(),
         home / "Syncthing",
         Path("/"),
@@ -504,7 +485,6 @@ def merge_dll_overrides(user: str, extra: str) -> str:
 
 
 LAUNCHER_MARKER = "# Generated by home2play"
-_LEGACY_LAUNCHER_MARKER = "# Generated by DeckInstall"
 # Bump when launch.sh gains something every game should get; older ones are rewritten before Play.
 # 3: options from older versions migrated (NVAPI flags, frame cap)
 # 4: the game starts exactly once even when the PC cannot be kept awake (systemd-inhibit refused)
@@ -512,7 +492,7 @@ _LEGACY_LAUNCHER_MARKER = "# Generated by DeckInstall"
 # 7: per-game launch hooks removed
 # 8: private run logs with launch-option values masked
 # 9: launcher never aborts when chmod of the log folder fails
-LAUNCHER_FORMAT = 12  # Prefer the home2play command, retaining the legacy fallback.
+LAUNCHER_FORMAT = 12
 _LAUNCHER_FORMAT_LINE = f"# home2play launcher format {LAUNCHER_FORMAT}"
 _LAUNCH_BACKUP_SUFFIX = ".orig"
 
@@ -529,7 +509,7 @@ def _is_deckinstall_launcher(script: Path) -> bool:
         head = _read_head(script, 4096)
     except OSError:
         return False
-    if any(marker in head for marker in (LAUNCHER_MARKER, _LEGACY_LAUNCHER_MARKER, "== DeckInstall:")):
+    if any(marker in head for marker in (LAUNCHER_MARKER, "== DeckInstall:")):
         return True
     # Launchers written before the marker existed always started with these lines.
     return head.startswith("#!/usr/bin/env bash\nset -euo pipefail\ncd ") and (
@@ -607,9 +587,6 @@ def _write_launch_script(
     command_fallbacks = (
         'if [ ! -x "$BIN" ]; then',
         '  BIN="$HOME/.local/bin/home2play"',
-        "fi",
-        'if [ ! -x "$BIN" ]; then',
-        '  BIN="$HOME/.local/bin/deckinstall"',
         "fi",
     )
     appimage = get_running_appimage()
@@ -697,7 +674,7 @@ def _safe_resolve(path: Path) -> Path | None:
 
 def game_logs_root() -> Path:
     """Where per-game run logs live (one folder per game, on the internal disk)."""
-    return formerly_fixed_path(data_dir() / "logs", data_dir(home=Path.home()) / "logs")
+    return data_dir() / "logs"
 
 
 def game_log_dir(game: StandaloneGame) -> Path:
@@ -1434,7 +1411,7 @@ def install_standalone_game(
     _validate_launch_options(launch_options)
     _validate_launch_options(winedlloverrides)
 
-    if library is None and not _legacy_layout():
+    if library is None and get_games_dir() == internal_library_root() / _lib.GAMES:
         library = ensure_library(internal_library_root(), internal=True)
     if library is not None and not library.available:
         raise FileNotFoundError(f"Library disk is not mounted: {library.label}")
@@ -2081,13 +2058,11 @@ def planned_game_dir(games_dir: Path, game_name: str, source_dir: Path) -> Path:
 
 
 def list_standalone_games(games_dir: Path | None = None) -> list[StandaloneGame]:
-    """Load games from games_dir, or by default from every library plus the legacy ~/Games."""
+    """Load games from games_dir, or by default from every library."""
     with _listing_memo():
         if games_dir is not None:
             return _list_games_in(games_dir, set())
-        roots = [get_games_dir(), get_legacy_games_dir()]
-        if not _legacy_layout():
-            roots.extend(r / _lib.GAMES for r in _lib.internal_library_roots())
+        roots = [get_games_dir(), _lib.internal_library_root() / _lib.GAMES]
         roots.extend(r / _lib.GAMES for r in _library_roots_on_disks())
         seen: set[Path] = set()
         games: list[StandaloneGame] = []
@@ -2197,9 +2172,6 @@ def refresh_launcher_if_outdated(game: StandaloneGame) -> bool:
         return False
     if game.cache_dir is None:
         game.cache_dir = get_game_cache_dir(game.game_dir)
-    from .launch_presets import migrate_launch_options
-
-    game.launch_options = migrate_launch_options(game.launch_options)
     try:  # keep the launcher being replaced (a game may be running from it); never follow a .prev symlink
         prev_path = script.with_name(script.name + ".prev")
         atomic_write_bytes(prev_path, script.read_bytes(), mode=0o600)

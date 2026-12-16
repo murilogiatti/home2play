@@ -344,21 +344,18 @@ class StandaloneRestoreAndSavesTabTests(unittest.TestCase):
             backups_dir = saves_dir / "backups"
             snap_dir = saves_dir / "snapshots" / "mygame"
             state_dir = snap_dir / "state"
-            legacy_dir = root / "legacy_backups"
-            for d in (backups_dir, state_dir, legacy_dir):
+            for d in (backups_dir, state_dir):
                 d.mkdir(parents=True)
 
             (backups_dir / "saves-backup-20260101.zip").write_bytes(b"zip1")
-            (legacy_dir / "legacy-backup.zip").write_bytes(b"zip2")
             (snap_dir / "20260102-manual.zip").write_bytes(b"zip3")
             (state_dir / "20260103-pre-winetricks.zip").write_bytes(b"zip4")
 
-            entries = save_sync.list_save_archives(saves_dir, legacy_dir)
+            entries = save_sync.list_save_archives(saves_dir)
             kinds_by_name = {entry.path.name: (entry.kind, entry.game_slug) for entry in entries}
             self.assertEqual(
                 kinds_by_name["saves-backup-20260101.zip"], ("backup", "")
             )
-            self.assertEqual(kinds_by_name["legacy-backup.zip"], ("backup", ""))
             self.assertEqual(kinds_by_name["20260102-manual.zip"], ("save_snapshot", "mygame"))
             self.assertEqual(
                 kinds_by_name["20260103-pre-winetricks.zip"], ("state_snapshot", "mygame")

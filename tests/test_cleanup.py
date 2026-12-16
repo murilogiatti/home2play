@@ -78,7 +78,7 @@ def test_prefix_roots_split_into_launchers_and_games(tmp_path: Path) -> None:
     hydra_root = tmp_path / "hydra"
     launcher_pfx = hydra_root / "OldGame"
     (launcher_pfx / "drive_c" / "users" / "steamuser").mkdir(parents=True)
-    lib_prefixes = home / "Games" / ".prefixes"
+    lib_prefixes = home / "home2play" / "Games" / ".prefixes"
     leftover = lib_prefixes / "RemovedGame"
     (leftover / "drive_c" / "users" / "steamuser").mkdir(parents=True)
     (leftover / "drive_c" / "dummy.txt").write_text("x", encoding="utf-8")
@@ -628,42 +628,24 @@ def test_cleanup_protects_empty_bottles_unmounted_heroic_lutris_and_trash(tmp_pa
 
 
 
-def test_old_protonfixes_cache_is_offered_for_removal(tmp_path: Path) -> None:
-    home = tmp_path / "home"
-    cache = home / ".cache" / "DeckInstall" / "protonfixes"
-    (cache / "gamefixes-steam").mkdir(parents=True)
-    (cache / "gamefixes-steam" / "1234.py").write_text("x = 1\n", encoding="utf-8")
-    found = {c.path for c in find_cleanup_candidates(None, include_system_caches=True, home_dir=home)}
-    assert cache in found
-
-
-def test_old_app_logs_skips_active_logs_and_finds_rotated_and_legacy(tmp_path: Path) -> None:
+def test_old_app_logs_skips_active_logs_and_finds_rotated(tmp_path: Path) -> None:
     home = tmp_path / "home"
     data = home / ".local" / "share" / "home2play"
     data.mkdir(parents=True)
     active_log = data / "home2play.log"
     active_faults = data / "home2play-faults.log"
     notes_log = data / "home2play.log.notes"
-    logbook = data / "deckinstall.logbook.json"
     rot1 = data / "home2play.log.1"
     rot2 = data / "home2play.log.2"
     faults_rot = data / "home2play-faults.log.1"
-    legacy = data / "deckinstall.log"
-    legacy_rot = data / "deckinstall.log.1"
-    legacy_faults = data / "deckinstall-faults.log"
-    legacy_faults_rot = data / "deckinstall-faults.log.1"
-    for p in (
-        active_log, active_faults, notes_log, logbook,
-        rot1, rot2, faults_rot, legacy, legacy_rot, legacy_faults, legacy_faults_rot,
-    ):
+    for p in (active_log, active_faults, notes_log, rot1, rot2, faults_rot):
         p.write_text("log", encoding="utf-8")
 
     found = {c.path: c for c in _scan(home, deep=True)}
     assert active_log not in found
     assert active_faults not in found
     assert notes_log not in found
-    assert logbook not in found
-    for p in (rot1, rot2, faults_rot, legacy, legacy_rot, legacy_faults, legacy_faults_rot):
+    for p in (rot1, rot2, faults_rot):
         assert p in found
         assert found[p].group == "system"
         assert found[p].category == "App Logs"

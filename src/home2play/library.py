@@ -1,6 +1,6 @@
 """Game libraries per disk: <disk>/home2play/{Games,Prefixes,Caches} + library.json.
 
-The internal library defaults to ~/home2play. Legacy DeckInstall folders are reused.
+The internal library defaults to ~/home2play.
 Each removable disk (microSD, USB) mounted under
 /run/media/$USER, /media or /mnt can hold its own library. A registry in the app data dir
 remembers every library seen, so games on a disk that is not mounted are listed as unavailable.
@@ -25,8 +25,6 @@ from .fsutil import atomic_write_text, file_lock, is_within, unescape_mount
 from .manifest import new_uid, now_iso
 
 LIBRARY_DIRNAME = "home2play"
-LIBRARY_DIRNAMES = (LIBRARY_DIRNAME, "DeckInstall")
-LIBRARY_DIRNAMES_LOWER = frozenset(name.lower() for name in LIBRARY_DIRNAMES)
 LIBRARY_FILE = "library.json"
 GAMES = "Games"
 PREFIXES = "Prefixes"
@@ -76,37 +74,16 @@ def internal_library_root() -> Path:
     return library_root_on_disk(Path.home())
 
 
-def internal_library_roots() -> list[Path]:
-    """Return the install target plus any alternate layout with a Games directory."""
-    active = internal_library_root()
-    roots = [active]
-    home = Path.home()
-    if active.parent == home and active.name in LIBRARY_DIRNAMES:
-        roots.extend(
-            root for name in LIBRARY_DIRNAMES
-            # ~/DeckInstall left as a link to the moved library is the same library, not another one
-            if (root := home / name) != active and not root.is_symlink() and (root / GAMES).is_dir()
-        )
-    return roots
-
-
 def library_root_on_disk(mount: Path) -> Path:
-    """Choose the install target, allowing a saves-only directory beside a legacy library."""
-    current = mount / LIBRARY_DIRNAME
-    legacy = mount / LIBRARY_DIRNAMES[1]
-    if (
-        not legacy.is_symlink()
-        and ((legacy / GAMES).is_dir() or (legacy / LIBRARY_FILE).is_file())
-        and read_library_file(current) is None
-    ):
-        return legacy
-    return current
+    """Return the library root on *mount*."""
+    return mount / LIBRARY_DIRNAME
 
 
 def disk_libraries(mount: Path) -> list[tuple[Path, dict[str, Any]]]:
-    """Read both library layouts on a mounted disk."""
-    roots = (mount / name for name in LIBRARY_DIRNAMES)
-    return [(root, data) for root in roots if (data := read_library_file(root)) is not None]
+    """Read the library on a mounted disk."""
+    root = mount / LIBRARY_DIRNAME
+    data = read_library_file(root)
+    return [(root, data)] if data is not None else []
 
 
 def registry_path() -> Path:
@@ -306,10 +283,9 @@ def discover_libraries(
     libs: list[Library] = []
     seen_ids: set[str] = set()
 
-    for internal_root in internal_library_roots():
-        internal_data = read_library_file(internal_root)
-        if internal_data is None or str(internal_data["id"]) in seen_ids:
-            continue
+    internal_root = internal_library_root()
+    internal_data = read_library_file(internal_root)
+    if internal_data is not None:
         lib = Library(
             id=str(internal_data["id"]),
             root=internal_root,
@@ -349,7 +325,7 @@ def discover_libraries(
         root = Path(raw_root)
         external_mount_gone = (
             not entry.get("internal")
-            and root.name in LIBRARY_DIRNAMES
+            and root.name == LIBRARY_DIRNAME
             and root.parent.parent in mount_roots
             and root.parent not in mounts
         )
@@ -498,54 +474,8 @@ def exe_problem(exe: Path) -> str:
     return "exe_missing"
 
 
-# The internal library moves from ~/DeckInstall to ~/home2play (the app's old name) on the first
-# start of this version, in one rename on the same disk (nothing is copied), and ~/DeckInstall is
-# left as a link, so Steam shortcuts, prefixes and anything else that kept the old path still work.
-_MOVE_MARKER = ".moved-from-DeckInstall"
-_GAME_PATH_VARS = (b"WINEPREFIX=", b"STEAM_COMPAT_DATA_PATH=", b"STEAM_COMPAT_INSTALL_PATH=")
-
-
-def _path_inside(raw: str, roots: tuple[str, ...]) -> bool:
-    raw = raw.rstrip("/") or "/"
-    return any(raw == root or raw.startswith(root + "/") for root in roots)
-
-
-def _library_in_use(roots: tuple[str, ...], proc: Path = Path("/proc")) -> bool:
-    """True when a process of this user runs from the library (cwd, exe, Wine or Proton prefix)."""
-    uid, own = os.getuid(), os.getpid()
-    try:
-        entries = list(proc.iterdir())
-    except OSError:
-        return True  # cannot tell: try again next start
-    for entry in entries:
-        if not entry.name.isdigit() or int(entry.name) == own:
-            continue
-        try:
-            if entry.stat().st_uid != uid:
-                continue
-        except OSError:
-            continue
-        for link in ("cwd", "exe"):
-            try:
-                if _path_inside(os.readlink(entry / link), roots):
-                    return True
-            except OSError:
-                pass
-        try:
-            environ = (entry / "environ").read_bytes()
-        except OSError:
-            continue
-        for var in environ.split(b"\0"):
-            for name in _GAME_PATH_VARS:
-                if var.startswith(name):
-                    value = os.fsdecode(var[len(name):])  # Steam's compatdata/<id> may be a link here
-                    if _path_inside(value, roots) or _path_inside(os.path.realpath(value), roots):
-                        return True
-    return False
-
-
 def _another_window_open(runtime: Path | None = None) -> bool:
-    """True when another home2play window holds the single-instance lock (it may be using the library)."""
+    """True when another home2play window holds the single-instance lock."""
     from .app_paths import _default_runtime_dir
 
     if runtime is None:
@@ -561,7 +491,7 @@ def _another_window_open(runtime: Path | None = None) -> bool:
 
 
 def _operations_pending() -> bool:
-    """An install, extraction or cleanup that stopped midway keeps absolute paths: finish it first."""
+    """True when an install, extraction or cleanup operation is still pending."""
     from .app_paths import state_dir
 
     for kind in ("install", "extract", "cleanup"):
@@ -573,153 +503,8 @@ def _operations_pending() -> bool:
         except FileNotFoundError:
             continue
         except OSError:
-            return True  # cannot tell: try again next start
+            return True
     return False
 
 
-def _regular_file(path: Path) -> bool:
-    try:
-        return stat.S_ISREG(os.lstat(path).st_mode)
-    except OSError:
-        return False
 
-
-def _empty_dir(path: Path) -> bool:
-    try:
-        return path.is_dir() and not path.is_symlink() and not any(path.iterdir())
-    except OSError:
-        return False
-
-
-def migrate_library_dir(home: Path | None = None, *, proc: Path = Path("/proc")) -> bool:
-    """Move the internal library from ~/DeckInstall to ~/home2play; True when it moved now.
-
-    ~/home2play may hold only the saves folder (moved there earlier): it goes into the library
-    first, then the whole library is renamed in one step. Same disk only, never while a game from
-    the library runs or an operation is pending, one app instance at a time. A move that stopped
-    midway is finished on the next start; on any doubt it stops and leaves everything usable.
-    """
-    home = home or Path.home()
-    legacy, current = home / LIBRARY_DIRNAMES[1], home / LIBRARY_DIRNAME
-    try:
-        with file_lock(data_dir() / ".library-move.lock"):
-            return _move_library(legacy, current, proc)
-    except Exception as exc:  # never keep the app from opening
-        logging.warning("Could not move the library from %s to %s: %s", legacy, current, exc)
-        return False
-
-
-def _move_library(legacy: Path, current: Path, proc: Path) -> bool:
-    if legacy.is_symlink():
-        if _regular_file(current / _MOVE_MARKER) and os.readlink(legacy) == LIBRARY_DIRNAME:
-            (current / _MOVE_MARKER).unlink()
-        return False
-    if not legacy.exists():
-        if _regular_file(current / _MOVE_MARKER) and read_library_file(current) is not None:
-            legacy.symlink_to(LIBRARY_DIRNAME)  # stopped between the rename and the link
-            (current / _MOVE_MARKER).unlink()
-            logging.info("Finished moving the library to %s", current)
-            return True
-        return False
-    if not legacy.is_dir() or os.path.ismount(legacy) or read_library_file(legacy) is None:
-        return False
-    saves = current / "saves"
-    if current.is_symlink() or (current.exists() and not current.is_dir()):
-        return False
-    if current.exists():
-        names = {p.name for p in current.iterdir()}
-        if not names <= {"saves"} or (saves.exists() and (saves.is_symlink() or not saves.is_dir())):
-            logging.info("Library stays in %s: %s already holds other files", legacy, current)
-            return False
-        if saves.exists() and (legacy / "saves").exists():
-            if not _empty_dir(saves):  # an empty saves folder made again meanwhile can go
-                logging.warning("Library move stopped: %s and %s both hold saves", legacy, current)
-                return False
-            saves.rmdir()
-        if os.stat(legacy).st_dev != os.stat(current).st_dev:
-            logging.info("Library stays in %s: %s is on another disk", legacy, current)
-            return False
-    elif os.stat(legacy).st_dev != os.stat(current.parent).st_dev:
-        return False
-    roots = tuple(sorted({str(legacy), str(current), os.path.realpath(legacy)}))
-    if _library_in_use(roots, proc):
-        logging.info("Library move postponed: a game from %s is running", legacy)
-        return False
-    if _operations_pending():
-        logging.info("Library move postponed: an install or cleanup has to finish first")
-        return False
-    if _another_window_open():
-        logging.info("Library move postponed: another home2play window is open")
-        return False
-    marker = legacy / _MOVE_MARKER
-    if os.path.lexists(marker) and not _regular_file(marker):
-        return False
-    os.close(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))
-    saves_moved = False
-    if saves.exists():
-        os.rename(saves, legacy / "saves")  # ~/Games/saves keeps pointing at ~/home2play/saves
-        saves_moved = True
-    try:
-        if current.exists():
-            current.rmdir()
-        os.rename(legacy, current)
-    except OSError:
-        if saves_moved:  # put the saves back where the app looks for them
-            current.mkdir(exist_ok=True)
-            os.rename(legacy / "saves", saves)
-        marker.unlink(missing_ok=True)
-        raise
-    legacy.symlink_to(LIBRARY_DIRNAME)
-    (current / _MOVE_MARKER).unlink(missing_ok=True)
-    logging.info("Moved the library from %s to %s", legacy, current)
-    return True
-
-
-def _play_entry(value: object) -> list[float] | None:
-    """[seconds, last played] when readable, else None (a damaged entry)."""
-    if not isinstance(value, list) or len(value) != 2:
-        return None
-    try:
-        return [float(value[0]), float(value[1])]
-    except (TypeError, ValueError):
-        return None
-
-
-def migrate_library_settings(settings: Any, home: Path | None = None) -> None:
-    """Point saved paths in the old library (Install target, play time, favorites) at the new one."""
-    home = home or Path.home()
-    legacy, current = home / LIBRARY_DIRNAMES[1], home / LIBRARY_DIRNAME
-    try:
-        if not legacy.is_symlink() or legacy.resolve() != current.resolve():
-            return
-    except OSError:
-        return
-    old, new = str(legacy), str(current)
-
-    def fix(text: str) -> str:
-        for prefix in ("lib:", "standalone:", ""):
-            if text == prefix + old or text.startswith(prefix + old + "/"):
-                return prefix + new + text[len(prefix + old):]
-        return text
-
-    target = settings.value("install/library", "")
-    if isinstance(target, str) and fix(target) != target:
-        settings.setValue("install/library", fix(target))
-    favs = settings.value("library/favorites", [])
-    fav_list = [str(x) for x in favs] if isinstance(favs, (list, tuple)) else ([str(favs)] if favs else [])
-    if any(fix(f) != f for f in fav_list):
-        settings.setValue("library/favorites", [fix(f) for f in fav_list])
-    raw = settings.value("library/playtime", "")
-    try:
-        playtime = json.loads(raw) if isinstance(raw, str) and raw else None
-    except ValueError:
-        playtime = None
-    if isinstance(playtime, dict) and any(fix(k) != k for k in playtime):
-        merged: dict[str, Any] = {}
-        for key, value in playtime.items():
-            other = merged.get(fix(key))
-            if fix(key) in merged:  # the same game under both paths: its times add up
-                a, b = _play_entry(other), _play_entry(value)
-                value = [a[0] + b[0], max(a[1], b[1])] if a and b else (a or b or value)
-            merged[fix(key)] = value
-        settings.setValue("library/playtime", json.dumps(merged))

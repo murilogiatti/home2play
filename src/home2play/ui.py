@@ -61,7 +61,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __app_name__, __version__, scanner, vdf_queue
-from .app_paths import env, migrate_save_sync_folder, open_settings
+from .app_paths import open_settings
 from .app_updater import relaunch_appimage
 from .cleanup import CleanupCandidate
 from .fsutil import folder_keys
@@ -1668,9 +1668,6 @@ def _wait_for_workers(app: QApplication, win: MainWindow, timeout_s: float) -> b
 
 def main() -> int:
     """Application entry point."""
-    from .cli import initialize_paths
-
-    initialize_paths()
     args = sys.argv[1:]
     if "--version" in args:
         print(f"{__app_name__} {__version__}")
@@ -1680,12 +1677,6 @@ def main() -> int:
 
         return doctor_main(args)
     qInstallMessageHandler(_qt_message_handler)
-    from .library import migrate_library_settings
-
-    settings = open_settings(QSettings)
-    migrate_save_sync_folder(settings)
-    if not env("LIBRARY_DIR").strip():
-        migrate_library_settings(settings)
     app = QApplication(sys.argv)
     app.setOrganizationName(__app_name__)
     app.setApplicationName(__app_name__)

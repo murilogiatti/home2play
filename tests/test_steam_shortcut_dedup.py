@@ -351,23 +351,23 @@ def test_infer_game_root_and_protected_dirs_cover_mnt_media_and_deckinstall(
     with pytest.raises(ValueError):
         game_root.infer_game_root_from_exe(Path("/media/user/Disk/game.exe"))
 
-    # ~/DeckInstall internal library root is protected.
-    di_game_exe = _write_pe_pa(home / "DeckInstall" / "Games" / "MyGame" / "Binaries" / "Win64" / "Game.exe")
-    assert game_root.infer_game_root_from_exe(di_game_exe) == (home / "DeckInstall" / "Games" / "MyGame").resolve()
+    # ~/home2play internal library root is protected.
+    di_game_exe = _write_pe_pa(home / "home2play" / "Games" / "MyGame" / "Binaries" / "Win64" / "Game.exe")
+    assert game_root.infer_game_root_from_exe(di_game_exe) == (home / "home2play" / "Games" / "MyGame").resolve()
     with pytest.raises(ValueError):
-        game_root.infer_game_root_from_exe(_write_pe_pa(home / "DeckInstall" / "Loose.exe"))
+        game_root.infer_game_root_from_exe(_write_pe_pa(home / "home2play" / "Loose.exe"))
     with pytest.raises(ValueError):
-        game_root.infer_game_root_from_exe(_write_pe_pa(home / "DeckInstall" / "Games" / "Loose.exe"))
+        game_root.infer_game_root_from_exe(_write_pe_pa(home / "home2play" / "Games" / "Loose.exe"))
 
     # A directory containing library.json (on any disk) is also a protected library root.
-    ext_lib = tmp_path / "ext" / "DeckInstall"
+    ext_lib = tmp_path / "ext" / "home2play"
     ext_lib.mkdir(parents=True)
     (ext_lib / "library.json").write_text('{"version": 1}\n', encoding="utf-8")
     ext_exe = _write_pe_pa(ext_lib / "Games" / "Alpha" / "alpha.exe")
     assert game_root.infer_game_root_from_exe(ext_exe) == (ext_lib / "Games" / "Alpha").resolve()
 
-    assert standalone._is_protected_dir(home / "DeckInstall")
-    assert standalone._is_protected_dir(home / "DeckInstall" / "Games")
+    assert standalone._is_protected_dir(home / "home2play")
+    assert standalone._is_protected_dir(home / "home2play" / "Games")
     assert standalone._is_protected_dir(ext_lib)
     assert standalone._is_protected_dir(Path("/mnt/ssd"))
     assert not standalone._is_protected_dir(ext_lib / "Games" / "Alpha")

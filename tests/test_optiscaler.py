@@ -104,11 +104,6 @@ class PatchOptiScalerIniTests(unittest.TestCase):
         self.assertIn("OverlayMenu=true", patched_auto)
         self.assertNotIn("OverlayMenu=false", patched_auto)
 
-        # Legacy "default" fg_mode alias maps to "auto"
-        patched_alias = patch_optiscaler_ini(raw, backend="fsr22", fg_mode="default")
-        self.assertIn("Dx12Upscaler=fsr22", patched_alias)
-        self.assertIn("FGType=auto", patched_alias)
-
         patched_nofg = patch_optiscaler_ini(
             raw,
             backend="fsr21",

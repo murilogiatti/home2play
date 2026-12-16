@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from .library import LIBRARY_DIRNAMES, LIBRARY_DIRNAMES_LOWER
+from .library import LIBRARY_DIRNAME
 
 _SUBDIR_NAMES = {
     "win64",
@@ -26,7 +26,7 @@ _FORBIDDEN_ROOT_NAMES = {
     ".config",
     ".var",
     ".local",
-    *LIBRARY_DIRNAMES_LOWER,
+    LIBRARY_DIRNAME.lower(),
     "heroic",
     "lutris",
     "prefixes",
@@ -118,7 +118,7 @@ def infer_game_root_from_exe(exe_path: Path) -> Path:
         for p in (
             home,
             home / "Games",
-            *(home / name / sub for name in LIBRARY_DIRNAMES for sub in ("", "Games", "Prefixes", "Caches")),
+            *(home / LIBRARY_DIRNAME / sub for sub in ("", "Games", "Prefixes", "Caches")),
             home / "Downloads",
             home / "Syncthing",
             home / "Desktop",
@@ -172,7 +172,7 @@ def infer_game_root_from_exe(exe_path: Path) -> Path:
             for extra in (
                 parent,
                 parent / "Games",
-                *(parent / name / sub for name in LIBRARY_DIRNAMES for sub in ("", "Games", "Prefixes", "Caches")),
+                *(parent / LIBRARY_DIRNAME / sub for sub in ("", "Games", "Prefixes", "Caches")),
             ):
                 try:
                     known_containers.add(extra.resolve() if extra.exists() or extra.is_symlink() else extra)
@@ -208,13 +208,13 @@ def infer_game_root_from_exe(exe_path: Path) -> Path:
         if p in known_containers or _is_media_mount_container(p):
             return True
         if (
-            p.name.lower() in ("games", "prefixes", "caches", *LIBRARY_DIRNAMES_LOWER)
+            p.name.lower() in ("games", "prefixes", "caches", LIBRARY_DIRNAME.lower())
             and _is_media_mount_container(p.parent)
         ):
             return True
         return (
             p.name.lower() == "games"
-            and p.parent.name.lower() in LIBRARY_DIRNAMES_LOWER
+            and p.parent.name.lower() == LIBRARY_DIRNAME.lower()
             and _is_media_mount_container(p.parent.parent)
         )
 

@@ -30,7 +30,6 @@ from .standalone import (
     _unlink_steam_compatdata,
     game_log_dir,
     get_games_dir,
-    get_legacy_games_dir,
     remove_standalone_game,
 )
 from .steam_paths import dir_size_bytes
@@ -114,7 +113,7 @@ def _file_size(path: Path) -> int:
 
 
 def _games_roots(game_dir: Path) -> list[Path]:
-    roots = [get_games_dir(), get_legacy_games_dir()]
+    roots = [get_games_dir()]
     lib_root = find_library_root(game_dir)
     if lib_root is not None:
         roots.append(lib_root / _lib.GAMES)

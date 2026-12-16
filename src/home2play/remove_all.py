@@ -9,12 +9,11 @@ Changes that need root are listed with the command that undoes them.
 from __future__ import annotations
 
 import logging
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .app_paths import app_dir_pairs, save_dir_pair
+from .app_paths import cache_dir, config_dir, data_dir, state_dir
 from .fsutil import remove_path_or_tree
 from .i18n import tr
 
@@ -45,20 +44,11 @@ def _has_linked_parent(path: Path) -> bool:
 
 
 def data_dirs() -> list[Path]:
-    """Return real data directories, including the default location used by older releases."""
-    return [
-        path for pair in app_dir_pairs(data_only=True) for path in pair
-        if not _has_linked_parent(path) and not path.is_symlink() and path.is_dir()
-    ]
-
-
-def _legacy_alias(legacy: Path, current: Path) -> bool:
-    if not legacy.is_symlink():
-        return False
-    try:
-        return os.path.abspath(legacy.parent / legacy.readlink()) == os.path.abspath(current)
-    except OSError:
-        return False
+    """Return real data directories."""
+    d = data_dir()
+    if not _has_linked_parent(d) and not d.is_symlink() and d.is_dir():
+        return [d]
+    return []
 
 
 # What home2play itself writes in its data folder. Anything else there (a backup someone put
@@ -81,11 +71,6 @@ _OWN_DATA_ENTRIES = (
     "home2play.log.2",
     "home2play-faults.log",
     "home2play-faults.log.1",
-    "deckinstall.log",
-    "deckinstall.log.1",
-    "deckinstall.log.2",
-    "deckinstall-faults.log",
-    "deckinstall-faults.log.1",
 )
 _LEDGER_ENTRIES = ("system-changes.json", "system-changes.json.lock")
 
@@ -126,19 +111,9 @@ def plan() -> list[RemovalPart]:
     app_paths = [
         d / name for d in data_dirs() for name in _OWN_DATA_ENTRIES if (d / name).exists() or (d / name).is_symlink()
     ]
-    data_roots = {path for pair in app_dir_pairs(data_only=True) for path in pair}
-    for legacy, current in app_dir_pairs():
-        if _has_linked_parent(current):
-            continue
-        if _legacy_alias(legacy, current) or (
-            legacy not in data_roots and not legacy.is_symlink() and legacy.is_dir()
-        ):
-            app_paths.append(legacy)
-        if current.is_symlink() or (current not in data_roots and current.is_dir()):
-            app_paths.append(current)
-    legacy_saves, current_saves = save_dir_pair()
-    if not _has_linked_parent(legacy_saves) and _legacy_alias(legacy_saves, current_saves):
-        app_paths.append(legacy_saves)
+    for path in (config_dir(), state_dir(), cache_dir()):
+        if not _has_linked_parent(path) and (path.is_symlink() or path.is_dir()):
+            app_paths.append(path)
     if app_paths:
         parts.append(RemovalPart(APP_DATA, app_paths))
     ledger = ledger_path()
@@ -175,10 +150,7 @@ def execute(parts: list[RemovalPart]) -> RemovalResult:
                     result.errors.append(f"Flatpak Steam {target}: {out}")
             elif change.get("needs_root"):
                 result.root_commands.append(str(change.get("undo")))
-    aliases = dict(app_dir_pairs())
-    data_paths = {path for pair in app_dir_pairs(data_only=True) for path in pair}
-    legacy_saves, current_saves = save_dir_pair()
-    aliases[legacy_saves] = current_saves
+    data_root = data_dir()
     for part in parts:
         if part.key != APP_DATA:
             continue
@@ -187,10 +159,8 @@ def execute(parts: list[RemovalPart]) -> RemovalResult:
                 if _has_linked_parent(path):
                     raise OSError(tr("remove_all.error_symlink_parent"))
                 if path.is_symlink():
-                    if path in aliases and not _legacy_alias(path, aliases[path]):
-                        continue
                     path.unlink()
-                elif path not in data_paths and path != legacy_saves:
+                elif path != data_root:
                     remove_path_or_tree(path, ignore_errors=False)
                 else:
                     continue
