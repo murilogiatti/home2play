@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
-    QBoxLayout,
     QCheckBox,
     QDialog,
     QFrame,
@@ -93,7 +92,7 @@ from ..ui_cards import (
     section_card,
     show_text_dialog,
 )
-from ..ui_kit import Banner, Collapsible, link_button
+from ..ui_kit import Banner, Collapsible, SideSplitter, ZoomControl, link_button
 from ..ui_kit import label as kit_label
 from ..ui_workers import SteamOpWorker
 from ..ui_workers_library import close_steam_for_edit
@@ -416,23 +415,13 @@ def _row_state_text(row: SaveRow, now: int | None) -> str:
 class _SavesResponsiveFilter(QObject):
     """Stack the Saves cards vertically on narrow windows and side-by-side when wide."""
 
-    def __init__(self, page: QWidget, body: QBoxLayout, side_card: QWidget) -> None:
+    def __init__(self, page: QWidget, splitter: SideSplitter) -> None:
         super().__init__(page)
-        self._body = body
-        self._side_card = side_card
+        self._splitter = splitter
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.Type.Resize and isinstance(watched, QWidget):
-            wide = watched.width() >= 860
-            target_dir = QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom
-            if self._body.direction() != target_dir:
-                self._body.setDirection(target_dir)
-            if wide:
-                self._side_card.setMinimumWidth(300)
-                self._side_card.setMaximumWidth(340)
-            else:
-                self._side_card.setMinimumWidth(0)
-                self._side_card.setMaximumWidth(16777215)
+            self._splitter.set_stacked(watched.width() < 860)
         return super().eventFilter(watched, event)
 
 
@@ -446,8 +435,7 @@ def build_saves_page(win: MainWindow) -> QWidget:
     win.lbl_saves_banner_empty = kit_label(tr("saves.banner_empty"), "Sub", wrap=True)
     layout.addWidget(win.lbl_saves_banner_empty)
 
-    body_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
-    body_layout.setSpacing(18)
+    win.saves_splitter = SideSplitter(win.settings, "saves/side_width", 320, 280, 520)
 
     # 1. Copies of each game: the everyday part.
     card, card_layout, top = section_card(tr("saves.card_games"))
@@ -455,6 +443,11 @@ def build_saves_page(win: MainWindow) -> QWidget:
     win.btn_saves_details.setCheckable(True)
     win.btn_saves_details.setChecked(False)
     top.addWidget(win.btn_saves_details)
+    win.saves_zoom = ZoomControl(
+        win.settings, SAVES_ZOOM_KEY, tr("saves.zoom"), low=80, high=150,
+        smaller=tr("saves.zoom_out"), larger=tr("saves.zoom_in"),
+    )
+    top.addWidget(win.saves_zoom)
 
     win.chk_saves_orphans = QCheckBox(tr("saves.show_orphans", count=0))
     win.chk_saves_orphans.setChecked(_setting_bool(win.settings, SHOW_ORPHANS_KEY, False))
@@ -497,6 +490,17 @@ def build_saves_page(win: MainWindow) -> QWidget:
     table.setMinimumHeight(330)
     table.currentCellChanged.connect(lambda *_a: update_saves_action_states(win))
     win.saves_list = table
+    base_font, base_row = table.font(), table.verticalHeader().defaultSectionSize()
+
+    def _apply_zoom(percent: int) -> None:
+        font = table.font()
+        font.setPointSizeF(max(6.0, (base_font.pointSizeF() if base_font.pointSizeF() > 0 else 10.0) * percent / 100))
+        table.setFont(font)
+        table.horizontalHeader().setFont(font)
+        table.verticalHeader().setDefaultSectionSize(round(base_row * percent / 100))
+
+    win.saves_zoom.valueChanged.connect(_apply_zoom)
+    _apply_zoom(win.saves_zoom.value())
     card_layout.addWidget(table, 1)
 
     def _toggle_details(on: bool) -> None:
@@ -544,12 +548,10 @@ def build_saves_page(win: MainWindow) -> QWidget:
         row_actions.addWidget(b)
     row_actions.addStretch()
     card_layout.addLayout(row_actions)
-    body_layout.addWidget(card, 3)
+    win.saves_splitter.add_main(card)
 
     # 2. Other devices: pair on LAN or sync with a folder; network backups and Ludusavi import in More.
     devices_card, devices_layout, _devices_top = section_card(tr("saves.card_devices"))
-    devices_card.setMinimumWidth(300)
-    devices_card.setMaximumWidth(340)
 
     from .lan_sync_dialog import open_lan_sync_dialog
 
@@ -584,10 +586,10 @@ def build_saves_page(win: MainWindow) -> QWidget:
 
     devices_layout.addStretch(1)
     devices_layout.addWidget(win.btn_devices_more, 0, Qt.AlignmentFlag.AlignLeft)
-    body_layout.addWidget(devices_card)
-    layout.addLayout(body_layout, 1)
+    win.saves_splitter.add_side(devices_card)
+    layout.addWidget(win.saves_splitter, 1)
 
-    page.installEventFilter(_SavesResponsiveFilter(page, body_layout, devices_card))
+    page.installEventFilter(_SavesResponsiveFilter(page, win.saves_splitter))
 
     # 3. Automatic copies (collapsed by default below the table).
     auto_collapsible = Collapsible(tr("saves.section_auto"), opened=False)
@@ -635,6 +637,7 @@ def build_saves_page(win: MainWindow) -> QWidget:
 
 
 SHOW_ORPHANS_KEY = "saves/show_orphans"
+SAVES_ZOOM_KEY = "saves/zoom"
 
 
 def _apply_orphan_filter(win: MainWindow) -> None:

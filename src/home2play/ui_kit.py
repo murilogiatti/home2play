@@ -3,13 +3,15 @@ section, a stepper and rounded covers. Styling lives in theme.py (object names),
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QPainter, QPainterPath, QPixmap
+from PySide6.QtCore import QRectF, QSettings, Qt, Signal
+from PySide6.QtGui import QPainter, QPainterPath, QPixmap, QShowEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSlider,
+    QSplitter,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -139,3 +141,127 @@ def rounded(pix: QPixmap, w: int, h: int, radius: int = 10) -> QPixmap:
     p.end()
     out.setDevicePixelRatio(2.0)
     return out
+
+
+class SideSplitter(QSplitter):
+    """A main area and a side column separated by a handle the user can drag; the column keeps its width
+    when the window is resized and the width is remembered in the settings."""
+
+    def __init__(self, settings: QSettings, key: str, default: int, minimum: int, maximum: int) -> None:
+        super().__init__(Qt.Orientation.Horizontal)
+        self.setObjectName("SideSplitter")
+        self.setChildrenCollapsible(False)
+        self.setHandleWidth(14)
+        self._settings = settings
+        self._key = key
+        self._min, self._max = minimum, maximum
+        try:
+            stored = int(str(settings.value(key, default)))
+        except (TypeError, ValueError):
+            stored = default
+        self._width = max(minimum, min(maximum, stored))
+        self._placed = False
+        self.splitterMoved.connect(self._remember)
+
+    def add_main(self, widget: QWidget) -> None:
+        self.insertWidget(0, widget)
+        self.setStretchFactor(0, 1)
+
+    def add_side(self, widget: QWidget) -> None:
+        widget.setMinimumWidth(self._min)
+        widget.setMaximumWidth(self._max)
+        self.insertWidget(1, widget)
+        self.setStretchFactor(1, 0)
+
+    def set_stacked(self, stacked: bool) -> None:
+        """Narrow windows: the side column goes under the main area at full width."""
+        if stacked == (self.orientation() == Qt.Orientation.Vertical):
+            return
+        side = self.widget(1)
+        if side is not None:
+            side.setMinimumWidth(0 if stacked else self._min)
+            side.setMaximumWidth(16777215 if stacked else self._max)
+        self.setOrientation(Qt.Orientation.Vertical if stacked else Qt.Orientation.Horizontal)
+        self.setStretchFactor(0, 1)
+        self.setStretchFactor(1, 0 if not stacked else 1)
+        if not stacked:
+            self._place()
+
+    def side_width(self) -> int:
+        return self._width
+
+    def set_side_width(self, width: int) -> None:
+        self._width = max(self._min, min(self._max, int(width)))
+        self._place()
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802
+        super().showEvent(event)
+        if not self._placed:
+            self._placed = True
+            self._place()
+
+    def _place(self) -> None:
+        if self.count() == 2 and self.orientation() == Qt.Orientation.Horizontal:
+            total = self.width()
+            if total > 0:
+                self.setSizes([max(1, total - self._width - self.handleWidth()), self._width])
+
+    def _remember(self, _pos: int, _index: int) -> None:
+        if self.count() == 2 and self.orientation() == Qt.Orientation.Horizontal:
+            width = self.sizes()[1]
+            if width > 0:
+                self._width = max(self._min, min(self._max, width))
+                self._settings.setValue(self._key, self._width)
+
+
+class ZoomControl(QWidget):
+    """A small  -  slider  +  control (percent). Stores its value in the settings and emits valueChanged."""
+
+    valueChanged = Signal(int)
+
+    def __init__(self, settings: QSettings, key: str, name: str, *, low: int = 70, high: int = 150, step: int = 10,
+                 default: int = 100, smaller: str = "", larger: str = "") -> None:
+        super().__init__()
+        self.setObjectName("ZoomControl")
+        self._settings = settings
+        self._key = key
+        self._step = step
+        try:
+            stored = int(str(settings.value(key, default)))
+        except (TypeError, ValueError):
+            stored = default
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setRange(low, high)
+        self.slider.setSingleStep(step)
+        self.slider.setPageStep(step)
+        self.slider.setFixedWidth(110)
+        self.slider.setValue(max(low, min(high, stored)))
+        self.slider.setToolTip(name)
+        self.slider.setAccessibleName(name)
+        self.setAccessibleName(name)
+        self.btn_smaller = QToolButton()
+        self.btn_smaller.setText("\u2212")
+        self.btn_smaller.setObjectName("ZoomBtn")
+        self.btn_smaller.setToolTip(smaller or name)
+        self.btn_smaller.setAccessibleName(smaller or name)
+        self.btn_larger = QToolButton()
+        self.btn_larger.setText("+")
+        self.btn_larger.setObjectName("ZoomBtn")
+        self.btn_larger.setToolTip(larger or name)
+        self.btn_larger.setAccessibleName(larger or name)
+        self.btn_smaller.clicked.connect(lambda: self.slider.setValue(self.slider.value() - self._step))
+        self.btn_larger.clicked.connect(lambda: self.slider.setValue(self.slider.value() + self._step))
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        lay.addWidget(self.btn_smaller)
+        lay.addWidget(self.slider)
+        lay.addWidget(self.btn_larger)
+        self.slider.valueChanged.connect(self._changed)
+
+    def value(self) -> int:
+        return int(self.slider.value())
+
+    def _changed(self, value: int) -> None:
+        self._settings.setValue(self._key, int(value))
+        self.valueChanged.emit(int(value))

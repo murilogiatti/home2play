@@ -864,6 +864,14 @@ def build_library_page(win: MainWindow) -> QWidget:
 
     win.btn_view_list = QPushButton(tr("library.view_list"))
     win.btn_view_grid = QPushButton(tr("library.view_grid"))
+    from .ui_library_grid import ZOOM_KEY, ZOOM_RANGE, set_zoom
+
+    win.library_zoom = ui_kit.ZoomControl(
+        win.settings, ZOOM_KEY, tr("library.zoom"), low=ZOOM_RANGE[0], high=ZOOM_RANGE[1],
+        smaller=tr("library.zoom_out"), larger=tr("library.zoom_in"),
+    )
+    win.library_zoom.valueChanged.connect(lambda v: set_zoom(win, v))
+    filter_row.addWidget(win.library_zoom)
     for btn, view, desc in (
         (win.btn_view_list, "list", tr("library.list_accessible_desc")),
         (win.btn_view_grid, "grid", tr("library.grid_accessible_desc")),
@@ -916,12 +924,13 @@ def build_library_page(win: MainWindow) -> QWidget:
     del_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Delete), win.shortcuts_list)
     del_shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
     del_shortcut.activated.connect(win._remove_selected_shortcut)
-    body = QHBoxLayout()
-    body.setSpacing(18)
-    left = QVBoxLayout()
+    win.library_splitter = ui_kit.SideSplitter(win.settings, "library/detail_width", 340, 260, 560)
+    left_host = QWidget()
+    left = QVBoxLayout(left_host)
+    left.setContentsMargins(0, 0, 0, 0)
     left.setSpacing(10)
-    body.addLayout(left, 1)
-    lib_layout.addLayout(body, 1)
+    win.library_splitter.add_main(left_host)
+    lib_layout.addWidget(win.library_splitter, 1)
     left.addWidget(win.shortcuts_list, 1)
     from .ui_library_grid import build_library_grid
 
@@ -1013,7 +1022,6 @@ def build_library_page(win: MainWindow) -> QWidget:
     # still here: the less common actions live in the More menu (Uninstall last, apart from the others).
     win.game_detail = QFrame()
     win.game_detail.setObjectName("GameDetail")
-    win.game_detail.setFixedWidth(340)
     pv = QVBoxLayout(win.game_detail)
     pv.setContentsMargins(16, 16, 16, 16)
     pv.setSpacing(8)
@@ -1060,7 +1068,7 @@ def build_library_page(win: MainWindow) -> QWidget:
     row_actions.addWidget(win.btn_more_actions)
     pv.addLayout(row_actions)
     pv.addStretch(1)
-    body.addWidget(win.game_detail)
+    win.library_splitter.add_side(win.game_detail)
 
     # Every game at once (Proton, OptiScaler, missing covers): a menu next to the filters, not a card.
     win.act_all_art = QAction(tr("art.btn_missing"), win)

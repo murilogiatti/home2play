@@ -46,11 +46,14 @@ if TYPE_CHECKING:
     from .steam_paths import SteamPaths
     from .ui import MainWindow
 
-COVER = QSize(120, 180)  # Steam's 600x900 capsule ratio
+COVER = QSize(180, 270)  # decoded size: sharp up to the largest zoom (Steam's 600x900 capsule ratio)
+BASE_COVER = QSize(120, 180)  # what 100 % shows
 VIEW_KEY = "library/view"
+ZOOM_KEY = "library/zoom"
+ZOOM_RANGE = (70, 150)
 _KEY_ROLE = Qt.ItemDataRole.UserRole + 1  # same role the table uses for the row key
-_MAX_PIXMAP_CACHE = 256
-# Every entry is a 120 x 180 tile. Keep one LRU for file keys and temporary name tiles.
+_MAX_PIXMAP_CACHE = 112  # the same memory as 256 tiles of 120 x 180
+# Every entry is a COVER-sized tile. Keep one LRU for file keys and temporary name tiles.
 _TILE_BYTES = COVER.width() * COVER.height() * 4
 _CACHE_BYTES = _MAX_PIXMAP_CACHE * _TILE_BYTES
 _MAX_PENDING = 64
@@ -137,12 +140,12 @@ def _initials_tile(name: str) -> QPixmap:
     white, black = QColor("#ffffff"), QColor("#111111")
     painter.setPen(white if contrast_ratio(top, white) >= contrast_ratio(top, black) else black)
     font = QFont()
-    font.setPixelSize(40)
+    font.setPixelSize(round(40 * COVER.width() / BASE_COVER.width()))
     font.setBold(True)
     painter.setFont(font)
     words = [w for w in name.replace("★", "").split() if w[:1].isalnum()]
     text = "".join(w[0] for w in words[:2]).upper() or "?"
-    painter.drawText(pix.rect().adjusted(12, 8, -8, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, text)
+    painter.drawText(pix.rect().adjusted(18, 12, -12, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, text)
     painter.end()
     _cache_put(name, pix)
     return pix
@@ -419,14 +422,33 @@ class LibraryGridView(QListView):
             self.clearSelection()
 
 
+def zoom_percent(win: MainWindow) -> int:
+    try:
+        value = int(str(win.settings.value(ZOOM_KEY, 100)))
+    except (TypeError, ValueError):
+        value = 100
+    return max(ZOOM_RANGE[0], min(ZOOM_RANGE[1], value))
+
+
+def apply_zoom(grid: QListView, percent: int) -> None:
+    """Cover size in the grid: the icon follows the zoom, the cell adds room for the name."""
+    icon = QSize(round(BASE_COVER.width() * percent / 100), round(BASE_COVER.height() * percent / 100))
+    grid.setIconSize(icon)
+    grid.setGridSize(QSize(icon.width() + 28, icon.height() + 52))
+    grid.updateGeometry()
+
+
+def set_zoom(win: MainWindow, percent: int) -> None:
+    apply_zoom(win.library_grid, max(ZOOM_RANGE[0], min(ZOOM_RANGE[1], percent)))
+
+
 def build_library_grid(win: MainWindow) -> LibraryGridView:
     model = LibraryGridModel(win)
     win._play.game_started.connect(trim_idle_covers)
     grid = LibraryGridView(model)
     grid.setObjectName("LibraryGrid")
     grid.setViewMode(QListView.ViewMode.IconMode)
-    grid.setIconSize(COVER)
-    grid.setGridSize(QSize(COVER.width() + 28, COVER.height() + 52))
+    apply_zoom(grid, zoom_percent(win))
     grid.setResizeMode(QListView.ResizeMode.Adjust)
     grid.setMovement(QListView.Movement.Static)
     grid.setWordWrap(True)
@@ -472,6 +494,8 @@ def sync_views(win: MainWindow, empty: bool, *, skip_grid: bool = False) -> None
     win.shortcuts_list.setVisible(not empty and not as_grid)
     win.library_grid.setVisible(as_grid)
     win.game_detail.setVisible(win.shortcuts_list.rowCount() > 0)
+    if hasattr(win, "library_zoom"):
+        win.library_zoom.setVisible(as_grid)
     for btn, view in ((win.btn_view_list, "list"), (win.btn_view_grid, "grid")):
         btn.setChecked(("grid" if grid_mode(win) else "list") == view)
     if as_grid and not skip_grid:

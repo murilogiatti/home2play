@@ -173,20 +173,20 @@ def test_cache_shrinks_and_grows_without_losing_recent_covers(monkeypatch) -> No
     monkeypatch.setattr(g, "_pressure", g.CachePressure())
     monkeypatch.setattr(g, "memory_stalls", lambda: None)
     monkeypatch.setattr(g, "physical_memory", lambda: (1, 16))
-    for i in range(256):
+    for i in range(g._MAX_PIXMAP_CACHE):
         g._initials_tile(str(i))
     g._initials_tile("0")
     g.check_cache_pressure()
-    assert len(g._cache) == 256
+    assert len(g._cache) == g._MAX_PIXMAP_CACHE
     g.check_cache_pressure()
-    assert len(g._cache) == 64 and "0" in g._cache and "1" not in g._cache
+    assert len(g._cache) == g._MAX_PIXMAP_CACHE // 4 and "0" in g._cache and "1" not in g._cache
     g._initials_tile("more")
-    assert len(g._cache) == 64
+    assert len(g._cache) == g._MAX_PIXMAP_CACHE // 4
     monkeypatch.setattr(g, "physical_memory", lambda: (8, 16))
     g.check_cache_pressure()
     g.check_cache_pressure()
     g._initials_tile("recovered")
-    assert len(g._cache) == 65
+    assert len(g._cache) == g._MAX_PIXMAP_CACHE // 4 + 1
 
 
 def test_hiding_grid_cancels_backlog_and_reopening_loads_current_rows(tmp_path: Path, monkeypatch) -> None:

@@ -1456,5 +1456,11 @@
   "remove_all.summary_app_data": "home2play settings, logs and caches",
   "remove_all.summary_system_changes": "recorded system changes",
   "remove_all.summary_games_kept": "Your games ({games}), prefixes and saves stay on disk.",
-  "remove_all.summary_games_and_unchecked": "Your games ({games}), prefixes and saves, plus {items}."
+  "remove_all.summary_games_and_unchecked": "Your games ({games}), prefixes and saves, plus {items}.",
+  "library.zoom": "Cover size",
+  "library.zoom_out": "Smaller covers",
+  "library.zoom_in": "Larger covers",
+  "saves.zoom": "Text size",
+  "saves.zoom_out": "Smaller text",
+  "saves.zoom_in": "Larger text"
 }
