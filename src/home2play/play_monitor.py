@@ -539,6 +539,7 @@ class PlayMonitor(QObject):
     failed = Signal(str, str, str)  # key, game name, diagnosis (message + log tail)
     timed_out = Signal(str, str, bool)  # key, game name, steam shortcut
     session_ended = Signal(str, float)  # key, seconds since launch (games home2play started itself)
+    steam_session_ended = Signal(str)  # key of a Steam-started game that was seen running and is gone
 
     FAST_FAIL_S = 20.0  # exiting with an error before this is a failed launch
     LOADING_TIMEOUT_S = 60.0  # Loading without any sign of life
@@ -771,8 +772,11 @@ class PlayMonitor(QObject):
     def _finish(self, key: str) -> None:
         run = self._runs.pop(key, None)
         self._changed(key)
-        if run is not None and run.state == RUNNING and not run.steam:
-            self.session_ended.emit(key, max(0.0, self.clock() - run.started))
+        if run is not None and run.state == RUNNING:
+            if run.steam:
+                self.steam_session_ended.emit(key)  # no playtime: Steam may restart the game under another pid
+            else:
+                self.session_ended.emit(key, max(0.0, self.clock() - run.started))
 
     def _fail(self, key: str, message: str) -> None:
         run = self._runs.get(key)

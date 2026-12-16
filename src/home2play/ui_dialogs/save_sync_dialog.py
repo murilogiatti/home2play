@@ -606,7 +606,14 @@ def refresh_saves_page(win: MainWindow, after_play: bool = True, scan_sources: b
     win.lbl_saves_empty.setVisible(not rows)
     update_saves_action_states(win)
     if after_play and _setting_bool(win.settings, AFTER_PLAY_KEY, True):
-        _start_after_play(win, [t for t in targets if t.run_log is not None])
+        pending = [t for t in targets if t.run_log is not None]
+        if not win._steam_catchup_done:
+            # Once per start: pick up Steam-mode sessions played while this app was closed.
+            # Games are detected after startup, so an empty list does not use up the pass.
+            steam_targets = _steam_mode_targets(win)
+            win._steam_catchup_done = bool(steam_targets)
+            pending.extend(steam_targets)
+        _start_after_play(win, pending)
 
 
 def _start_sources_scan(win: MainWindow) -> None:
@@ -673,6 +680,34 @@ def snapshot_finished_game(win: MainWindow, game: StandaloneGame) -> None:
         _start_after_play(win, [target])
 
 
+def _steam_mode_targets(win: MainWindow) -> list[SaveTarget]:
+    """Steam-mode games as content-based targets: Steam runs them, so no run.log tells when they ended."""
+    targets: list[SaveTarget] = [
+        SaveTarget(sg.name, sg.prefix_dir, sg.game_dir, sg.steam_appid, None)
+        for sg in getattr(win, "_library_steam_games", {}).values()
+    ]
+    targets.extend(t for t in collect_save_targets(win) if t.source == "shortcut")
+    return targets
+
+
+def snapshot_steam_session(win: MainWindow, key: str) -> None:
+    """A game started through Steam is gone: snapshot its saves (content dedup skips unchanged ones)."""
+    try:
+        appid = int(key.split(":", 1)[1])
+    except (IndexError, ValueError):
+        return
+    managed = getattr(win, "_library_steam_games", {}).get(appid)
+    if managed is not None:
+        target = SaveTarget(managed.name, managed.prefix_dir, managed.game_dir, managed.steam_appid, None)
+        _start_after_play(win, [target])
+        return
+    if win.paths is None:
+        return
+    compat = win.paths.compatdata_dir / str(appid)
+    pfx = compat / "pfx" if (compat / "pfx").is_dir() else compat
+    _start_after_play(win, [t for t in _steam_mode_targets(win) if t.prefix_dir in (pfx, compat)])
+
+
 def _start_after_play(win: MainWindow, targets: list[SaveTarget]) -> None:
     if win._closing_pending:
         return
@@ -693,15 +728,19 @@ def drain_after_play(win: MainWindow) -> None:
     def _job() -> object:
         made = 0
         failures: list[str] = []
-        running = running_game_prefixes(t.prefix_dir for t in targets)
         for t in targets:
-            if t.prefix_dir in running:
+            if running_game_prefixes([t.prefix_dir]):  # per game: a long batch can outlive a game launch
                 continue
-            assert t.run_log is not None
             try:
-                if snapshot_after_play(
-                    t.prefix_dir, t.name, t.run_log, keep=keep, game_dir=t.game_dir, steam_appid=t.steam_appid
-                ) is not None:
+                if t.run_log is None:
+                    snap = auto_snapshot(
+                        t.prefix_dir, t.name, "after-play", keep=keep, game_dir=t.game_dir, steam_appid=t.steam_appid
+                    )
+                else:
+                    snap = snapshot_after_play(
+                        t.prefix_dir, t.name, t.run_log, keep=keep, game_dir=t.game_dir, steam_appid=t.steam_appid
+                    )
+                if snap is not None:
                     made += 1
             except Exception as exc:  # one bad prefix must not stop the others
                 failures.append(t.name)

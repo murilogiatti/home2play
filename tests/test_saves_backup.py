@@ -1008,3 +1008,64 @@ def test_save_limit_message_distinguishes_one_byte_overflow(files: int) -> None:
     with pytest.raises(RuntimeError) as exc:
         save_sync.check_save_limits(items)
     assert "+ 1 B" in str(exc.value)
+
+
+def _steam_win(tmp_path: Path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    from home2play import ui
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(save_sync, "snapshots_dir", lambda: tmp_path / "snapshots")
+    monkeypatch.setattr(ui.MainWindow, "_redetect_steam", lambda self: None)
+    win = ui.MainWindow(app, smoke=True)
+    d = tmp_path / "Game"
+    prefix, save = _prefix(d, b"v1")
+    game = standalone.StandaloneGame("Game", d, d / "x.exe", prefix, "", 4242, "", "", d / "run", d, uid="g")
+    win._library_steam_games = {4242: game}
+    return app, win, save
+
+
+def test_steam_session_end_snapshots_by_content_without_run_log(tmp_path: Path, monkeypatch) -> None:
+    app, win, save = _steam_win(tmp_path, monkeypatch)
+    root = tmp_path / "snapshots"
+    try:
+        win.settings.setValue(ssd.AFTER_PLAY_KEY, True)
+        win._play.steam_session_ended.emit("steam:4242")
+        _wait(app, lambda: not win._after_play_running and not win._active_workers)
+        assert len(list(root.glob("*/*.zip"))) == 1
+        win._play.steam_session_ended.emit("steam:4242")  # nothing changed: no duplicate copy
+        _wait(app, lambda: not win._after_play_running and not win._active_workers)
+        assert len(list(root.glob("*/*.zip"))) == 1
+        save.write_bytes(b"v2")
+        win._play.steam_session_ended.emit("steam:4242")
+        _wait(app, lambda: not win._after_play_running and not win._active_workers)
+        assert len(list(root.glob("*/*.zip"))) == 2
+        win._play.steam_session_ended.emit("steam:unknown")  # malformed key: ignored
+        assert not win._pending_after_play
+        win.settings.setValue(ssd.AFTER_PLAY_KEY, False)
+        save.write_bytes(b"v3")
+        win._play.steam_session_ended.emit("steam:4242")
+        assert len(list(root.glob("*/*.zip"))) == 2
+    finally:
+        win.close()
+        app.processEvents()
+
+
+def test_first_saves_refresh_catches_up_steam_sessions_played_while_closed(tmp_path: Path, monkeypatch) -> None:
+    app, win, save = _steam_win(tmp_path, monkeypatch)
+    root = tmp_path / "snapshots"
+    try:
+        win.settings.setValue(ssd.AFTER_PLAY_KEY, True)
+        win._steam_catchup_done = False
+        ssd.refresh_saves_page(win, scan_sources=False)
+        assert win._steam_catchup_done
+        _wait(app, lambda: not win._after_play_running and not win._active_workers)
+        assert len(list(root.glob("*/*.zip"))) == 1
+        save.write_bytes(b"v2")
+        ssd.refresh_saves_page(win, scan_sources=False)  # only once per start
+        _wait(app, lambda: not win._after_play_running and not win._active_workers)
+        assert len(list(root.glob("*/*.zip"))) == 1
+    finally:
+        win.close()
+        app.processEvents()

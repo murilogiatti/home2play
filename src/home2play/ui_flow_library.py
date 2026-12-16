@@ -73,7 +73,11 @@ from .ui_cards import (
 )
 from .ui_dialogs import open_configure_game_dialog, open_winetricks_dialog, run_exe_in_prefix_dialog
 from .ui_dialogs.relocate_dialog import move_game_to_disk
-from .ui_dialogs.save_sync_dialog import refresh_saves_page, snapshot_finished_game
+from .ui_dialogs.save_sync_dialog import (
+    refresh_saves_page,
+    snapshot_finished_game,
+    snapshot_steam_session,
+)
 from .ui_dialogs.uninstall_dialog import ask_uninstall
 from .ui_workers import (
     ExtImportSavesWorker,
@@ -897,6 +901,10 @@ class LibraryFlow:
             return ""
         when = QDateTime.fromSecsSinceEpoch(int(last)).toString("dd/MM/yyyy HH:mm") if last else "-"
         return tr("library.playtime_tip", time=library_extras.format_duration(total), last=when)
+
+    def _on_steam_session_ended(self, key: str) -> None:
+        if key.startswith("steam:") and not self._closing_pending:
+            snapshot_steam_session(cast("MainWindow", self), key)
 
     def _on_play_session_ended(self, key: str, seconds: float) -> None:
         library_extras.add_session(self.settings, key, seconds)

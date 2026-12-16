@@ -289,6 +289,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     btn_save_export: QPushButton
     btn_save_import: QPushButton
     _after_play_running: bool = False
+    _steam_catchup_done: bool = False
     _save_sources_running: bool = False
     _save_sources_pending: bool = False
     _external_save_targets: list = []  # Steam/Hydra/UMU/Nexus games for Backup/Sync (filled by a worker)
@@ -416,6 +417,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         self._play.failed.connect(self._on_play_failed)
         self._play.timed_out.connect(self._on_play_timed_out)
         self._play.session_ended.connect(self._on_play_session_ended)
+        self._play.steam_session_ended.connect(self._on_steam_session_ended)
 
         self.setWindowTitle(f"{__app_name__} v{__version__}")
         self.resize(1080, 700)

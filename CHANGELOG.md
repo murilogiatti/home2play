@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.58.3
+
+- Games started through Steam now get a save snapshot when home2play sees them close. Sessions played while home2play was closed are picked up the first time you open Saves after starting the app. Unchanged saves are not copied again.
+
 ## 0.58.2
 
 - If you started the AppImage in extraction mode, **Play** now uses the same mode for Standalone games. This avoids exit code 127 on systems where FUSE cannot mount the AppImage.

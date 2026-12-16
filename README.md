@@ -72,7 +72,7 @@ Already playing through Heroic, Lutris, Bottles, Faugus or Hydra? Try **Library 
 
 ### Back up and sync your saves
 
-If you enable after-play backups, leave home2play open while you play in Standalone mode. After a successful session, home2play can save a local copy. Open **Saves** to check the latest recorded session if you closed the window.
+If you enable after-play backups, leave home2play open while you play in Standalone mode. After a successful session, home2play can save a local copy. Open **Saves** to check the latest recorded session if you closed the window. Games you start through Steam are copied when home2play sees them close, or the first time you open **Saves** after you start the app.
 
 **Before uninstalling**, leave the backup option selected. Copy any saves in the game folder or elsewhere outside the Wine prefix separately. See [Coverage and limits](docs/SAVE_SYNC.md).
 

@@ -131,6 +131,23 @@ def test_steam_shortcut_waits_for_process_or_times_out(mon: pm.PlayMonitor) -> N
     assert mon.events["timeout"] == [("t", "Other", True)]  # type: ignore[attr-defined]
 
 
+def test_steam_session_end_is_reported_without_counting_playtime(mon: pm.PlayMonitor) -> None:
+    ended: list[str] = []
+    timed: list[tuple[str, float]] = []
+    mon.steam_session_ended.connect(ended.append)
+    mon.session_ended.connect(lambda k, sec: timed.append((k, sec)))
+    found = {"on": True}
+    mon.scan = lambda watch: {7} if found["on"] else set()
+    mon.watch_only("s", "Steam Game", ("/games/s",))
+    _wait(mon, lambda: mon.state("s") == pm.RUNNING)
+    found["on"] = False
+    _wait(mon, lambda: mon.state("s") == pm.IDLE)
+    assert ended == ["s"] and timed == []
+    mon.watch_only("never", "Never started", ("/games/n",))
+    _wait(mon, lambda: mon.state("never") == pm.IDLE)
+    assert ended == ["s"]  # a game that was never seen running has nothing new to protect
+
+
 def test_two_games_run_together_and_release_keeps_them(mon: pm.PlayMonitor) -> None:
     mon.launch("a", "A", ["sleep", "30"])
     mon.launch("b", "B", ["sleep", "30"])
