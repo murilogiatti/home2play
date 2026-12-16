@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.60.3
+
+- On the Steam Deck, raising the cover size in **Games** to the maximum no longer makes a scroll bar appear beside the game panel, so the slider reaches 150%.
+
 ## 0.60.2
 
 - The guides and the README were rewritten in plainer English and brought up to date with the new window, and all the screenshots show the current screens.

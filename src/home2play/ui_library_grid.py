@@ -388,9 +388,11 @@ class LibraryGridView(QListView):
         return max(2 * self.frameWidth(), self.height() - self.viewport().height()) + 2
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802
-        """Tall enough for one full row of covers, so the first row never needs the scroll bar."""
+        """Room for one row of covers at 100 %; it does not grow with the zoom, or the page gets its own
+        scroll bar (and the zoom slider shifts under the finger) when the covers are enlarged."""
         hint = super().minimumSizeHint()
-        return QSize(hint.width(), max(hint.height(), self.gridSize().height() + self._chrome()))
+        row = min(self.gridSize().height(), BASE_COVER.height() + 52)
+        return QSize(hint.width(), max(hint.height(), row + self._chrome()))
 
     def sizeHint(self) -> QSize:  # noqa: N802
         return QSize(super().sizeHint().width(), self.gridSize().height() * 2 + self._chrome())
