@@ -50,9 +50,8 @@ def test_side_columns_keep_the_width_the_user_chose(tmp_path: Path, monkeypatch)
             split.set_side_width(10_000)  # clamped to the maximum
             assert split.side_width() == split._max
             split.set_side_width(split._min + 20)
-            split.splitterMoved.emit(0, 1)
             win.settings.sync()
-            assert int(str(win.settings.value(key))) >= split._min
+            assert int(str(win.settings.value(key))) == split._min + 20
     finally:
         win.close()
 

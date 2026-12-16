@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.60.1
+## 0.60.2
 
 - The guides and the README were rewritten in plainer English and brought up to date with the new window, and all the screenshots show the current screens.
 - The **Add** guide says the flow has two steps (Choose and Confirm), matching the app.

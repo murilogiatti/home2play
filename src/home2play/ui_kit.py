@@ -192,6 +192,7 @@ class SideSplitter(QSplitter):
 
     def set_side_width(self, width: int) -> None:
         self._width = max(self._min, min(self._max, int(width)))
+        self._settings.setValue(self._key, self._width)
         self._place()
 
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802
