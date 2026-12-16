@@ -1,11 +1,11 @@
 # Save sync and backups
 
-In **Saves**, a status banner at the top shows whether your games are protected. Under **Your games** (showing **Game**, **Last copy**, and **State**, with **Show details** for extra columns, and a **−** / **+** slider for the text size), select a game and click **Keep a copy now** to back up your progress. To go back to an earlier save, choose **Restore a copy…**. home2play backs up your current saves before restoring a snapshot. To take your saves to another Linux device, sync them or export them in Ludusavi format.
+In **Saves**, a status banner at the top shows whether your games are protected. Under **Your games** (showing **Game**, **Last copy**, and **State**, with **Show details** for extra columns, and a **−** / **+** slider for the text size; drag the edge of the side column to resize it), select a game and click **Keep a copy now** to back up your progress. To go back to an earlier save, choose **Restore a copy…**. home2play backs up your current saves before restoring a snapshot. To take your saves to another Linux device, sync them or export them in Ludusavi format.
 
-Want to continue a game on another device? If both devices are on the same Wi-Fi, jump to [pairing the devices](#option-a-direct-sync-over-a-local-network-or-vpn). A local backup stays on this device until you transfer it.
+To continue a game on another device on the same Wi-Fi, go to [pairing the devices](#option-a-direct-sync-over-a-local-network-or-vpn). A local backup stays on this device until you transfer it.
 
 <details>
-<summary>Where to find your backups, including older save folders</summary>
+<summary>Where your backups are stored</summary>
 
 The default location for save copies is `~/home2play/saves`. The folder-sync default is `~/home2play/saves/sync`. Custom sync folders stay as configured.
 
@@ -21,7 +21,7 @@ home2play can also take a snapshot before adopting or moving a game. If your sav
 
 **After playing in Standalone mode**, home2play can take a local snapshot if you’ve enabled after-play copies and left the window open. It checks that the game exited successfully and that no process is still using the prefix. If you closed the window or the prefix was busy, open **Saves** to check the latest recorded session. For games you start through Steam, home2play copies the saves when it sees the game close, as long as the window is open. If you played while home2play was closed, it makes that copy the first time you open **Saves** after starting the app. Unchanged saves are not copied again. Games started by an external launcher don’t trigger this check. Use **Sync Now** to transfer saves to another device.
 
-**Games with the same name** can have separate backup histories. For managed games, home2play uses the installation ID in the manifest when the prefix matches. For external games, it uses the title and prefix path. Moving an external prefix can start a new history. Older copies stay where they are. If several installations could match an older backup, look for it separately in **Saves**.
+**Games with the same name** can have separate backup histories. For managed games, home2play uses the installation ID in the manifest when the prefix matches. For external games, it uses the title and prefix path. Moving an external prefix can start a new history, and the earlier copies stay where they are. If several installations could match an existing backup, look for it separately in **Saves**.
 
 Expand **Automatic copies** at the bottom of **Saves** to configure automatic backups. **Snapshots kept per game** defaults to 3 and accepts 1 to 50. home2play counts the newest regular snapshots in `~/home2play/saves/snapshots` for each game. Lowering the limit can remove older regular copies immediately. Ludusavi imports and safety copies made before a restore, import or sync pull are kept outside this limit.
 
@@ -68,7 +68,7 @@ Local discovery uses UDP port `28842`. home2play also checks online Tailscale pe
 
 </details>
 
-**Step 4. Compare the six digits on both screens.** The SteamOS device also shows the source IP of the request. If the digits match, click **The codes match** on both devices. If they differ, click **Cancel** on both. After both confirmations, each device appears in the other’s **Saved devices** list. Pairings from older releases need to be made again.
+**Step 4. Compare the six digits on both screens.** The SteamOS device also shows the source IP of the request. If the digits match, click **The codes match** on both devices. If they differ, click **Cancel** on both. After both confirmations, each device appears in the other’s **Saved devices** list.
 
 | Receiving device | Connecting PC |
 |---|---|
@@ -89,7 +89,7 @@ Use **Preview (Dry-Run)** to inspect the plan without changing any files. Click 
 
 ![Choosing which save to keep](screenshots/lan_step6_pc_conflict.png)
 
-**Step 7. Check the results.** Check the counts below the list. In this example, five games match their folder copies and no conflicts remain. Review any errors or skipped conflicts before closing the LAN sync windows. Closing them ends the temporary connection. If the SteamOS device also received saves, its review window opens when you close the LAN sync window there. Review the changes and click **Sync Now**.
+**Step 7. Check the results.** Read the counts below the list. In this example, five games match their folder copies and no conflicts remain. Review any errors or skipped conflicts before closing the LAN sync windows. Closing them ends the temporary connection. If the SteamOS device also received saves, its review window opens when you close the LAN sync window there. Review the changes and click **Sync Now**.
 
 ![Five copies ready in the local folder after the review](screenshots/lan_step7_pc_done.png)
 
