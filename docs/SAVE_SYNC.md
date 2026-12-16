@@ -1,6 +1,6 @@
 # Save sync and backups
 
-In **Saves**, a status banner at the top shows whether your games are protected. Under **Your games** (showing **Game**, **Last copy**, and **State**, with **Show details** for extra columns), select a game and click **Keep a copy now** to back up your progress. To go back to an earlier save, choose **Restore a copy…**. home2play backs up your current saves before restoring a snapshot. To take your saves to another Linux device, sync them or export them in Ludusavi format.
+In **Saves**, a status banner at the top shows whether your games are protected. Under **Your games** (showing **Game**, **Last copy**, and **State**, with **Show details** for extra columns, and a **−** / **+** slider for the text size), select a game and click **Keep a copy now** to back up your progress. To go back to an earlier save, choose **Restore a copy…**. home2play backs up your current saves before restoring a snapshot. To take your saves to another Linux device, sync them or export them in Ludusavi format.
 
 Want to continue a game on another device? If both devices are on the same Wi-Fi, jump to [pairing the devices](#option-a-direct-sync-over-a-local-network-or-vpn). A local backup stays on this device until you transfer it.
 

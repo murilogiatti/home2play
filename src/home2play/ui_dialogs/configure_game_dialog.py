@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, QThread, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -94,6 +95,9 @@ from ..ui_cards import (
     note_label,
     section_card,
 )
+from ..ui_kit import Collapsible, chip, link_button, rounded
+from ..ui_kit import label as kit_label
+from ..ui_library_grid import _initials_tile, cover_path
 from ..ui_workers import SteamOpWorker
 from ..vdf_queue import QueuedVdfEdit
 
@@ -390,7 +394,7 @@ def _mode_switch_row(win: MainWindow, dlg: QDialog, game: StandaloneGame, label:
     lay = QHBoxLayout(box)
     lay.setContentsMargins(0, 0, 0, 0)
     lay.addWidget(label)
-    btn = QPushButton(tr("mode.btn_switch_standalone") if is_steam else tr("mode.btn_switch_steam"))
+    btn = link_button(tr("mode.btn_switch_standalone") if is_steam else tr("mode.btn_switch_steam"))
     blocked = win.mode_env.mode_note(target)
     btn.setEnabled(not blocked and not win._steam_busy)
     btn.setToolTip(blocked or (tr("mode.desc_standalone") if is_steam else tr("mode.desc_steam")))
@@ -437,7 +441,7 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     dlg.setWindowTitle(tr("configure.title", name=title_name))
     from ..ui_cards import clamp_dialog_size
 
-    clamp_dialog_size(dlg, 680, 720, dlg.parentWidget())  # all sections shown: as tall as the screen allows
+    clamp_dialog_size(dlg, 760, 760, dlg.parentWidget())  # wider than tall; scrolls at 640x480
     dlg_alive = _dialog_guard(dlg)
     root_lay = QVBoxLayout(dlg)
 
@@ -456,18 +460,76 @@ def open_configure_game_dialog(win: MainWindow) -> None:
         layout.setContentsMargins(0, 0, 0, 0)
         return group, layout
 
-    game_group, game_tab_lay = _group()
     run_group, run_tab_lay = _group()
     tools_group, prefix_lay = _group()
-    # Header: what the game is and how it runs (Mode, Executable), always visible on top.
-    header_group, header_lay = _group()
-    header_form = QFormLayout()
-    header_lay.addLayout(header_form)
-    body_layout.addWidget(header_group)
+
+    # Hero header: cover, H2 title, mode/size chips, muted one-line folder path + Open folder link.
+    hero_widget = QWidget(body)
+    hero_lay = QHBoxLayout(hero_widget)
+    hero_lay.setContentsMargins(0, 0, 0, 4)
+    hero_lay.setSpacing(16)
+    lbl_cover = QLabel()
+    lbl_cover.setFixedSize(88, 132)
+    row_key = getattr(win, "_selected_row_key", lambda: None)() or ""
+    cover_file = cover_path(kind, obj, win.paths, row_key)
+    pix = QPixmap(str(cover_file)) if cover_file is not None else QPixmap()
+    if pix.isNull():
+        pix = _initials_tile(title_name)
+    lbl_cover.setPixmap(rounded(pix, 88, 132))
+    hero_lay.addWidget(lbl_cover, 0, Qt.AlignmentFlag.AlignTop)
+
+    hero_info = QVBoxLayout()
+    hero_info.setContentsMargins(0, 0, 0, 0)
+    hero_info.setSpacing(6)
+    hero_info.addWidget(kit_label(title_name, "H2", wrap=True))
+
+    chips_row = QHBoxLayout()
+    chips_row.setContentsMargins(0, 0, 0, 0)
+    chips_row.setSpacing(6)
+    if is_steam:
+        mode_chip_text = tr("mode.steam")
+    elif is_standalone:
+        mode_chip_text = tr("mode.standalone")
+    elif is_external and isinstance(obj, ExternalLauncherGame):
+        mode_chip_text = tr("configure.via_launcher", launcher=obj.source.title())
+    else:
+        mode_chip_text = ""
+    if mode_chip_text:
+        chips_row.addWidget(chip(mode_chip_text, "info"))
+    size_text = ""
+    shortcuts_list = getattr(win, "shortcuts_list", None)
+    if shortcuts_list is not None:
+        cur_row = shortcuts_list.currentRow()
+        if cur_row >= 0:
+            size_item = shortcuts_list.item(cur_row, 5)
+            if size_item is not None:
+                cand = size_item.text().strip()
+                if cand and cand != "-":
+                    size_text = cand
+    if size_text:
+        chips_row.addWidget(chip(size_text, ""))
+    chips_row.addStretch(1)
+    hero_info.addLayout(chips_row)
+
+    folder_row = QHBoxLayout()
+    folder_row.setContentsMargins(0, 0, 0, 0)
+    folder_row.setSpacing(8)
+    lbl_dir = kit_label(dir_str, "MutedText")
+    lbl_dir.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+    lbl_dir.setToolTip(dir_str)
+    btn_open_dir = link_button(tr("configure.btn_open_folder"))
+    btn_open_dir.setEnabled(Path(dir_str).is_dir())
+    btn_open_dir.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(dir_str)))
+    folder_row.addWidget(lbl_dir, 1)
+    folder_row.addWidget(btn_open_dir)
+    hero_info.addLayout(folder_row)
+    hero_info.addStretch(1)
+    hero_lay.addLayout(hero_info, 1)
+
+    body_layout.addWidget(hero_widget)
     body_layout.addWidget(run_group)
     body_layout.addWidget(tools_group)
     body_layout.addStretch(1)
-    game_group.hide()
 
     def _with_button(label: QLabel, button: QPushButton) -> QWidget:
         box = QWidget()
@@ -477,14 +539,23 @@ def open_configure_game_dialog(win: MainWindow) -> None:
         row.addWidget(button)
         return box
 
-    # --- Tab 1: the game (its files, how it runs, its shortcuts) ---
-    files_card, files_lay, _top = section_card(tr("configure.card_files"))
-    game_form = QFormLayout()
-    files_lay.addLayout(game_form)
+    # --- Card: How it runs (mode + switch, executable, Proton + rollback + umu, shortcuts) ---
+    how_card, how_lay, _top = section_card(tr("configure.card_how_it_runs"))
+    how_form = QFormLayout()
+    how_lay.addLayout(how_form)
     lbl_exe = QLabel(exe_str)
     lbl_exe.setWordWrap(True)
-    lbl_dir = QLabel(dir_str)
-    lbl_dir.setWordWrap(True)
+    if is_steam or is_standalone:
+        lbl_mode = chip(tr("mode.steam") if is_steam else tr("mode.standalone"), "info")
+        lbl_mode.setToolTip(tr("mode.desc_steam") if is_steam else tr("mode.desc_standalone"))
+        if sa_obj is None:
+            how_form.addRow(tr("mode.label"), lbl_mode)
+        else:
+            how_form.addRow(tr("mode.label"), _mode_switch_row(win, dlg, sa_obj, lbl_mode, is_steam))
+    elif is_external and isinstance(obj, ExternalLauncherGame):
+        how_form.addRow(
+            tr("mode.label"), chip(tr("configure.via_launcher", launcher=obj.source.title()), "info")
+        )
     if sa_obj is not None:
         # One click switches the game to another executable found in its folder.
         exe_combo = QComboBox()
@@ -541,36 +612,11 @@ def open_configure_game_dialog(win: MainWindow) -> None:
             win._refresh_shortcuts()
 
         exe_combo.activated.connect(_on_exe_activated)
-        header_form.addRow(tr("configure.lbl_exe"), exe_combo)
+        how_form.addRow(tr("configure.lbl_exe"), exe_combo)
     else:
-        header_form.addRow(tr("configure.lbl_exe"), lbl_exe)
-    btn_open_dir = QPushButton(tr("configure.btn_open_folder"))
-    btn_open_dir.setEnabled(Path(dir_str).is_dir())
-    btn_open_dir.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(dir_str)))
-    game_form.addRow(tr("configure.lbl_dir"), _with_button(lbl_dir, btn_open_dir))
-    game_tab_lay.addWidget(files_card)
+        how_form.addRow(tr("configure.lbl_exe"), lbl_exe)
 
-    if is_steam or is_standalone:
-        lbl_mode = QLabel(tr("mode.steam") if is_steam else tr("mode.standalone"))
-        lbl_mode.setToolTip(tr("mode.desc_steam") if is_steam else tr("mode.desc_standalone"))
-        if sa_obj is None:
-            header_form.insertRow(0, tr("mode.label"), lbl_mode)
-        else:
-            header_form.insertRow(0, tr("mode.label"), _mode_switch_row(win, dlg, sa_obj, lbl_mode, is_steam))
-    elif is_external and isinstance(obj, ExternalLauncherGame):
-        header_form.insertRow(
-            0, tr("mode.label"), QLabel(tr("configure.via_launcher", launcher=obj.source.title()))
-        )
-
-    mode_card, mode_lay, _top = section_card(tr("configure.card_mode"))
-    mode_form = QFormLayout()
-    mode_lay.addLayout(mode_form)
-    if sa_obj is not None:
-        mode_form.addRow(tr("configure.lbl_launchers"), _launcher_checkboxes(win, dlg, sa_obj, steam_mode=is_steam))
-    if mode_form.rowCount():
-        game_tab_lay.addWidget(mode_card)
-
-    # --- Tab 2: running it (Proton, launch options, commands, the log) ---
+    # --- Proton + rollback + umu badge (in How it runs) ---
     lbl_cur_proton: QLabel | None = None
     lbl_umu_badge: QLabel | None = None
     proton_combo: QComboBox | None = None
@@ -578,7 +624,7 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     active_proton_ref: list[str] = [""]
 
     if is_steam or is_standalone:
-        proton_combo = QComboBox(run_group)
+        proton_combo = QComboBox(how_card)
         proton_combo.setObjectName("gameProton")
         proton_combo.addItem(tr("configure.loading"), "")
         proton_combo.setEnabled(False)
@@ -586,10 +632,32 @@ def open_configure_game_dialog(win: MainWindow) -> None:
             btn_previous_proton = QPushButton(tr("configure.btn_previous_proton"))
             btn_previous_proton.setEnabled(False)
     else:
-        lbl_cur_proton = QLabel(tr("configure.loading"), run_group)
+        lbl_cur_proton = QLabel(tr("configure.loading"), how_card)
     if sa_obj is not None:
-        lbl_umu_badge = QLabel(tr("configure.loading"))
-        lbl_umu_badge.setWordWrap(True)
+        lbl_umu_badge = kit_label(tr("configure.loading"), "MutedText", wrap=True)
+
+    proton_box = QWidget(how_card)
+    proton_col = QVBoxLayout(proton_box)
+    proton_col.setContentsMargins(0, 0, 0, 0)
+    proton_col.setSpacing(4)
+    proton_row = QHBoxLayout()
+    proton_row.setContentsMargins(0, 0, 0, 0)
+    proton_row.setSpacing(8)
+    if proton_combo is not None:
+        proton_row.addWidget(proton_combo, 1)
+    elif lbl_cur_proton is not None:
+        proton_row.addWidget(lbl_cur_proton, 1)
+    if btn_previous_proton is not None:
+        proton_row.addWidget(btn_previous_proton)
+    proton_col.addLayout(proton_row)
+    if lbl_umu_badge is not None:
+        proton_col.addWidget(lbl_umu_badge)  # the umu id protonfixes uses for this game
+    how_form.addRow(tr("configure.lbl_current_proton"), proton_box)
+
+    if sa_obj is not None:
+        how_form.addRow(tr("configure.lbl_launchers"), _launcher_checkboxes(win, dlg, sa_obj, steam_mode=is_steam))
+    run_tab_lay.addWidget(how_card)
+
     launch_grid = action_grid()
 
     if sa_obj is not None:
@@ -660,25 +728,6 @@ def open_configure_game_dialog(win: MainWindow) -> None:
             and edit.payload.get("steam_root") == str(win.paths.steam_root)
         ), None)
 
-    editor: LaunchOptions | None = None
-    original_opts = launch_options_of(obj)
-    queued_opts = pending_steam_edit("set_launch_options")
-    if queued_opts is not None:
-        opts = str(queued_opts.payload.get("launch_options") or "")
-        original_opts = opts, str(parse_presets(opts).get("winedll") or "")
-    editor = build_launch_options(
-        win, dlg, kind, *original_opts, game_obj=obj,
-        proton_control=proton_combo or lbl_cur_proton,
-        extra_options=game_group, more=_more,
-    )
-    run_tab_lay.addWidget(editor.widget)
-    editor.widget.setEnabled(not is_steam or win.paths is not None)
-    original_opts = editor.values()
-
-    def _proton_changed() -> bool:
-        return bool(proton_combo is not None and proton_combo.isEnabled()
-                    and proton_combo.currentData() != active_proton_ref[0])
-
     policy_game_dir = sa_obj.game_dir if sa_obj is not None else None
     original_save_policy = get_game_save_policy(
         game_dir=policy_game_dir, game_name=title_name, settings=win.settings,
@@ -709,6 +758,25 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     chk_sync_excluded.setChecked(original_save_policy.sync_excluded)
     saves_lay.addWidget(chk_sync_excluded)
     saves_lay.addWidget(note_label(tr("configure.sync_excluded_hint")))
+
+    editor: LaunchOptions | None = None
+    original_opts = launch_options_of(obj)
+    queued_opts = pending_steam_edit("set_launch_options")
+    if queued_opts is not None:
+        opts = str(queued_opts.payload.get("launch_options") or "")
+        original_opts = opts, str(parse_presets(opts).get("winedll") or "")
+    editor = build_launch_options(
+        win, dlg, kind, *original_opts, game_obj=obj,
+        proton_control=None,
+        extra_options=saves_card, more=_more,
+    )
+    run_tab_lay.addWidget(editor.widget)
+    editor.widget.setEnabled(not is_steam or win.paths is not None)
+    original_opts = editor.values()
+
+    def _proton_changed() -> bool:
+        return bool(proton_combo is not None and proton_combo.isEnabled()
+                    and proton_combo.currentData() != active_proton_ref[0])
 
     def _current_save_policy() -> GameSavePolicy:
         mode = str(snap_mode_combo.currentData() or "default")
@@ -815,7 +883,7 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     pfx_card, pfx_card_lay, _top = section_card(tr("configure.card_prefix"), tr("configure.card_prefix_hint"))
     pfx_label = QLabel(tr("configure.loading"))
     pfx_label.setWordWrap(True)
-    btn_open_pfx = QPushButton(tr("configure.btn_open_folder"))
+    btn_open_pfx = link_button(tr("configure.btn_open_folder"))
     btn_open_pfx.setEnabled(False)
     btn_open_pfx.clicked.connect(
         lambda: resolved_pfx_ref[0] is not None
@@ -833,11 +901,6 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     win32_warn = note_label(kind="WarningText")
     win32_warn.setVisible(False)
     pfx_card_lay.addWidget(win32_warn)
-    if lbl_umu_badge is not None:
-        pfx_card_lay.addWidget(lbl_umu_badge)  # the umu id protonfixes uses for this game
-    if btn_previous_proton is not None:
-        pfx_card_lay.addWidget(btn_previous_proton, 0, Qt.AlignmentFlag.AlignLeft)
-    prefix_lay.addWidget(pfx_card)
 
     tools_card, tools_lay, _top = section_card(tr("configure.card_tools"))
     btn_wt = QPushButton(tr("library.btn_winetricks"))
@@ -852,8 +915,12 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     action_row(tools_grid, 1, btn_run_exe, tr("configure.run_exe_hint"))
     tools_lay.addLayout(tools_grid)
     tools_lay.addLayout(launch_grid)  # commands around the game and its last log
-    prefix_lay.addWidget(tools_card)
-    prefix_lay.addWidget(saves_card)
+
+    prefix_collapsible = Collapsible(tr("configure.section_prefix_tools"))
+    prefix_collapsible.setObjectName("prefixToolsCollapsible")
+    prefix_collapsible.body_layout.addWidget(pfx_card)
+    prefix_collapsible.body_layout.addWidget(tools_card)
+    prefix_lay.addWidget(prefix_collapsible)
 
     prefix_lay.addStretch()
 

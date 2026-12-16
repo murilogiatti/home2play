@@ -831,9 +831,14 @@ def test_launch_presets_applies_checkbox_with_real_dialog(
     window: ui.MainWindow, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def edit(dialog: QDialog) -> bool:
+        from home2play.ui_kit import Collapsible
+
         apply = dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Apply)
         assert not apply.isEnabled()
-        assert dialog.findChild(QLineEdit, "gameLaunchOptions").isVisibleTo(dialog)  # every section shown
+        adv = dialog.findChild(Collapsible, "advancedCollapsible")
+        assert adv is not None and not adv.toggle.isChecked()
+        adv.toggle.click()
+        assert dialog.findChild(QLineEdit, "gameLaunchOptions").isVisibleTo(dialog)
         checkbox = next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log"))
         checkbox.click()
         assert apply.isEnabled()
@@ -870,12 +875,17 @@ def test_configure_applies_proton_and_options_together_for_steam(
     monkeypatch.setattr(window, "_confirm_close_steam_async", confirm)
 
     def edit(dialog: QDialog) -> bool:
+        from home2play.ui_kit import Collapsible
+
         proton = dialog.findChild(QComboBox, "gameProton")
         if not proton.isEnabled():
             return False
         apply = _button(dialog, "rec.apply")
         assert not apply.isEnabled()
-        assert dialog.findChild(QLineEdit, "gameLaunchOptions").isVisibleTo(dialog)  # every section shown
+        adv = dialog.findChild(Collapsible, "advancedCollapsible")
+        assert adv is not None and not adv.toggle.isChecked()
+        adv.toggle.click()
+        assert dialog.findChild(QLineEdit, "gameLaunchOptions").isVisibleTo(dialog)
         next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log")).click()
         proton.setCurrentIndex(proton.findData("proton_experimental"))
         apply.click()
@@ -1187,6 +1197,44 @@ def test_configure_shows_optiscaler_options_in_the_list(
         proxy = next(c for c in dialog.findChildren(QComboBox) if c.findData("dxgi") >= 0 and c.count() > 1)
         assert proxy.isVisibleTo(dialog)  # the options themselves, not a button to another window
         assert not any(b.text() == "OptiScaler" for b in dialog.findChildren(QPushButton))
+        return _escape(dialog)
+
+    _modal(lambda: configure_game_dialog.open_configure_game_dialog(window), [check])
+
+
+def test_configure_hero_chips_and_collapsibles(
+    window: ui.MainWindow, game: StandaloneGame,
+) -> None:
+    """Hero header shows mode/size chips; Performance & Saves stay open while rarely used sections start closed."""
+    from PySide6.QtWidgets import QLabel, QTableWidgetItem
+
+    from home2play.ui_kit import Collapsible
+
+    window._selected_library_item = lambda: ("standalone", game)
+    window.shortcuts_list.setRowCount(1)
+    window.shortcuts_list.setItem(0, 0, QTableWidgetItem(game.name))
+    window.shortcuts_list.setItem(0, 5, QTableWidgetItem("2.5 GB"))
+    window.shortcuts_list.setCurrentCell(0, 0)
+
+    def check(dialog: QDialog) -> bool:
+        title = next((lbl for lbl in dialog.findChildren(QLabel, "H2") if lbl.text() == game.name), None)
+        assert title is not None and title.isVisibleTo(dialog)
+        info_chips = [c.text() for c in dialog.findChildren(QLabel, "ChipInfo") if c.isVisibleTo(dialog)]
+        assert tr("mode.standalone") in info_chips
+        neutral_chips = [c.text() for c in dialog.findChildren(QLabel, "Chip") if c.isVisibleTo(dialog)]
+        assert "2.5 GB" in neutral_chips
+        assert dialog.findChild(QComboBox, "gameSnapshotMode").isVisibleTo(dialog)
+        assert dialog.findChild(QComboBox, "gameExe").isVisibleTo(dialog)
+
+        for name in ("compatCollapsible", "advancedCollapsible", "prefixToolsCollapsible"):
+            sec = dialog.findChild(Collapsible, name)
+            assert sec is not None
+            assert not sec.toggle.isChecked()
+            assert not sec.body.isVisibleTo(dialog)
+            sec.toggle.click()
+            assert sec.toggle.isChecked()
+            assert sec.body.isVisibleTo(dialog)
+
         return _escape(dialog)
 
     _modal(lambda: configure_game_dialog.open_configure_game_dialog(window), [check])

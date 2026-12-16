@@ -10,7 +10,7 @@ The basic flow is simple: select a game, then use the game panel on the right.
 
 ## 1. List view and Covers view
 
-The **List** and **Covers** buttons at the top right switch between the two views. home2play remembers your choice.
+The **List** and **Covers** buttons at the top right switch between the two views. home2play remembers your choice. In Covers view, use the **−** / **+** slider next to the buttons to make the covers smaller or larger (70% to 150%). Drag the edge between the list and the game panel to make the panel wider or narrower; home2play remembers both.
 
 ![home2play Games list view](screenshots/library_list.png)
 
@@ -27,7 +27,7 @@ Click a column header to sort by it.
 
 Covers view shows portrait covers from artwork already on disk. Games without a cover get a tile with their initials. Click a cover to select the game for the panel on the right. Press `Delete` to start **Uninstall**, the same as in List view.
 
-Covers and initials share an in-memory cache. When you hide the grid or a game starts, home2play keeps the 64 most recent tiles. Sustained memory pressure also lowers the cache limit from 256 to 64 tiles until memory recovers. Browsing reloads evicted covers from disk. The original artwork and game shader caches stay on disk.
+Covers and initials share an in-memory cache. When you hide the grid or a game starts, home2play keeps the 28 most recent tiles. Sustained memory pressure also lowers the cache limit from 112 to 28 tiles until memory recovers. Browsing reloads evicted covers from disk. The original artwork and game shader caches stay on disk.
 
 ![home2play Games covers view](screenshots/library_grid.png)
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.60.0
+
+- **Games** has a size slider for covers (70% to 150%), and you can drag the edge of the game panel to make it wider or narrower. **Saves** has the same for its right column and a text size slider. Both are remembered.
+- **Configure game** has a new layout: the game's cover, name and folder on top, a **How it runs** card (mode, executable, Proton, shortcuts), Performance, OptiScaler and per-game Saves always visible, and Compatibility fixes, Advanced options and Wine prefix and tools in sections that start closed.
+- The **Saves** list shows one line per installed game: backups filed under the game's plain name no longer appear as a second "not installed" line.
+- home2play no longer moves or renames folders, settings or shortcuts from earlier names, and no longer reads the old `DECKINSTALL_*` variables.
+
 ## 0.59.0
 
 - The window was redesigned. The tabs are now **Games**, **Add**, **Saves** and **Settings**, and every screen shows what will happen before you confirm.

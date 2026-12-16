@@ -56,6 +56,7 @@ from ..ui_cards import (
     note_label,
     section_card,
 )
+from ..ui_kit import Collapsible
 from ..ui_workers import SteamOpWorker
 from ..vdf_queue import QueuedVdfEdit
 
@@ -128,10 +129,10 @@ def build_launch_options(
 
     section_cards: list[tuple[QWidget, QVBoxLayout]] = []
 
-    def _section(text: str) -> None:
+    def _section(text: str, *, target: QVBoxLayout | None = None) -> None:
         card, card_lay, _top = section_card(text)
         card_lay.setSpacing(4)
-        details_layout.addWidget(card)
+        (target or details_layout).addWidget(card)
         current["lay"] = card_lay
         section_cards.append((card, card_lay))
 
@@ -482,7 +483,13 @@ def build_launch_options(
 
     _add_optiscaler_card()
 
-    _section(tr("launch.section_compat"))
+    if extra_options is not None:
+        details_layout.addWidget(extra_options)
+        extra_options.show()
+
+    compat_collapsible = Collapsible(tr("configure.section_compat_fixes"))
+    compat_collapsible.setObjectName("compatCollapsible")
+    _section(tr("launch.section_compat"), target=compat_collapsible.body_layout)
     for chk, hint in (
         (chk_w3d, tr("opt.wined3d_hint")),
         (chk_fsync, tr("opt.no_fsync_hint")),
@@ -495,9 +502,12 @@ def build_launch_options(
     _add(chk_dxgi)
     _add(_muted_hint(tr("opt.dxgi_hint")))
     _add(wined3d_warn)
+    details_layout.addWidget(compat_collapsible)
 
-    # Advanced: the debug log and the raw DLL overrides (Wine games only).
-    _section(tr("launch.section_advanced"))
+    # Advanced: the debug log and the raw DLL overrides (Wine games only), plus the final launch line.
+    adv_collapsible = Collapsible(tr("configure.section_advanced"))
+    adv_collapsible.setObjectName("advancedCollapsible")
+    _section(tr("launch.section_advanced"), target=adv_collapsible.body_layout)
     chk_debug.toggled.connect(_sync_preview)
     _add(chk_debug)
     _add(_muted_hint(tr("opt.debug_log_hint")))
@@ -518,10 +528,8 @@ def build_launch_options(
     result_lay.addWidget(note_label(tr("launch.raw_hint")))
     if kind == "external":
         result_lay.addWidget(note_label(tr("launch.external_nondestructive_note")))
-    details_layout.addWidget(result_card)
-    if extra_options is not None:
-        details_layout.addWidget(extra_options)
-        extra_options.show()
+    adv_collapsible.body_layout.addWidget(result_card)
+    details_layout.addWidget(adv_collapsible)
 
     def set_options(opts: str, dll: str) -> None:
         state = parse_presets(opts)
