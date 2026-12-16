@@ -6,7 +6,7 @@
 - **A game won’t open.** [Check the game’s launch log](#a-game-fails-to-start-or-closes-right-away).
 - **The other device doesn’t appear.** [Check the pairing window and network](#direct-save-sync-cannot-connect).
 
-To get a system report, open **Settings → Backup and diagnostics → Copy diagnostics**. Paste it into a text editor and review it before sharing.
+To get a system report, open **Settings → Backup and diagnostics → Copy diagnostics**. Paste it into a text editor and read it before you share it.
 
 <a id="run---doctor-first"></a>
 
@@ -15,13 +15,13 @@ To get a system report, open **Settings → Backup and diagnostics → Copy diag
 
 Open a terminal in the folder containing the AppImage. Keep only one home2play version in that folder when using these commands.
 
-Run this command to check your OS, NTSync, FUSE, GPU, `bwrap` user namespaces, Steam installs, runtimes, libraries and helper tools.
+This command checks your OS, NTSync, FUSE, GPU, `bwrap` user namespaces, Steam installs, runtimes, libraries and helper tools.
 
 ```bash
 ./home2play-*-x86_64.AppImage --doctor
 ```
 
-Add `--share` before posting the report in a GitHub issue. It masks your home folder, username, hostname, drive labels and Steam account names.
+Add `--share` before you post the report in a GitHub issue. It masks your home folder, username, hostname, drive labels and Steam account names.
 
 ```bash
 ./home2play-*-x86_64.AppImage --doctor --share
@@ -72,7 +72,7 @@ Run `--doctor` and look at the `sandbox / userns` check. If home2play detects th
 ## A game fails to start or closes right away
 
 1. Select the game in **Games**, click **Configure**, then click **View Last Execution Log…**. Managed games keep up to five runs under `~/.local/share/home2play/logs/<game id>/`. `run.log` is the most recent and includes the start time and exit code. A Steam shortcut can also show the older `<game name>.log` file when available.
-2. If the problem started after a Proton update, try **Use previous version** in **Configure Game**.
+2. If the problem began after a Proton update, try **Use previous version** in **Configure Game**.
 3. On a laptop with two GPUs, open MangoHud (in **Configure Game**) to see which GPU the game runs on. DirectX games use the dedicated GPU on their own.
 
 <a id="lan-or-tailscale-save-sync-cannot-connect"></a>
@@ -100,8 +100,8 @@ Check both folders. If the target disk was unplugged, mount it and restart home2
 
 ## Turn off automatic update checks
 
-Untick **Check once a day when home2play opens** in **Settings > Updates**, or set `HOME2PLAY_NO_UPDATE_CHECK=1`. You can still use **Check now** to check manually.
+Untick **Check once a day when home2play opens** in **Settings → Updates**, or set `HOME2PLAY_NO_UPDATE_CHECK=1`. You can still use **Check now** to check manually.
 
 ## Remove home2play
 
-Open **Settings → Remove home2play data → Remove home2play from this PC…** and choose what to remove. For recorded changes that need root to undo, the dialog shows the commands saved in `system-changes.json`. Your games and saves stay on disk. See [Remove home2play from this PC](SETTINGS_AND_CLEANUP.md#remove-home2play-from-this-pc).
+Scroll to **Remove home2play data** at the bottom of **Settings**, click **Remove home2play from this PC…** and choose what to remove. The dialog lists what will be removed and what will be kept. For recorded changes that need root to undo, it shows the commands saved in `system-changes.json`. Your games and saves stay on disk. See [Remove home2play from this PC](SETTINGS_AND_CLEANUP.md#remove-home2play-from-this-pc).
