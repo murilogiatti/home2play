@@ -10,13 +10,13 @@ The **Add** tab opens with three cards and a drop zone (**Or drop an installer, 
 
 Drop an installer, a folder or an archive on the page to open the matching card; nothing runs until you confirm on the next screen. If you pick a folder on the installer screen or an installer on the folder screen, home2play asks whether you want to switch. Use **← Back** to return to the cards.
 
-For a quick walkthrough, see step 3 of [Getting started](GETTING_STARTED.md).
+Step 3 of [Getting started](GETTING_STARTED.md) has a shorter walkthrough.
 
 ## 1. The install steps
 
 ![home2play Add tab](screenshots/install_game.png)
 
-The add flow has three steps shown at the top: **Choose**, **Confirm**, and **Done**.
+The add flow has two steps, shown at the top: **Choose** and **Confirm**.
 
 ### Installer step and folder step
 
@@ -26,7 +26,7 @@ If you already have the game folder, start at that step. Check the executable an
 
 ### Folder step: pick the game folder
 
-home2play scans for games on its own after the Library finishes loading, but only in the folders listed in **Scan Folders…**. By default that's your Downloads folder (the one your desktop sets, whatever its name in your language) and `~/Games`, if they exist. Each folder can hold game folders, or be a game folder itself. Scanning skips hidden folders, prefixes and caches, and has time limits; if a scan hits a limit, results are marked as partial.
+After the library loads, home2play scans for games on its own, but only in the folders listed in **Scan Folders…**. By default that's your Downloads folder (the one your desktop sets, whatever its name in your language) and `~/Games`, if they exist. Each folder can hold game folders, or be a game folder itself. Scanning skips hidden folders, prefixes and caches, and has time limits; if a scan hits a limit, results are marked as partial.
 
 - Only Windows games show up. A store marker (GOG, Epic, Steam, itch) makes a folder a game right away; otherwise home2play looks for graphics API imports or a known engine. The **Why** column shows the reason. Tick **Also show other programs found** to see other Windows programs and installers too.
 - If home2play gets one wrong, select it and click **Not a game** (or **It’s a game** among the other programs), or **Ignore this folder** to hide it. home2play remembers the choice, even if the disk mounts somewhere else, and you can undo it under **Decisions** in **Scan Folders…**.
@@ -50,11 +50,11 @@ You can also click **Choose folder…** to pick a game folder, **Pick an executa
 | FitGirl or DODI repack | Runs it with `WINE_LARGE_ADDRESS_AWARE=0` in a throwaway installer prefix. That prefix only sees three Wine drives: `C:`, the installer folder (`I:`) and the library (`D:`). If `unarc.dll` fails, you get a clear message. |
 | Inno Setup, NSIS, MSI, InstallShield | Runs it through Proton. Inno Setup gets `/DIR=` pointing at the library, and MSI files run through `msiexec`. |
 
-The drive letters keep an installer from wandering into the rest of your disk by mistake, but they don't stop a hostile one: Windows programs can still reach Linux files directly. When home2play runs an installer through `umu-run` (no Steam Proton on the computer), it adds a container. The installer can't see your home folder, and it gets throwaway copies of Proton and the Steam Runtime, so nothing it changes there survives the install. With Steam's Proton, the installer runs without that container. Either way, only run installers you trust.
+The drive letters keep an installer from wandering into the rest of your disk by mistake. They don't stop a hostile one, because Windows programs can still reach Linux files directly. When home2play runs an installer through `umu-run` (no Steam Proton on the computer), it adds a container. The installer can't see your home folder, and it gets throwaway copies of Proton and the Steam Runtime, so nothing it changes there survives the install. With Steam's Proton, the installer runs without that container. Either way, only run installers you trust.
 
 You can install `innoextract` from the **Components** card in **Settings** if it's missing. It's listed there as the tool for GOG installers.
 
-### Game and warnings
+### Game name, duplicates and warnings
 
 - Under **What was found**, check the **Game name** and **Executable**. If home2play picked the wrong `.exe`, use **Pick an executable…**. You can change it later too, from the header at the top of **Configure**.
 - If the title or a `steam_appid.txt` file matches a Steam Store game, you see a preview of its artwork.
@@ -84,7 +84,7 @@ Completed installations and adoptions appear under **Settings → Free up space 
 
 ### What a new install inherits
 
-To save you clicks, a new install starts with the general preferences you used last time:
+A new install starts with the general preferences you used last time:
 
 - MangoHud (FPS and hardware overlay)
 - shader cache
@@ -107,7 +107,7 @@ It finds games from:
 - Bottles
 - Faugus Launcher (native or Flatpak)
 - UMU prefixes
-- Old Steam shortcuts
+- Existing non-Steam shortcuts in Steam
 - Loose folders (add one with **Add loose folder…**)
 
 For each game you decide:

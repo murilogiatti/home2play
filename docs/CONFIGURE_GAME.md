@@ -8,7 +8,7 @@ Click **Apply** to save Proton and launch option changes. The executable picker,
 
 ## Switch mode or change the executable
 
-The dialog opens with the game's cover, name and folder, then a **How it runs** card with **Runs with**, **Executable**, Proton and the shortcuts. Compatibility fixes, Advanced options, the final launch line, and the Wine prefix and tools sit in collapsed sections you can open when needed. **Runs with** and **Executable** come first. The first row shows the game's mode. For a game managed by home2play, it also shows the mode switch when available. The second row shows which file starts the game.
+The dialog opens with the game's cover, name and folder, then a **How it runs** card with **Runs with**, **Executable**, Proton and the shortcuts. Compatibility fixes, Advanced options, the final launch line, and the Wine prefix and tools sit in collapsed sections you can open when needed. In **How it runs**, the first row shows the game's mode. For a game managed by home2play, it also shows the mode switch when available. The second row shows which file starts the game.
 
 - **Run with Steam…** removes the Standalone menu and desktop launchers, links `compatdata/<appid>` to the existing prefix and adds the Steam shortcut.
 - **Run in Standalone mode…** removes the Steam shortcut and creates the menu or desktop launchers you choose. home2play keeps the `compatdata` link if another Steam account still uses it.
@@ -25,7 +25,7 @@ There is no GPU setting. On a laptop with integrated and dedicated graphics, Dir
 
 ## OptiScaler and launch options
 
-All the game-specific settings are listed below the header, one section after another; scroll to reach them.
+The game-specific settings follow the header, one section after another. Scroll to reach them.
 
 ### OptiScaler (DLSS, FSR, XeSS)
 
@@ -39,7 +39,7 @@ home2play picks a safe proxy DLL (`dxgi.dll` or another) so it doesn't clash wit
 
 ### Launch options
 
-These controls set options for Proton, DXVK, VKD3D-Proton or launch helpers. Hardware-specific options may be hidden or disabled on your system.
+These controls set options for Proton, DXVK, VKD3D-Proton or launch helpers. Options for hardware you don't have may be hidden or disabled.
 
 | Option in the app | Variable or config | When to use it |
 |---|---|---|
@@ -57,8 +57,7 @@ These controls set options for Proton, DXVK, VKD3D-Proton or launch helpers. Har
 | Write a detailed log | `UMU_LOG=1` `PROTON_LOG=1` | Writes verbose UMU and Proton logs for troubleshooting. |
 | Final launch line | Raw launch options | Lets you edit the final launch line by hand. |
 
-When home2play rewrites a launcher (`launch.sh`), it keeps the file private (user-only permissions) and delegates execution to `home2play run <uid>`. When it updates an outdated launcher, it keeps the old one as a `.prev` copy.
-
+When home2play rewrites a launcher (`launch.sh`), it keeps the file private (user-only permissions) and hands execution to `home2play run <uid>`. When it updates an outdated launcher, it keeps the old one as a `.prev` copy.
 
 ### Preferences for the next install
 
