@@ -159,16 +159,6 @@ Compare the manifest's version with the release tag (without `v`), and check tha
 
 The built-in updater downloads from this repository's GitHub Releases over HTTPS, verifies the manifest signature itself with its bundled OpenSSL (`ssh-keygen` is not needed), and checks the version, architecture, and SHA-256 before replacing the AppImage.
 
-## Coming from DeckInstall?
-
-- **Updating:** Version `0.51.1` updates automatically to `home2play` through the built-in updater. If you are on `0.51.0`, download the latest version manually once from [GitHub Releases](https://github.com/murilogiatti/home2play/releases).
-- **Config and data folders:** On first launch, `DeckInstall` folders under `~/.config`, `~/.local/share`, `~/.local/state`, and `~/.cache` are renamed to `home2play`, and the old `DeckInstall` name stays as a symlink so existing shortcuts continue to work.
-- **Game libraries:** On first launch, the internal library `~/DeckInstall` is renamed to `~/home2play` (same disk only, nothing is copied, never while a game runs), and `~/DeckInstall` stays as a symlink so Steam shortcuts and prefixes keep working. Libraries on other disks (`<disk>/DeckInstall`) stay where they are. New libraries use `home2play`.
-- **Save copies:** The default folder is now `~/home2play/saves`. On startup, home2play moves the former default folder when the new one is missing or empty and leaves a symbolic link at the old path. Saves inside games and prefixes stay where they are.
-- **Command and environment variables:** The CLI command is `home2play` (the `deckinstall` symlink remains). Environment variables use the `HOME2PLAY_*` names; the old `DECKINSTALL_*` names are no longer read.
-- **App menu shortcut:** Desktop `.desktop` shortcuts created by AppImage integrators (such as AppManager or Gear Lever) for `DeckInstall` are automatically renamed to `home2play` with the updated icon when the AppImage launches.
-- **LAN / network sync:** Existing network sync pairings need to be paired again, and both devices must run the same version.
-
 ## Guides
 
 [Browse all guides by task](docs/README.md) or go straight to a topic.

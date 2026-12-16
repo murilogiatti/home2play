@@ -59,7 +59,6 @@ These controls set options for Proton, DXVK, VKD3D-Proton or launch helpers. Har
 
 When home2play rewrites a launcher (`launch.sh`), it keeps the file private (user-only permissions) and delegates execution to `home2play run <uid>`. When it updates an outdated launcher, it keeps the old one as a `.prev` copy.
 
-Before/after launch commands (pre/post launch hooks) are no longer supported: they stop running, stay stored in the game manifest, and home2play shows a one-time notice per game.
 
 ### Preferences for the next install
 

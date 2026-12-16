@@ -49,7 +49,7 @@ If home2play finds a matching backup, it may offer to restore it. Leave **No** s
 
 The folder list includes games found in Downloads, `~/Games` and locations you add in **Scan Folders…**. It refreshes when you close that dialog.
 
-A Wine prefix is the folder that holds a game’s Windows settings and often its saves. On exFAT or NTFS drives, home2play stores the game on the drive and keeps its prefix on internal Linux storage. Older internal libraries move from `~/DeckInstall` to `~/home2play` on first launch.
+A Wine prefix is the folder that holds a game’s Windows settings and often its saves. On exFAT or NTFS drives, home2play stores the game on the drive and keeps its prefix on internal Linux storage.
 
 For later installs, home2play remembers general preferences such as MangoHud and shader cache settings. Compatibility fixes and DLL overrides stay with the individual game.
 

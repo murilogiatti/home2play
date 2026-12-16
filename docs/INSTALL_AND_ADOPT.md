@@ -69,7 +69,7 @@ You can install `innoextract` from the **Components** card in **Settings** if it
 ![Confirm step of the Add tab](screenshots/install_step3.png)
 
 - **Mode (Steam or Standalone).** Shows the recommended mode (**Runs with Steam** or **Runs standalone**); click **Change** to switch between them. Steam mode uses Steam's own Proton by default. Standalone mode uses UMU-Proton by default. SteamOS only offers Steam mode, and systems without Steam only offer Standalone mode. In Standalone mode, if UMU-Proton or `umu-launcher` is missing and internet cannot be confirmed, home2play warns you and lets you **Continue anyway** (*Cancel* is the default). Local Proton (GE or Steam) and GOG installers unpacked with `innoextract` do not need internet.
-- **Library.** Pick internal storage (`~/home2play`) or a mounted microSD card or USB disk (`<disk>/home2play`). An existing `~/DeckInstall` library moves to `~/home2play` on first launch; `<disk>/DeckInstall` libraries stay in place and keep working. On `exFAT` or `NTFS`, game files go on the external disk and the Wine prefix stays on internal storage.
+- **Library.** Pick internal storage (`~/home2play`) or a mounted microSD card or USB disk (`<disk>/home2play`). On `exFAT` or `NTFS`, game files go on the external disk and the Wine prefix stays on internal storage.
 - **Keep in current folder.** Leaves an extracted folder where it is instead of moving or copying it into `Games/`. The button then reads **Add to library (keep files where they are)**.
 - **Progress and cancellation.** Standalone file copies show progress and can be canceled. Canceling before completion leaves the source intact; after the point of no return the operation finishes and reports completion. Closing home2play while a write operation is running asks first.
 - **More options.** Expand **More options** to adjust the Steam match for artwork, choose Standalone shortcuts (application menu, desktop, or both), toggle **Reopen Steam after adding (Steam only)**, or review the launch presets applied to the new game. You can change launch options later in **Games → Configure**.
@@ -120,7 +120,3 @@ For each game you decide:
 Click **Next** and check where the files and saves will go. Moving the game or its prefix can break the original launcher entry. If you choose an exFAT or NTFS drive, the managed prefix stays on Linux storage. Click **Adopt *N* game(s)** when you’re ready.
 
 If the game has a valid prefix, home2play checks for saves to back up before moving files. It records the adoption in `~/.local/state/home2play/adoptions/` so it can try to undo a failed operation. If a power outage interrupts the move or recovery can’t finish, you’ll see a warning the next time you open home2play. When it can’t tell which copy to keep, it leaves both in place.
-
-## 3. Moving old `~/Games` installs
-
-Older versions of home2play put games in `~/Games`. If home2play finds games there, it offers to move them into your current library when it starts. It takes a save snapshot first and keeps a migration journal so it can roll back if the move fails.

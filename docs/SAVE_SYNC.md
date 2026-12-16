@@ -7,7 +7,7 @@ Want to continue a game on another device? If both devices are on the same Wi-Fi
 <details>
 <summary>Where to find your backups, including older save folders</summary>
 
-The default location for save copies is `~/home2play/saves`. When upgrading, home2play moves the old `~/Games/saves` folder if the new folder is missing or empty, then leaves a symbolic link for older backups and settings that reference the old path. If both folders already contain data, home2play keeps both and uses the new one. If the move fails, home2play keeps using the old folder for that session. The folder-sync default is `~/home2play/saves/sync`. Custom sync folders stay as configured.
+The default location for save copies is `~/home2play/saves`. The folder-sync default is `~/home2play/saves/sync`. Custom sync folders stay as configured.
 
 </details>
 
@@ -141,8 +141,6 @@ Old shared revisions stay until you choose **Clean up old versions…** and conf
 ## Share a microSD card between devices
 
 On an ext4 card, the game files and prefixes can travel together. home2play uses portable IDs in the manifests and keeps a separate record of the last sync on each device. On an exFAT or NTFS card, game files can travel with the card and Wine prefixes stay on each device's internal disk. Use Save Sync to carry progress between those prefixes.
-
-If an older version of home2play finds a newer manifest format on the card, it can still show the game. It opens the manifest in read-only mode.
 
 ## Import or export with Ludusavi
 

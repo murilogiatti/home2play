@@ -15,7 +15,7 @@
 
 home2play checks GitHub for new versions and waits at least 60 seconds between checks. If GitHub is unavailable or limits requests, you may see the last known versions. Click **Release notes** to see what changed.
 
-home2play updates components first and its own AppImage last. Since version 0.48.0, it verifies the signature on `release.json` and checks the version, architecture and SHA-256 checksum before replacing the AppImage. You can cancel the download.
+home2play updates components first and its own AppImage last. It verifies the signature on `release.json` and checks the version, architecture and SHA-256 checksum before replacing the AppImage. You can cancel the download.
 
 </details>
 
@@ -47,7 +47,6 @@ In **Backup and diagnostics**:
 
 The app also accepts `HOME2PLAY_GAMES_DIR`, `HOME2PLAY_LIBRARY_DIR`, `HOME2PLAY_STEAMGRIDDB_KEY`,
 `HOME2PLAY_GITHUB_TOKEN`, `HOME2PLAY_NO_WELCOME`, `HOME2PLAY_KEEP_PORTAL` and `HOME2PLAY_STEAM_ROOT`.
-The old `DECKINSTALL_` names are no longer read.
 
 ## Free up space
 
