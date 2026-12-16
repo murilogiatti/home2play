@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QSi
 from .i18n import tr
 from .runtime_uninstall import MANGOHUD, OPTISCALER, PROTON, STEAMRT4, UMU
 from .ui_cards import section_card, section_page
+from .ui_kit import chip, set_chip
 
 if TYPE_CHECKING:
     from .ui import MainWindow
@@ -36,14 +37,20 @@ def _note_label() -> QLabel:
 
 
 def _component_row(
-    grid: QGridLayout, row: int, title: str, about: str, labels: list[QLabel],
+    grid: QGridLayout, row: int, title: str, about: str, state_chip: QLabel, labels: list[QLabel],
     buttons: list[QPushButton], note: QLabel,
-) -> None:
-    """One row per component: name on the left, stacked status/note lines in the middle, actions on the right."""
+) -> QLabel:
+    """One row per component: plain name + chip on the left, one status line in the middle, one action on the right."""
+    left = QWidget()
+    left_lay = QVBoxLayout(left)
+    left_lay.setContentsMargins(0, 0, 0, 0)
+    left_lay.setSpacing(4)
     name = QLabel(f"<b>{title}</b>")
     name.setToolTip(about)
     name.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-    grid.addWidget(name, row, 0, Qt.AlignmentFlag.AlignTop)
+    left_lay.addWidget(name)
+    left_lay.addWidget(state_chip, 0, Qt.AlignmentFlag.AlignLeft)
+    grid.addWidget(left, row, 0, Qt.AlignmentFlag.AlignTop)
 
     status = QWidget()
     status.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -51,6 +58,7 @@ def _component_row(
     status_lay.setContentsMargins(0, 0, 0, 0)
     status_lay.setSpacing(3)
     for lbl in labels:
+        lbl.setToolTip(about)
         status_lay.addWidget(lbl)
     status_lay.addWidget(note)
     grid.addWidget(status, row, 1, Qt.AlignmentFlag.AlignTop)
@@ -65,6 +73,7 @@ def _component_row(
             btn.setToolTip(about)
             actions_lay.addWidget(btn)
         grid.addWidget(actions, row, 2, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+    return name
 
 
 def build_runtimes_page(win: MainWindow) -> QWidget:
@@ -91,43 +100,69 @@ def build_runtimes_page(win: MainWindow) -> QWidget:
     card, card_lay, _top = section_card(tr("runtimes.components_title"), tr("runtimes.components_hint"))
     grid = QGridLayout()
     grid.setHorizontalSpacing(16)
-    grid.setVerticalSpacing(12)
+    grid.setVerticalSpacing(14)
     grid.setColumnStretch(1, 1)
     card_lay.addLayout(grid)
 
+    win.chip_rt_proton = chip(tr("runtimes.loading"), "")
     win.lbl_maint_proton = _status_label()
     win.lbl_rt_steam_proton = _status_label()
+    win.lbl_rt_steam_proton.setVisible(False)  # technical detail shown in tooltip
     win.btn_rt_proton_update = _update("umu_proton")
+    win.btn_rt_proton_remove = _remove({PROTON})
     win.lbl_rt_proton_note = _note_label()
-    _component_row(
-        grid, 0, tr("runtimes.proton_title"), tr("runtimes.proton_about"),
+    win._rt_proton_name_lbl = _component_row(
+        grid, 0, tr("settings.comp_proton_name"),
+        f"{tr('runtimes.proton_title')} — {tr('runtimes.proton_about')}",
+        win.chip_rt_proton,
         [win.lbl_maint_proton, win.lbl_rt_steam_proton],
-        [win.btn_rt_proton_update, _remove({PROTON})], win.lbl_rt_proton_note,
+        [win.btn_rt_proton_update, win.btn_rt_proton_remove], win.lbl_rt_proton_note,
     )
+
+    win.chip_rt_umu = chip(tr("runtimes.loading"), "")
     win.lbl_maint_umu = _status_label()
     win.lbl_maint_steamrt4 = _status_label()
+    win.lbl_maint_steamrt4.setVisible(False)  # technical detail shown in tooltip
     win.btn_rt_umu_update = _update("umu")
+    win.btn_rt_umu_remove = _remove({UMU, STEAMRT4})
     win.lbl_rt_umu_note = _note_label()
-    _component_row(
-        grid, 1, tr("runtimes.umu_title"), tr("runtimes.umu_about"),
+    win._rt_umu_name_lbl = _component_row(
+        grid, 1, tr("settings.comp_umu_name"),
+        f"{tr('runtimes.umu_title')} — {tr('runtimes.umu_about')}",
+        win.chip_rt_umu,
         [win.lbl_maint_umu, win.lbl_maint_steamrt4],
-        [win.btn_rt_umu_update, _remove({UMU, STEAMRT4})], win.lbl_rt_umu_note,
+        [win.btn_rt_umu_update, win.btn_rt_umu_remove], win.lbl_rt_umu_note,
     )
+
+    win.chip_rt_mangohud = chip(tr("runtimes.loading"), "")
     win.lbl_maint_mangohud = _status_label()
     win.btn_rt_mangohud_update = _update("mangohud")
+    win.btn_rt_mangohud_remove = _remove({MANGOHUD})
     win.lbl_rt_mangohud_note = _note_label()
     _component_row(
-        grid, 2, tr("runtimes.mangohud_title"), tr("runtimes.mangohud_about"),
-        [win.lbl_maint_mangohud], [win.btn_rt_mangohud_update, _remove({MANGOHUD})], win.lbl_rt_mangohud_note,
+        grid, 2, tr("settings.comp_mangohud_name"),
+        f"{tr('runtimes.mangohud_title')} — {tr('runtimes.mangohud_about')}",
+        win.chip_rt_mangohud,
+        [win.lbl_maint_mangohud], [win.btn_rt_mangohud_update, win.btn_rt_mangohud_remove], win.lbl_rt_mangohud_note,
     )
+
+    win.chip_rt_optiscaler = chip(tr("runtimes.loading"), "")
     win.lbl_rt_optiscaler = _status_label()  # downloaded with its first install in a game
+    win.btn_rt_optiscaler_remove = _remove({OPTISCALER})
     _component_row(
-        grid, 3, tr("runtimes.optiscaler_title"), tr("runtimes.optiscaler_about"),
-        [win.lbl_rt_optiscaler], [_remove({OPTISCALER})], _note_label(),
+        grid, 3, tr("settings.comp_optiscaler_name"),
+        f"{tr('runtimes.optiscaler_title')} — {tr('runtimes.optiscaler_about')}",
+        win.chip_rt_optiscaler,
+        [win.lbl_rt_optiscaler], [win.btn_rt_optiscaler_remove], _note_label(),
     )
+
+    win.chip_rt_tools = chip(tr("runtimes.loading"), "")
     win.lbl_rt_tools = _status_label()
     _component_row(
-        grid, 4, tr("runtimes.tools_title"), tr("runtimes.tools_about"), [win.lbl_rt_tools], [], _note_label(),
+        grid, 4, tr("settings.comp_tools_name"),
+        f"{tr('runtimes.tools_title')} — {tr('runtimes.tools_about')}",
+        win.chip_rt_tools,
+        [win.lbl_rt_tools], [], _note_label(),
     )
     layout.addWidget(card)
     layout.addStretch(1)
@@ -146,16 +181,18 @@ def _installed(component: str) -> bool:
 
 
 def apply_runtimes_mode(win: MainWindow) -> None:
-    """Grey out what this system's mode does not use, and say why; "Download" only for what is missing."""
+    """Grey out what this system's mode does not use, and say why; one button per row (Download or Remove)."""
     env = win.mode_env
+    # Remove stays on screen for every component (as before): a leftover can exist without the main file.
     for component, button, note in (
         ("umu_proton", win.btn_rt_proton_update, win.lbl_rt_proton_note),
         ("umu", win.btn_rt_umu_update, win.lbl_rt_umu_note),
         ("mangohud", win.btn_rt_mangohud_update, win.lbl_rt_mangohud_note),
     ):
         blocked = env.component_note(component)
+        installed = _installed(component)
         button.setEnabled(not blocked)
-        button.setVisible(not blocked and not _installed(component))
+        button.setVisible(not blocked and not installed)
         text = blocked or (tr("runtimes.note_standalone_only") if env.steam else "")
         note.setText(text)
         note.setVisible(bool(text))
@@ -163,11 +200,25 @@ def apply_runtimes_mode(win: MainWindow) -> None:
 
 def show_runtime_health(win: MainWindow, data: dict) -> None:
     """Fill the Runtimes cards from MaintHealthWorker's result."""
+    from .runtime_manager import optiscaler_downloaded
+
     apply_runtimes_mode(win)  # something may have been installed or removed meanwhile
     protons = [str(p) for p in data.get("steam_protons") or []]
-    win.lbl_rt_steam_proton.setText(
+    steam_proton_text = (
         tr("runtimes.steam_protons", names=", ".join(protons)) if protons else tr("runtimes.steam_protons_none")
     )
+    win.lbl_rt_steam_proton.setText(steam_proton_text)
+    if hasattr(win, "lbl_maint_proton"):
+        proton_tip = f"{tr('runtimes.proton_about')}\n{steam_proton_text}"
+        win.lbl_maint_proton.setToolTip(proton_tip)
+        if hasattr(win, "_rt_proton_name_lbl"):
+            win._rt_proton_name_lbl.setToolTip(proton_tip)
+    if hasattr(win, "lbl_maint_umu"):
+        umu_tip = f"{tr('runtimes.umu_about')}\n{tr('maint.health_steamrt4', status=data.get('rt4_status', '-'))}"
+        win.lbl_maint_umu.setToolTip(umu_tip)
+        if hasattr(win, "_rt_umu_name_lbl"):
+            win._rt_umu_name_lbl.setToolTip(umu_tip)
+
     win.lbl_rt_optiscaler.setText(tr("runtimes.optiscaler_status", status=data.get("optiscaler_status", "-")))
     tools = data.get("tools") or {}
     uses = {
@@ -181,3 +232,24 @@ def show_runtime_health(win: MainWindow, data: dict) -> None:
         else:
             messages.append(f"{'✓' if ok else '✗'} {name} ({uses.get(name, '')})")
     win.lbl_rt_tools.setText("  ·  ".join(messages))
+
+    if hasattr(win, "chip_rt_proton"):
+        has_proton = _installed("umu_proton") or bool(protons)
+        set_chip(win.chip_rt_proton, tr("settings.comp_ok") if has_proton else tr("settings.comp_missing"),
+                 "ok" if has_proton else "warn")
+    if hasattr(win, "chip_rt_umu"):
+        has_umu = _installed("umu")
+        set_chip(win.chip_rt_umu, tr("settings.comp_ok") if has_umu else tr("settings.comp_missing"),
+                 "ok" if has_umu else "warn")
+    if hasattr(win, "chip_rt_mangohud"):
+        has_mh = _installed("mangohud")
+        set_chip(win.chip_rt_mangohud, tr("settings.comp_ok") if has_mh else tr("settings.comp_optional"),
+                 "ok" if has_mh else "")
+    opti_ok = optiscaler_downloaded()
+    if hasattr(win, "chip_rt_optiscaler"):
+        set_chip(win.chip_rt_optiscaler, tr("settings.comp_ok") if opti_ok else tr("settings.comp_optional"),
+                 "ok" if opti_ok else "")
+    if hasattr(win, "chip_rt_tools"):
+        tools_ok = bool(tools.get("7z", True))
+        set_chip(win.chip_rt_tools, tr("settings.comp_ok") if tools_ok else tr("settings.comp_missing"),
+                 "ok" if tools_ok else "warn")

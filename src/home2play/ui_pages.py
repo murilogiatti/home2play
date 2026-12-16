@@ -33,7 +33,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QSplitter,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -42,7 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import __app_name__
+from . import __app_name__, ui_kit
 from .i18n import available_languages, tr
 from .modes import is_immutable_os
 from .runtime_manager import check_ntsync, enable_ntsync
@@ -61,8 +60,6 @@ from .ui_cards import (
     ShownWhenEnabledButton,
     _make_card,
     _setting_bool,
-    action_grid,
-    action_row,
     ask_yes_no,
     note_label,
     page_layout,
@@ -79,7 +76,7 @@ if TYPE_CHECKING:
     from .ui import MainWindow
 
 
-def _intent_card(title: str, desc: str, tip: str = "") -> QPushButton:
+def _intent_card(title: str, desc: str, tip: str = "", chip_text: str = "") -> QPushButton:
     """A big clickable card: what the person has (title) and what happens next (desc)."""
     btn = QPushButton()
     btn.setObjectName("IntentCard")
@@ -87,18 +84,38 @@ def _intent_card(title: str, desc: str, tip: str = "") -> QPushButton:
     btn.setAccessibleDescription(desc)
     btn.setToolTip(tip or desc)
     btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-    btn.setMinimumHeight(132)
+    btn.setMinimumHeight(150)
     lay = QVBoxLayout(btn)
-    lay.setContentsMargins(18, 14, 18, 14)
-    lay.setSpacing(6)
-    for text, name in ((title, "SectionTitle"), (desc, "MutedText")):
-        lbl = QLabel(text)
-        lbl.setObjectName(name)
-        lbl.setWordWrap(True)
+    lay.setContentsMargins(20, 18, 20, 18)
+    lay.setSpacing(8)
+    for text, name in ((title, "H2"), (desc, "Sub")):
+        lbl = ui_kit.label(text, name, wrap=True)
         lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         lay.addWidget(lbl)
     lay.addStretch(1)
+    if chip_text:
+        badge = ui_kit.chip(chip_text, "info")
+        badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        lay.addWidget(badge, 0, Qt.AlignmentFlag.AlignLeft)
     return btn
+
+
+def _make_stepper(labels: tuple[str, ...]) -> tuple[QWidget, list[tuple[QLabel, QLabel]]]:
+    """Wrap ui_kit.stepper in a widget and return (widget, [(num_label, text_label), ...])."""
+    bar = QWidget()
+    lay = ui_kit.stepper(labels, 0)
+    lay.setContentsMargins(0, 0, 0, 0)
+    bar.setLayout(lay)
+    items: list[tuple[QLabel, QLabel]] = []
+    for idx in range(len(labels)):
+        base = idx * 3
+        num_item = lay.itemAt(base)
+        text_item = lay.itemAt(base + 1)
+        num_w = num_item.widget() if num_item is not None else None
+        text_w = text_item.widget() if text_item is not None else None
+        if isinstance(num_w, QLabel) and isinstance(text_w, QLabel):
+            items.append((num_w, text_w))
+    return bar, items
 
 
 def build_extract_page(win: MainWindow) -> QWidget:
@@ -113,18 +130,16 @@ def build_extract_page(win: MainWindow) -> QWidget:
 
     # Start screen: what do you have? Dropping a file or folder here opens the right step.
     choice = DropZoneFrame()
+    choice.setObjectName("InstallWork")
     choice.file_dropped.connect(win._set_extract_source)
     win.install_choice_page = choice
     choice_lay = QVBoxLayout(choice)
-    choice_lay.setContentsMargins(18, 16, 18, 16)
-    choice_lay.setSpacing(12)
-    choice_title = QLabel(tr("install.choice_title"))
-    choice_title.setObjectName("SectionTitle")
-    choice_lay.addWidget(choice_title)
+    choice_lay.setContentsMargins(0, 6, 0, 0)
+    choice_lay.setSpacing(16)
     cards_row = QHBoxLayout()
-    cards_row.setSpacing(12)
+    cards_row.setSpacing(16)
     win.btn_choice_installer = _intent_card(
-        tr("install.choice_installer_title"), tr("install.choice_installer_desc")
+        tr("install.choice_installer_title"), tr("install.choice_installer_desc"), chip_text=tr("add.most_common")
     )
     win.btn_choice_installer.clicked.connect(lambda _=False: win._set_install_stage(STAGE_INSTALLER))
     win.btn_choice_folder = _intent_card(
@@ -139,27 +154,36 @@ def build_extract_page(win: MainWindow) -> QWidget:
     for card in (win.btn_choice_installer, win.btn_choice_folder, win.btn_adopt_games):
         cards_row.addWidget(card, 1)
     choice_lay.addLayout(cards_row)
-    choice_lay.addWidget(note_label(tr("install.choice_footer")))
+
+    drop_zone = DropZoneFrame()
+    drop_zone.file_dropped.connect(win._set_extract_source)
+    drop_zone_lay = QVBoxLayout(drop_zone)
+    drop_zone_lay.setContentsMargins(20, 32, 20, 32)
+    drop_zone_lay.setSpacing(6)
+    drop_big = ui_kit.label(tr("install.choice_title"), "H2", wrap=True)
+    drop_big.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    drop_small = ui_kit.label(tr("install.choice_footer"), "Sub", wrap=True)
+    drop_small.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    drop_zone_lay.addWidget(drop_big)
+    drop_zone_lay.addWidget(drop_small)
+    choice_lay.addWidget(drop_zone)
     choice_lay.addStretch(1)
     win.install_stack.addWidget(choice)
 
-    # Steps: back to the cards, a warning when the chosen path fits the other step, then the step itself.
+    # Steps: stepper, back/footer, a warning when the chosen path fits the other step, then the step itself.
     work = DropZoneFrame()
     work.setObjectName("InstallWork")  # accepts drops, without the dashed card look
     work.file_dropped.connect(win._set_extract_source)
     work_lay = QVBoxLayout(work)
     work_lay.setContentsMargins(0, 0, 0, 0)
     work_lay.setSpacing(12)
-    top_row = QHBoxLayout()
-    win.btn_install_back = QPushButton(tr("install.back"))
-    win.btn_install_back.setAccessibleName(tr("install.back"))
-    win.btn_install_back.setAccessibleDescription(tr("install.back_desc"))
-    win.btn_install_back.clicked.connect(lambda _=False: win._set_install_stage(STAGE_CHOICE))
+    win.install_stepper, win._install_stepper_items = _make_stepper(
+        (tr("add.step_choose"), tr("add.step_confirm"))
+    )
+    work_lay.addWidget(win.install_stepper)
     win.lbl_install_stage = QLabel()
     win.lbl_install_stage.setObjectName("SectionTitle")
-    top_row.addWidget(win.btn_install_back)
-    top_row.addWidget(win.lbl_install_stage, 1)
-    work_lay.addLayout(top_row)
+    work_lay.addWidget(win.lbl_install_stage)
     win.install_mismatch_box = QWidget()
     mismatch_lay = QHBoxLayout(win.install_mismatch_box)
     mismatch_lay.setContentsMargins(0, 0, 0, 0)
@@ -249,6 +273,18 @@ def build_extract_page(win: MainWindow) -> QWidget:
     win.install_add_page = win._build_add_page()
     work_lay.addWidget(win.install_add_page, 1)
     work_lay.addWidget(win.install_run_box)
+
+    footer_row = QHBoxLayout()
+    footer_row.setSpacing(10)
+    win.btn_install_back = QPushButton(tr("install.back"))
+    win.btn_install_back.setAccessibleName(tr("install.back"))
+    win.btn_install_back.setAccessibleDescription(tr("install.back_desc"))
+    win.btn_install_back.clicked.connect(lambda _=False: win._set_install_stage(STAGE_CHOICE))
+    footer_row.addWidget(win.btn_install_back)
+    footer_row.addStretch(1)
+    footer_row.addWidget(win.install_actions_box)
+    work_lay.addLayout(footer_row)
+
     work_lay.addStretch(0)  # the installer step stays at the top; the folder step fills the page
     win.install_stack.addWidget(work)
     layout.addWidget(win.install_stack, 1)
@@ -337,19 +373,44 @@ def build_add_page(win: MainWindow) -> QWidget:
     list_box_lay.addLayout(decisions_row)
     list_layout.addWidget(win.install_list_box, 1)
 
-    # Step 2 (Game): which folder and exe, its name, the Steam match and the cover preview.
-    cfg_split = QSplitter(Qt.Orientation.Horizontal)
-    cfg_split.setChildrenCollapsible(False)
+    # Card (a): What was found (artwork preview, game name, detected exe).
+    cfg_split = QHBoxLayout()
+    cfg_split.setSpacing(18)
+
+    preview_wrap = win.install_preview_box = QWidget()
+    preview_lay = QVBoxLayout(preview_wrap)
+    preview_lay.setContentsMargins(0, 0, 0, 0)
+    win.preview_label = QLabel(tr("install.art_preview_empty"))
+    win.preview_label.setObjectName("PreviewBox")
+    win.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    win.preview_label.setWordWrap(True)
+    win.preview_label.setMinimumSize(150, 210)
+    win.preview_label.setMaximumSize(180, 250)
+    preview_lay.addWidget(win.preview_label)
+    preview_lay.addStretch()
+    cfg_split.addWidget(preview_wrap, 0, Qt.AlignmentFlag.AlignTop)
 
     form_widget = QWidget()
     form = QFormLayout(form_widget)
-    form.setContentsMargins(0, 0, 8, 0)
+    form.setContentsMargins(0, 0, 0, 0)
     form.setSpacing(10)
 
     win._match_install_timer = QTimer(win)
     win._match_install_timer.setSingleShot(True)
     win._match_install_timer.setInterval(180)
     win._match_install_timer.timeout.connect(win._update_remove_existing_state)
+
+    win.lbl_what_found = ui_kit.label(tr("add.what_was_found"), "H2")
+    form.addRow(win.lbl_what_found)
+
+    win.add_name = QLineEdit()
+    win.add_name.setPlaceholderText(tr("install.dest_placeholder"))
+    win.add_name.setAccessibleName(tr("install.folder_label"))
+    win.add_name.setAccessibleDescription(tr("install.dest_placeholder"))
+    win.add_name.textChanged.connect(lambda: win._match_install_timer.start())
+    win.add_name.textEdited.connect(win._on_add_name_edited)
+    form.addRow(tr("install.folder_label"), win.add_name)
+
     win.add_exe_combo = QComboBox()
     win.add_exe_combo.setEditable(True)
     win.add_exe_combo.setAccessibleName(tr("install.exe_label"))
@@ -360,64 +421,36 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.add_exe_combo.setMinimumContentsLength(24)
     win.add_exe_combo.currentTextChanged.connect(win._on_exe_changed)
     form.addRow(tr("install.exe_label"), win.add_exe_combo)
-
-    win.add_name = QLineEdit()
-    win.add_name.setPlaceholderText(tr("install.dest_placeholder"))
-    win.add_name.setAccessibleName(tr("install.folder_label"))
-    win.add_name.setAccessibleDescription(tr("install.dest_placeholder"))
-    win.add_name.textChanged.connect(lambda: win._match_install_timer.start())
-    win.add_name.textEdited.connect(win._on_add_name_edited)
-    form.addRow(tr("install.folder_label"), win.add_name)
-
-    win.steam_match_combo = QComboBox()
-    win.steam_match_combo.setAccessibleName(tr("add.match_label"))
-    win.steam_match_combo.setAccessibleDescription(tr("add.match_desc"))
-    win.steam_match_combo.setSizeAdjustPolicy(
-        QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-    )
-    win.steam_match_combo.setMinimumContentsLength(24)
-    win.steam_match_combo.currentIndexChanged.connect(win._on_steam_match_changed)
-    # One line for the Steam match: the result picked, and the search that fills it.
-    art_row = QHBoxLayout()
-    win.steam_search_input = QLineEdit()
-    win.steam_search_input.setPlaceholderText(tr("install.game_name_placeholder"))
-    win.steam_search_input.setAccessibleName(tr("install.search_steam"))
-    win.steam_search_input.setAccessibleDescription(tr("install.game_name_placeholder"))
-    win.steam_search_input.returnPressed.connect(win._search_steam_art)
-    btn_search = QPushButton(tr("install.search_steam"))
-    btn_search.setAccessibleName(tr("install.search_steam"))
-    btn_search.setAccessibleDescription(tr("install.search_steam_desc"))
-    btn_search.clicked.connect(win._search_steam_art)
-    art_row.addWidget(win.steam_match_combo, 3)
-    art_row.addWidget(win.steam_search_input, 2)
-    art_row.addWidget(btn_search)
-    form.addRow(tr("add.match_label"), art_row)
     win._add_form = form
-    win._steam_art_row = art_row
+    cfg_split.addWidget(form_widget, 1)
 
-    # Step 3 (where and how it runs) has its own card: library, mode, presets, shortcuts.
+    list_layout.addLayout(cfg_split)
+    layout.addWidget(list_card)
+
+    # Card (b): How it will be added (mode summary + Change, library destination, More options collapsible).
+    run_card, run_layout, _top = section_card(tr("install.run_title"))
     run_form = QFormLayout()
-    run_form.setSpacing(10)
-
-    win.add_library_combo = QComboBox()
-    win.add_library_combo.setToolTip(tr("add.library_tooltip"))
-    win.add_library_combo.setAccessibleName(tr("add.library"))
-    win.add_library_combo.setAccessibleDescription(tr("add.library_tooltip"))
-    win.add_library_combo.currentIndexChanged.connect(win._remember_library_choice)
-    run_form.addRow(tr("add.library"), win.add_library_combo)
-    if not uses_library_layout():
-        win.add_library_combo.setVisible(False)
-        label_item = run_form.labelForField(win.add_library_combo)
-        if label_item is not None:
-            label_item.setVisible(False)
-
-    win.chk_keep_in_place = QCheckBox(tr("add.keep_in_place"))
-    win.chk_keep_in_place.setChecked(False)
-    win.chk_keep_in_place.setAccessibleName(tr("add.keep_in_place"))
-    win.chk_keep_in_place.setAccessibleDescription(tr("add.keep_in_place_desc"))
-    run_form.addRow("", win.chk_keep_in_place)
+    run_form.setSpacing(12)
 
     # Who runs the game: Steam (Steam mode) or home2play itself (Standalone mode).
+    win._mode_expanded = False
+    win.mode_summary_row = QWidget()
+    mode_sum_lay = QHBoxLayout(win.mode_summary_row)
+    mode_sum_lay.setContentsMargins(0, 0, 0, 0)
+    mode_sum_lay.setSpacing(8)
+    mode_sum_col = QVBoxLayout()
+    mode_sum_col.setSpacing(2)
+    win.lbl_mode_summary_title = ui_kit.label(tr("add.mode_summary_steam"), "H2")
+    win.lbl_mode_summary_desc = ui_kit.label(tr("add.mode_rec_steam"), "Sub", wrap=True)
+    mode_sum_col.addWidget(win.lbl_mode_summary_title)
+    mode_sum_col.addWidget(win.lbl_mode_summary_desc)
+    mode_sum_lay.addLayout(mode_sum_col, 1)
+    win.btn_change_mode = ui_kit.link_button(tr("add.change"))
+    win.btn_change_mode.setAccessibleName(tr("add.change"))
+    win.btn_change_mode.setAccessibleDescription(tr("add.change_mode_desc"))
+    win.btn_change_mode.clicked.connect(win._toggle_mode_choices)
+    mode_sum_lay.addWidget(win.btn_change_mode, 0, Qt.AlignmentFlag.AlignTop)
+
     win.install_mode_choices = QWidget()
     mode_row = QHBoxLayout(win.install_mode_choices)
     mode_row.setContentsMargins(0, 0, 0, 0)
@@ -451,22 +484,69 @@ def build_add_page(win: MainWindow) -> QWidget:
     mode_box = QWidget()
     mode_col = QVBoxLayout(mode_box)
     mode_col.setContentsMargins(0, 0, 0, 0)
-    mode_col.setSpacing(4)
+    mode_col.setSpacing(6)
+    mode_col.addWidget(win.mode_summary_row)
     mode_col.addWidget(win.install_mode_choices)
     mode_col.addWidget(win.lbl_install_mode)
     mode_col.addWidget(win.lbl_mode_note)
-    run_form.addRow(tr("mode.label"), mode_box)
+    run_form.addRow(mode_box)
 
-    win._add_launch_options = ""
-    # New games start with the options used last; they are changed in the Library's Configure.
-    win.lbl_add_presets = QLabel()
-    win.lbl_add_presets.setObjectName("MutedText")
-    win.lbl_add_presets.setWordWrap(True)
-    run_form.addRow(tr("add.presets_label"), win.lbl_add_presets)
+    win._mode_divider = ui_kit.divider()
+    run_form.addRow(win._mode_divider)
+
+    win.add_library_combo = QComboBox()
+    win.add_library_combo.setToolTip(tr("add.library_tooltip"))
+    win.add_library_combo.setAccessibleName(tr("add.library"))
+    win.add_library_combo.setAccessibleDescription(tr("add.library_tooltip"))
+    win.add_library_combo.currentIndexChanged.connect(win._remember_library_choice)
+    run_form.addRow(tr("add.library"), win.add_library_combo)
+    if not uses_library_layout():
+        win.add_library_combo.setVisible(False)
+        label_item = run_form.labelForField(win.add_library_combo)
+        if label_item is not None:
+            label_item.setVisible(False)
+
+    win.chk_keep_in_place = QCheckBox(tr("add.keep_in_place"))
+    win.chk_keep_in_place.setChecked(False)
+    win.chk_keep_in_place.setAccessibleName(tr("add.keep_in_place"))
+    win.chk_keep_in_place.setAccessibleDescription(tr("add.keep_in_place_desc"))
+    run_form.addRow("", win.chk_keep_in_place)
+
+    win._options_divider = ui_kit.divider()
+    run_form.addRow(win._options_divider)
+
+    # Rarely changed options live behind a closed "More options" collapsible.
+    win.add_more_options = ui_kit.Collapsible(tr("add.more_options"))
+    more_form = QFormLayout()
+    more_form.setContentsMargins(0, 4, 0, 0)
+    more_form.setSpacing(10)
+
+    win.steam_match_combo = QComboBox()
+    win.steam_match_combo.setAccessibleName(tr("add.match_label"))
+    win.steam_match_combo.setAccessibleDescription(tr("add.match_desc"))
+    win.steam_match_combo.setSizeAdjustPolicy(
+        QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+    )
+    win.steam_match_combo.setMinimumContentsLength(24)
+    win.steam_match_combo.currentIndexChanged.connect(win._on_steam_match_changed)
+    art_row = QHBoxLayout()
+    win.steam_search_input = QLineEdit()
+    win.steam_search_input.setPlaceholderText(tr("install.game_name_placeholder"))
+    win.steam_search_input.setAccessibleName(tr("install.search_steam"))
+    win.steam_search_input.setAccessibleDescription(tr("install.game_name_placeholder"))
+    win.steam_search_input.returnPressed.connect(win._search_steam_art)
+    btn_search = QPushButton(tr("install.search_steam"))
+    btn_search.setAccessibleName(tr("install.search_steam"))
+    btn_search.setAccessibleDescription(tr("install.search_steam_desc"))
+    btn_search.clicked.connect(win._search_steam_art)
+    art_row.addWidget(win.steam_match_combo, 3)
+    art_row.addWidget(win.steam_search_input, 2)
+    art_row.addWidget(btn_search)
+    more_form.addRow(tr("add.match_label"), art_row)
+    win._steam_art_row = art_row
 
     # Standalone mode: where to find the game besides the Library.
     targets_row = FlowLayout(spacing=16)
-    # Standalone launchers start as they were left last time.
     win.btn_shortcut_menu = shortcut_check(
         tr("add.shortcut_menu"), _setting_bool(win.settings, SHORTCUT_MENU_KEY, True)
     )
@@ -479,7 +559,6 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.btn_shortcut_desktop.setAccessibleDescription(tr("add.shortcuts_label"))
     for box, key in ((win.btn_shortcut_menu, SHORTCUT_MENU_KEY), (win.btn_shortcut_desktop, SHORTCUT_DESKTOP_KEY)):
         box.toggled.connect(lambda on, k=key: win._remember_shortcut_choice(k, on))
-    # Shows where a Steam-mode game goes; follows the mode, never clicked on its own.
     win.btn_shortcut_steam = shortcut_check(tr("add.shortcut_steam"))
     win.btn_shortcut_steam.setEnabled(False)
     win.btn_shortcut_steam.setAccessibleName(tr("add.shortcut_steam"))
@@ -495,40 +574,46 @@ def build_add_page(win: MainWindow) -> QWidget:
     targets_col.setSpacing(4)
     targets_col.addLayout(targets_row)
     targets_col.addWidget(win.lbl_shortcuts_note)
-    run_form.addRow(tr("add.shortcuts_label"), targets_box)
-    # Steam mode: Steam closes to write the shortcut.
+    more_form.addRow(tr("add.shortcuts_label"), targets_box)
+
     win.chk_restart = QCheckBox(tr("add.reopen_steam"))
     win.chk_restart.setChecked(True)
     win.chk_restart.setToolTip(tr("add.reopen_steam_tooltip"))
     win.chk_restart.setAccessibleName(tr("add.reopen_steam"))
     win.chk_restart.setAccessibleDescription(tr("add.reopen_steam_tooltip"))
-    run_form.addRow("", win.chk_restart)
+    more_form.addRow("", win.chk_restart)
+
+    win._add_launch_options = ""
+    win.lbl_add_presets = QLabel()
+    win.lbl_add_presets.setObjectName("MutedText")
+    win.lbl_add_presets.setWordWrap(True)
+    more_form.addRow(tr("add.presets_label"), win.lbl_add_presets)
+
+    win.add_more_options.body_layout.addLayout(more_form)
+    run_form.addRow(win.add_more_options)
+
     # The installer step only needs the library; these rows belong to adding the game.
     win._add_run_form = run_form
-    win._run_extra_rows = (win.chk_keep_in_place, mode_box, win.lbl_add_presets, targets_box)
+    win._run_extra_rows = (
+        win.chk_keep_in_place,
+        mode_box,
+        win._mode_divider,
+        win._options_divider,
+        win.add_more_options,
+    )
 
-    cfg_split.addWidget(form_widget)
-
-    preview_wrap = win.install_preview_box = QWidget()
-    preview_lay = QVBoxLayout(preview_wrap)
-    preview_lay.setContentsMargins(8, 0, 0, 0)
-    win.preview_label = QLabel(tr("install.art_preview_empty"))
-    win.preview_label.setObjectName("PreviewBox")
-    win.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    win.preview_label.setWordWrap(True)
-    win.preview_label.setMinimumSize(180, 108)
-    preview_lay.addWidget(win.preview_label)
-    preview_lay.addStretch()
-    cfg_split.addWidget(preview_wrap)
-    cfg_split.setStretchFactor(0, 1)
-    cfg_split.setStretchFactor(1, 0)
-    cfg_split.setSizes([700, 240])
-    list_layout.addWidget(cfg_split)
-    layout.addWidget(list_card)
-
-    run_card, run_layout, _top = section_card(tr("install.run_title"))
     run_layout.addLayout(run_form)
-    actions_row = FlowLayout(spacing=8)
+    actions_row = QHBoxLayout()
+    actions_row.setContentsMargins(0, 0, 0, 0)
+    actions_row.setSpacing(8)
+    win.btn_remove_existing = QPushButton(tr("add.btn_remove_existing"))
+    win.btn_remove_existing.setObjectName("dangerBtn")
+    win.btn_remove_existing.setAccessibleName(tr("add.btn_remove_existing"))
+    win.btn_remove_existing.setAccessibleDescription(tr("add.btn_remove_existing_desc"))
+    win.btn_remove_existing.clicked.connect(win._remove_existing_from_add)
+    win.btn_remove_existing.setVisible(False)
+    actions_row.addWidget(win.btn_remove_existing)
+
     win.btn_install = QPushButton(tr("install.btn_install"))
     win.btn_install.setObjectName("primaryBtn")
     win.btn_install.setAccessibleName(tr("install.btn_install"))
@@ -538,18 +623,10 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.chk_keep_in_place.toggled.connect(win._update_install_label)
     win._update_install_label()
 
-    win.btn_remove_existing = QPushButton(tr("add.btn_remove_existing"))
-    win.btn_remove_existing.setObjectName("dangerBtn")
-    win.btn_remove_existing.setAccessibleName(tr("add.btn_remove_existing"))
-    win.btn_remove_existing.setAccessibleDescription(tr("add.btn_remove_existing_desc"))
-    win.btn_remove_existing.clicked.connect(win._remove_existing_from_add)
-    win.btn_remove_existing.setVisible(False)
-    actions_row.addWidget(win.btn_remove_existing)
     win.install_actions_box = QWidget()
     actions_box_lay = QVBoxLayout(win.install_actions_box)
     actions_box_lay.setContentsMargins(0, 0, 0, 0)
     actions_box_lay.addLayout(actions_row)
-    run_layout.addWidget(win.install_actions_box)
     layout.addWidget(run_card)
     win._reset_add_launch_options()
     win._apply_install_mode_ui(follow_default=True)
@@ -683,13 +760,26 @@ def build_library_page(win: MainWindow) -> QWidget:
 
 
     # 1. The games: pick one, then act on it (the everyday part).
-    lib_card, lib_layout, top = section_card(tr("library.shortcuts_title"))
-    win.btn_reload = QPushButton(tr("save_sync.btn_refresh"))
+    from PySide6.QtWidgets import QMenu, QToolButton
+
+    from .ui_kit import chip
+    from .ui_kit import label as kit_label
+
+    lib_card = QWidget()  # plain container that fills the viewport (see fit_card_to_viewport)
+    lib_layout = QVBoxLayout(lib_card)
+    lib_layout.setContentsMargins(0, 0, 0, 0)
+    lib_layout.setSpacing(12)
+    # No visible Refresh button: the list reloads when the window is activated and on F5. The button stays as
+    # the busy-state switch and the programmatic entry point (tests, shortcuts).
+    win.btn_reload = QPushButton(tr("save_sync.btn_refresh"), lib_card)
     win.btn_reload.setToolTip(tr("library.btn_reload_tip"))
     win.btn_reload.setAccessibleName(tr("save_sync.btn_refresh"))
     win.btn_reload.setAccessibleDescription(tr("library.btn_reload_tip"))
     win.btn_reload.clicked.connect(win._refresh_shortcuts)
-    top.addWidget(win.btn_reload)
+    win.btn_reload.hide()
+    refresh_shortcut = QShortcut(QKeySequence(Qt.Key.Key_F5), win)
+    refresh_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+    refresh_shortcut.activated.connect(win.btn_reload.click)
 
     win.vdf_error_banner = QLabel()
     win.vdf_error_banner.setWordWrap(True)
@@ -834,7 +924,13 @@ def build_library_page(win: MainWindow) -> QWidget:
     del_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Delete), win.shortcuts_list)
     del_shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
     del_shortcut.activated.connect(win._remove_selected_shortcut)
-    lib_layout.addWidget(win.shortcuts_list, 1)
+    body = QHBoxLayout()
+    body.setSpacing(18)
+    left = QVBoxLayout()
+    left.setSpacing(10)
+    body.addLayout(left, 1)
+    lib_layout.addLayout(body, 1)
+    left.addWidget(win.shortcuts_list, 1)
     from .ui_library_grid import build_library_grid
 
     grid_widget = build_library_grid(win)
@@ -847,17 +943,27 @@ def build_library_page(win: MainWindow) -> QWidget:
     win.library_grid.setAccessibleDescription(tr("library.grid_accessible_desc"))
     win.library_search_input.setAccessibleName(tr("library.search_placeholder"))
     win.library_search_input.setAccessibleDescription(tr("library.search_desc"))
-    lib_layout.addWidget(grid_widget, 1)
-    lib_layout.addWidget(_build_library_loading_state(win), 1)
-    lib_layout.addWidget(_build_library_empty_state(win), 1)
-    lib_layout.addWidget(_build_library_no_results_state(win), 1)
+    left.addWidget(grid_widget, 1)
+    left.addWidget(_build_library_loading_state(win), 1)
+    left.addWidget(_build_library_empty_state(win), 1)
+    left.addWidget(_build_library_no_results_state(win), 1)
 
     win.btn_play_game = QPushButton(tr("library.btn_play"))
-    win.btn_play_game.setObjectName("primaryBtn")
+    win.btn_play_game.setObjectName("PlayBtn")
     win.btn_play_game.setAccessibleName(tr("library.btn_play"))
     win.btn_play_game.setAccessibleDescription(tr("library.btn_play_desc"))
     win.btn_play_game.clicked.connect(win._play_selected_game)
 
+
+    def action_descs_for(w: MainWindow, action: QAction) -> str:
+        return {
+            w.act_favorite: tr("library.btn_favorite_desc"),
+            w.act_game_art: tr("art.btn_selected_desc"),
+            w.act_move_game: tr("library.btn_move_disk_desc"),
+            w.act_ext_to_steam: tr("library.btn_ext_to_steam_desc"),
+            w.act_ext_import_saves: tr("library.btn_ext_import_saves_desc"),
+            w.act_remove_game: tr("library.btn_uninstall_desc"),
+        }.get(action, "")
 
     win.act_ext_to_steam = QAction(tr("library.btn_ext_to_steam"), win)
     win.act_ext_to_steam.triggered.connect(win._external_add_to_steam)
@@ -894,7 +1000,6 @@ def build_library_page(win: MainWindow) -> QWidget:
     win.lbl_library_details.setWordWrap(True)
     win.lbl_library_details.setVisible(False)
     win.lbl_library_details.setAccessibleName(tr("library.details_accessible_name"))
-    lib_layout.addWidget(win.lbl_library_details)
 
     win.act_game_art.triggered.connect(lambda: fetch_selected_art(win))
     # What a launch is waiting on (Proton, a download, shaders): shown only while it lasts.
@@ -912,48 +1017,80 @@ def build_library_page(win: MainWindow) -> QWidget:
     launch_row.addWidget(win.launch_status_bar, 0, Qt.AlignmentFlag.AlignVCenter)
     launch_row.addWidget(win.launch_status_label, 1)
     win.launch_status_row.setVisible(False)
-    lib_layout.addWidget(win.launch_status_row)
-    footer = QHBoxLayout()
-    footer.setSpacing(8)
-    lib_layout.addLayout(footer)
-    footer.addWidget(win.btn_play_game)
-    footer.addWidget(win.btn_configure_game)
-    action_descs = {
-        win.act_favorite: tr("library.btn_favorite_desc"),
-        win.act_game_art: tr("art.btn_selected_desc"),
-        win.act_move_game: tr("library.btn_move_disk_desc"),
-        win.act_ext_to_steam: tr("library.btn_ext_to_steam_desc"),
-        win.act_ext_import_saves: tr("library.btn_ext_import_saves_desc"),
-        win.act_remove_game: tr("library.btn_uninstall_desc"),
-    }
-    win.game_action_buttons = {}
+    # The selected game: one big Play, then Configure / Saves / More. Everything the old row of buttons did is
+    # still here: the less common actions live in the More menu (Uninstall last, apart from the others).
+    win.game_detail = QFrame()
+    win.game_detail.setObjectName("GameDetail")
+    win.game_detail.setFixedWidth(340)
+    pv = QVBoxLayout(win.game_detail)
+    pv.setContentsMargins(16, 16, 16, 16)
+    pv.setSpacing(8)
+    win.lbl_game_cover = QLabel()
+    win.lbl_game_cover.setFixedSize(112, 168)
+    pv.addWidget(win.lbl_game_cover, 0, Qt.AlignmentFlag.AlignHCenter)
+    win.lbl_game_name = kit_label("", "H2", wrap=True)
+    pv.addWidget(win.lbl_game_name)
+    chips = QHBoxLayout()
+    chips.setSpacing(6)
+    win.chip_game_source = chip("", "info")
+    win.chip_game_size = chip("")
+    chips.addWidget(win.chip_game_source)
+    chips.addWidget(win.chip_game_size)
+    chips.addStretch(1)
+    pv.addLayout(chips)
+    pv.addWidget(win.lbl_library_details)
+    pv.addWidget(win.launch_status_row)
+    pv.addSpacing(8)  # the buttons sit right under the details, so a taller page never pushes them off screen
+    pv.addWidget(win.btn_play_game)
+    win.btn_game_saves = QPushButton(tr("library.btn_game_saves"))
+    win.btn_game_saves.setAccessibleName(tr("library.btn_game_saves"))
+    win.btn_game_saves.setAccessibleDescription(tr("library.btn_game_saves_desc"))
+    win.btn_game_saves.clicked.connect(win._show_saves_of_selected_game)
+    win.btn_more_actions = QToolButton()
+    win.btn_more_actions.setObjectName("More")
+    win.btn_more_actions.setText(tr("library.btn_more"))
+    win.btn_more_actions.setAccessibleName(tr("library.btn_more"))
+    win.btn_more_actions.setAccessibleDescription(tr("library.btn_more_desc"))
+    win.btn_more_actions.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+    more_menu = QMenu(win.btn_more_actions)
     for action in (
-        win.act_favorite, win.act_game_art, win.act_move_game,
-        win.act_ext_to_steam, win.act_ext_import_saves, win.act_remove_game,
+        win.act_favorite, win.act_game_art, win.act_move_game, win.act_ext_to_steam, win.act_ext_import_saves,
     ):
-        btn = action_button(action, "dangerBtn" if action is win.act_remove_game else "")
-        btn.setAccessibleDescription(action_descs[action])
-        footer.addWidget(btn)
-        win.game_action_buttons[action] = btn
-    footer.addStretch(1)
-    # Takes the room the Covers view leaves (it is capped at a row and a half), keeping the buttons
-    # right under the covers; the List view (stretch 1) still fills the card.
-    lib_layout.addStretch(0)
+        action.setToolTip(action_descs_for(win, action))
+        more_menu.addAction(action)
+    more_menu.addSeparator()
+    more_menu.addAction(win.act_remove_game)  # destructive: last and apart
+    win.btn_more_actions.setMenu(more_menu)
+    row_actions = QHBoxLayout()
+    row_actions.setSpacing(8)
+    row_actions.addWidget(win.btn_configure_game, 1)
+    row_actions.addWidget(win.btn_game_saves, 1)
+    row_actions.addWidget(win.btn_more_actions)
+    pv.addLayout(row_actions)
+    pv.addStretch(1)
+    body.addWidget(win.game_detail)
+
+    # Every game at once (Proton, OptiScaler, missing covers): a menu next to the filters, not a card.
+    win.act_all_art = QAction(tr("art.btn_missing"), win)
+    win.act_all_art.setToolTip(tr("art.btn_missing_hint"))
+    win.act_all_art.triggered.connect(lambda: fetch_missing_art(win))
+    win.act_bulk_proton.setToolTip(tr("library.bulk_proton_hint"))
+    win.act_bulk_optiscaler.setToolTip(tr("library.bulk_optiscaler_hint"))
+    win.btn_all_games = QToolButton()
+    win.btn_all_games.setObjectName("More")
+    win.btn_all_games.setText(tr("library.btn_all_games"))
+    win.btn_all_games.setAccessibleName(tr("library.btn_all_games"))
+    win.btn_all_games.setAccessibleDescription(tr("library.btn_all_games_desc"))
+    win.btn_all_games.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+    all_menu = QMenu(win.btn_all_games)
+    all_menu.addAction(win.act_bulk_proton)
+    all_menu.addAction(win.act_bulk_optiscaler)
+    all_menu.addAction(win.act_all_art)
+    win.btn_all_games.setMenu(all_menu)
+    source_row.addWidget(win.btn_all_games)
     win.shortcuts_list.setVisible(False)
     win.shortcuts_list.setMinimumHeight(160)
-    # The grid's own minimumSizeHint keeps one full row of covers visible.
-
-    # 2. Every game at once (games are added on the Install tab).
-    all_card, all_layout, _all_top = section_card(tr("library.section_all"))
-    win.btn_all_art = QPushButton(tr("art.btn_missing"))
-    win.btn_all_art.clicked.connect(lambda: fetch_missing_art(win))
-    all_grid = action_grid()
-    action_row(all_grid, 0, action_button(win.act_bulk_proton), tr("library.bulk_proton_hint"))
-    action_row(all_grid, 1, action_button(win.act_bulk_optiscaler), tr("library.bulk_optiscaler_hint"))
-    action_row(all_grid, 2, win.btn_all_art, tr("art.btn_missing_hint"))
-    all_layout.addLayout(all_grid)
     my_lib_layout.addWidget(lib_card, 1)
-    my_lib_layout.addWidget(all_card)
     win.library_card = lib_card
     layout.addWidget(my_lib_page, 1)
     return page
@@ -1019,10 +1156,33 @@ def update_sgdb_state(win: MainWindow) -> None:
     win.lbl_sgdb_state.setText(tr("sgdb.state_set") if api_key() else tr("sgdb.state_unset"))
 
 
-def build_settings_page(win: MainWindow) -> QWidget:
-    """Settings > General: preferences (look, artwork) and the system (Steam, this PC, the app)."""
-    page, layout = section_page()
+def _settings_action_row(
+    title_text: str,
+    desc_text: str,
+    button: QPushButton,
+    *,
+    extra: QWidget | None = None,
+) -> QWidget:
+    """One settings row: plain title + description (+ optional status) on the left, button on the right."""
+    from .ui_kit import label as kit_label
 
+    row = QWidget()
+    lay = QHBoxLayout(row)
+    lay.setContentsMargins(0, 4, 0, 4)
+    lay.setSpacing(16)
+    col = QVBoxLayout()
+    col.setSpacing(2)
+    col.addWidget(kit_label(title_text, "H2"))
+    col.addWidget(kit_label(desc_text, "Sub", wrap=True))
+    if extra is not None:
+        col.addWidget(extra)
+    lay.addLayout(col, 1)
+    lay.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
+    return row
+
+
+def build_appearance_card(win: MainWindow) -> QWidget:
+    """Settings > Appearance and language card."""
     win.theme_combo = QComboBox()
     win.theme_combo.addItem(tr("header.theme.auto"), "auto")
     win.theme_combo.addItem(tr("header.theme.dark"), "dark")
@@ -1036,55 +1196,87 @@ def build_settings_page(win: MainWindow) -> QWidget:
     if lidx >= 0:
         win.lang_combo.setCurrentIndex(lidx)
     win.lang_combo.currentIndexChanged.connect(win._on_language_changed)
+
+    prefs, prefs_layout, _top = section_card(tr("settings.appearance_title"), tr("settings.appearance_hint"))
+    form = QFormLayout()
+    form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
+    form.addRow(tr("header.theme"), win.theme_combo)
+    form.addRow(tr("header.language"), win.lang_combo)
+    prefs_layout.addLayout(form)
+    return prefs
+
+
+def build_backup_diagnostics_card(win: MainWindow) -> QWidget:
+    """Settings > Backup and diagnostics card: rarely used system and transfer actions."""
+    from .ui_kit import divider
+
+    system, system_layout, _system_top = section_card(
+        tr("settings.backup_diag_title"), tr("settings.backup_diag_hint")
+    )
+
+    btn_export = QPushButton(tr("transfer.export_btn"))
+    btn_export.setToolTip(tr("transfer.export_tip"))
+    btn_export.clicked.connect(win._export_settings)
+    system_layout.addWidget(
+        _settings_action_row(tr("settings.row_export_title"), tr("settings.row_export_desc"), btn_export)
+    )
+
+    btn_import = QPushButton(tr("transfer.import_btn"))
+    btn_import.setToolTip(tr("transfer.import_tip"))
+    btn_import.clicked.connect(win._import_settings)
+    system_layout.addWidget(
+        _settings_action_row(tr("settings.row_import_title"), tr("settings.row_import_desc"), btn_import)
+    )
+
+    win.btn_copy_diag = QPushButton(tr("maint.copy_diagnostics"))
+    win.btn_copy_diag.setToolTip(tr("maint.copy_diagnostics_tip"))
+    win.btn_copy_diag.clicked.connect(win._copy_diagnostics)
+    system_layout.addWidget(
+        _settings_action_row(tr("settings.row_diag_title"), tr("settings.row_diag_desc"), win.btn_copy_diag)
+    )
+
     # Artwork: the SteamGridDB key (never shown, only whether one is saved).
     win.lbl_sgdb_state = note_label()
     btn_sgdb = QPushButton(tr("sgdb.btn"))
     btn_sgdb.setToolTip(tr("sgdb.tip"))
     btn_sgdb.clicked.connect(win._set_steamgriddb_key)
-    sgdb_row = QHBoxLayout()
-    sgdb_row.addWidget(btn_sgdb)
-    sgdb_row.addWidget(win.lbl_sgdb_state)
-    sgdb_row.addStretch()
     update_sgdb_state(win)
+    system_layout.addWidget(
+        _settings_action_row(
+            tr("settings.row_sgdb_title"), tr("settings.row_sgdb_desc"),
+            btn_sgdb, extra=win.lbl_sgdb_state,
+        )
+    )
 
-    # Preferences: one setting per line.
-    prefs, prefs_layout, _top = section_card(tr("settings.prefs_title"))
-    form = QFormLayout()
-    form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
-    form.addRow(tr("header.theme"), win.theme_combo)
-    form.addRow(tr("header.language"), win.lang_combo)
-    form.addRow(tr("settings.art_label"), sgdb_row)
-    prefs_layout.addLayout(form)
-    prefs_layout.addWidget(note_label(tr("settings.prefs_hint")))
-    layout.addWidget(prefs)
-
-    # System: the Steam in use, this computer, and the app itself.
-    system, system_layout, system_top = section_card(tr("settings.system_title"))
+    win.steam_status_lbl = QLabel(win._format_steam_status_text())
+    win.steam_status_lbl.setWordWrap(True)
     win.btn_redetect_steam = QPushButton(tr("sidebar.redetect_steam"))
     win.btn_redetect_steam.setToolTip(tr("settings.redetect_hint"))
     win.btn_redetect_steam.clicked.connect(win._redetect_steam)
-    system_top.addWidget(win.btn_redetect_steam)
+    system_layout.addWidget(
+        _settings_action_row(
+            tr("settings.row_steam_title"), tr("settings.row_steam_desc"),
+            win.btn_redetect_steam, extra=win.steam_status_lbl,
+        )
+    )
+
     sys_form = QFormLayout()
-    win.steam_status_lbl = QLabel(win._format_steam_status_text())
-    win.steam_status_lbl.setWordWrap(True)
-    sys_form.addRow(tr("settings.steam_title"), win.steam_status_lbl)
     win.steam_account_combo = QComboBox()
     win.steam_account_combo.setToolTip(tr("settings.steam_account_hint"))
     win.steam_account_combo.currentIndexChanged.connect(win._on_steam_account_changed)
-    sys_form.addRow(tr("settings.steam_account_label"), win.steam_account_combo)
+    sys_form.addRow(tr("settings.row_steam_account_title"), win.steam_account_combo)
     sys_form.setRowVisible(win.steam_account_combo, False)  # shown with more than one account
     win._settings_system_form = sys_form
     from .ui_hardware import build_hardware_rows, refresh_hardware_card
 
     build_hardware_rows(win, sys_form)
     refresh_hardware_card(win)
+    system_layout.addLayout(sys_form)
+
     ntsync_status = QLabel()
+    ntsync_status.setObjectName("MutedText")
+    ntsync_status.setWordWrap(True)
     btn_ntsync = QPushButton(tr("ntsync.enable"))
-    ntsync_row = QHBoxLayout()
-    ntsync_row.addWidget(ntsync_status)
-    ntsync_row.addWidget(btn_ntsync)
-    ntsync_row.addStretch()
-    sys_form.addRow(tr("ntsync.label"), ntsync_row)
 
     def refresh_ntsync() -> str:
         state = check_ntsync()
@@ -1127,27 +1319,29 @@ def build_settings_page(win: MainWindow) -> QWidget:
 
     btn_ntsync.clicked.connect(activate_ntsync)
     refresh_ntsync()
-    system_layout.addLayout(sys_form)
+    system_layout.addWidget(
+        _settings_action_row(
+            tr("settings.row_ntsync_title"), tr("settings.row_ntsync_desc"),
+            btn_ntsync, extra=ntsync_status,
+        )
+    )
+
+    system_layout.addWidget(divider())
     btn_about = QPushButton(tr("header.about"))
     btn_about.setToolTip(tr("settings.about_hint"))
     btn_about.clicked.connect(win._show_about_dialog)
-    win.btn_copy_diag = QPushButton(tr("maint.copy_diagnostics"))
-    win.btn_copy_diag.setToolTip(tr("maint.copy_diagnostics_tip"))
-    win.btn_copy_diag.clicked.connect(win._copy_diagnostics)
-    app_row = QHBoxLayout()
-    app_row.addWidget(btn_about)
-    app_row.addWidget(win.btn_copy_diag)
-    btn_export = QPushButton(tr("transfer.export_btn"))
-    btn_export.setToolTip(tr("transfer.export_tip"))
-    btn_export.clicked.connect(win._export_settings)
-    btn_import = QPushButton(tr("transfer.import_btn"))
-    btn_import.setToolTip(tr("transfer.import_tip"))
-    btn_import.clicked.connect(win._import_settings)
-    app_row.addWidget(btn_export)
-    app_row.addWidget(btn_import)
-    app_row.addStretch()
-    system_layout.addLayout(app_row)
-    layout.addWidget(system)
-    layout.addStretch(1)
+    system_layout.addWidget(
+        _settings_action_row(tr("settings.row_about_title"), tr("settings.row_about_desc"), btn_about)
+    )
+
     win._update_steam_status_style()
+    return system
+
+
+def build_settings_page(win: MainWindow) -> QWidget:
+    """Settings > General: Appearance and Backup/Diagnostics cards."""
+    page, layout = section_page()
+    layout.addWidget(build_appearance_card(win))
+    layout.addWidget(build_backup_diagnostics_card(win))
+    layout.addStretch(1)
     return page

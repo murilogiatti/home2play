@@ -380,7 +380,6 @@ class LibraryGridView(QListView):
         self.setModel(model)
         model.retry_visible.connect(self.viewport().update)
 
-    VISIBLE_ROWS = 1.5  # the Covers view shows a row and a half: the Library stays compact
 
     def _chrome(self) -> int:
         return max(2 * self.frameWidth(), self.height() - self.viewport().height()) + 2
@@ -391,10 +390,10 @@ class LibraryGridView(QListView):
         return QSize(hint.width(), max(hint.height(), self.gridSize().height() + self._chrome()))
 
     def sizeHint(self) -> QSize:  # noqa: N802
-        return QSize(super().sizeHint().width(), self._max_height())
+        return QSize(super().sizeHint().width(), self.gridSize().height() * 2 + self._chrome())
 
     def _max_height(self) -> int:
-        return int(self.gridSize().height() * self.VISIBLE_ROWS) + self._chrome()
+        return 16_777_215  # fills the room beside the detail panel; the scroll bar takes over past it
 
     def event(self, e: QEvent) -> bool:
         if e.type() == QEvent.Type.Hide:
@@ -456,7 +455,7 @@ def _select_row(win: MainWindow, index: QModelIndex) -> None:
 
 
 def grid_mode(win: MainWindow) -> bool:
-    return str(win.settings.value(VIEW_KEY, "list")) == "grid"
+    return str(win.settings.value(VIEW_KEY, "grid")) == "grid"
 
 
 def set_view(win: MainWindow, view: str) -> None:
@@ -472,6 +471,7 @@ def sync_views(win: MainWindow, empty: bool, *, skip_grid: bool = False) -> None
     as_grid = grid_mode(win) and not empty
     win.shortcuts_list.setVisible(not empty and not as_grid)
     win.library_grid.setVisible(as_grid)
+    win.game_detail.setVisible(win.shortcuts_list.rowCount() > 0)
     for btn, view in ((win.btn_view_list, "list"), (win.btn_view_grid, "grid")):
         btn.setChecked(("grid" if grid_mode(win) else "list") == view)
     if as_grid and not skip_grid:

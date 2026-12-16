@@ -529,7 +529,7 @@ def shoot_extras(app, win, out: Path) -> None:  # type: ignore[no-untyped-def]
     win.btn_maint_scan.click()
     ui._wait_for_workers(app, win, 60.0)
     pump(1.0)
-    grab(_card(win, tr("maint.cleanup_title")), out / "settings_cleanup.png")
+    grab(_card(win, tr("settings.free_space_title")), out / "settings_cleanup.png")
     win._show_page(ui.PAGE_LIBRARY)
     select_row(win, "Ironbound Chronicles")
     pump(0.5)

@@ -190,6 +190,9 @@ def _sync_badge(win: MainWindow) -> None:
     win.nav_tabs.setTabText(
         nav_tab_of(PAGE_RUNTIMES), tr("updates.tab_badge", label=label, count=count) if count else label
     )
+    sidebar = getattr(win, "nav_sidebar", None)
+    if sidebar is not None:
+        sidebar.sync()
 
 
 def _runtimes_in_use(win: MainWindow) -> tuple[str, ...]:

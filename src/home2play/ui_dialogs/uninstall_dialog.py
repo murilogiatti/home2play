@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from .. import uninstall as un
 from ..i18n import tr
 from ..ui_cards import clamp_dialog_size, format_size_bytes
+from ..ui_kit import chip, label
 
 
 def _item_label(item_id: str) -> str:
@@ -31,6 +32,19 @@ def _item_label(item_id: str) -> str:
         un.OPTISCALER: tr("uninstall.item_optiscaler"),
         un.CACHE: tr("uninstall.item_cache"),
         un.LOGS: tr("uninstall.item_logs"),
+    }.get(item_id, item_id)
+
+
+def _short_item_label(item_id: str) -> str:
+    return {
+        un.SHORTCUTS: tr("uninstall.short_shortcuts"),
+        un.GAME_FILES: tr("uninstall.short_game_files"),
+        un.PREFIX: tr("uninstall.short_prefix"),
+        un.STEAM: tr("uninstall.short_steam"),
+        un.ICONS: tr("uninstall.short_icons"),
+        un.OPTISCALER: tr("uninstall.short_optiscaler"),
+        un.CACHE: tr("uninstall.short_cache"),
+        un.LOGS: tr("uninstall.short_logs"),
     }.get(item_id, item_id)
 
 
@@ -50,22 +64,41 @@ class UninstallDialog(QDialog):
     def __init__(self, plan: un.UninstallPlan, also_steam: bool = False, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.plan = plan
+        self._also_steam = also_steam
         if plan.leftovers:
             self.setWindowTitle(tr("uninstall.leftovers_title", name=plan.game.name))
-            intro_text = tr("uninstall.leftovers_intro", name=plan.game.name)
-            action_text = tr("cleanup.btn_remove_leftovers")
+            heading_text = tr("uninstall.leftovers_heading", name=plan.game.name)
+            action_text = tr("uninstall.btn_remove_leftovers")
         else:
             self.setWindowTitle(tr("uninstall.title", name=plan.game.name))
-            intro_text = tr("uninstall.intro", name=plan.game.name)
-            action_text = tr("uninstall.btn_uninstall")
+            heading_text = tr("uninstall.heading", name=plan.game.name)
+            action_text = tr("uninstall.btn_remove_game")
         lay = QVBoxLayout(self)
-        intro = QLabel(intro_text)
-        intro.setWordWrap(True)
-        lay.addWidget(intro)
+        lay.setSpacing(10)
+        lay.addWidget(label(heading_text, "H2", wrap=True))
         if also_steam:
-            note = QLabel(tr("uninstall.also_steam_note"))
-            note.setWordWrap(True)
-            lay.addWidget(note)
+            lay.addWidget(label(tr("uninstall.also_steam_note"), "Sub", wrap=True))
+
+        self.removed_frame = QFrame()
+        self.removed_frame.setObjectName("Card")
+        removed_lay = QVBoxLayout(self.removed_frame)
+        removed_lay.setContentsMargins(14, 10, 14, 10)
+        removed_lay.setSpacing(3)
+        removed_lay.addWidget(label(tr("dialog.will_remove"), "Small"))
+        self.removed_summary = label("", wrap=True)
+        removed_lay.addWidget(self.removed_summary)
+        lay.addWidget(self.removed_frame)
+
+        self.kept_frame = QFrame()
+        self.kept_frame.setObjectName("BannerOk")
+        kept_lay = QVBoxLayout(self.kept_frame)
+        kept_lay.setContentsMargins(14, 10, 14, 10)
+        kept_lay.setSpacing(3)
+        self.kept_tag = chip(tr("dialog.will_kept"), "ok")
+        kept_lay.addWidget(self.kept_tag, 0, Qt.AlignmentFlag.AlignLeft)
+        self.kept_summary = label("", wrap=True)
+        kept_lay.addWidget(self.kept_summary)
+        lay.addWidget(self.kept_frame)
 
         grid_host = QWidget()
         grid = QGridLayout(grid_host)
@@ -99,7 +132,7 @@ class UninstallDialog(QDialog):
         scroll.setWidget(grid_host)
         lay.addWidget(scroll, 1)
 
-        self.total_label = QLabel()
+        self.total_label = label("", "MutedText")
         lay.addWidget(self.total_label)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
@@ -110,16 +143,53 @@ class UninstallDialog(QDialog):
         self.btn_uninstall.setObjectName("dangerBtn")
         self.btn_uninstall.setAutoDefault(False)
         cancel = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        cancel.setObjectName("primaryBtn")
         cancel.setDefault(True)
         cancel.setFocus()
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
-        clamp_dialog_size(self, 680, 480, parent)
+        clamp_dialog_size(self, 620, 460, parent)
         self._refresh()
 
     def selected_ids(self) -> set[str]:
         return {i for i, box in self.boxes.items() if box.isChecked() and box.isEnabled()}
+
+    def _update_summary(self, chosen: set[str]) -> None:
+        removed_parts: list[str] = []
+        for item in self.plan.items:
+            if item.id == un.SAVES or item.id not in chosen:
+                continue
+            name = _short_item_label(item.id)
+            removed_parts.append(f"{name} ({format_size_bytes(item.size_bytes)})" if item.size_bytes else name)
+        if self._also_steam and un.STEAM not in chosen:
+            removed_parts.append(_short_item_label(un.STEAM))
+        self.removed_summary.setText(", ".join(removed_parts) if removed_parts else tr("dialog.nothing_selected"))
+
+        kept_items = [
+            _short_item_label(item.id)
+            for item in self.plan.items
+            if item.id != un.SAVES and item.id not in chosen
+        ]
+        removing_data = un.GAME_FILES in chosen or un.PREFIX in chosen
+        saves_box = self.boxes.get(un.SAVES)
+        if not removing_data:
+            saves_text = tr("uninstall.kept_saves_safe")
+            banner_name = "BannerOk"
+        elif saves_box is not None and saves_box.isChecked():
+            saves_text = tr("uninstall.kept_saves_backed_up")
+            banner_name = "BannerOk"
+        else:
+            saves_text = tr("uninstall.kept_saves_no_backup")
+            banner_name = "BannerWarn"
+        if self.kept_frame.objectName() != banner_name:
+            self.kept_frame.setObjectName(banner_name)
+            self.kept_frame.style().unpolish(self.kept_frame)
+            self.kept_frame.style().polish(self.kept_frame)
+        if kept_items:
+            self.kept_summary.setText(tr("uninstall.kept_with_items", items=", ".join(kept_items), saves=saves_text))
+        else:
+            self.kept_summary.setText(saves_text)
 
     def _refresh(self) -> None:
         for item in self.plan.items:
@@ -136,10 +206,12 @@ class UninstallDialog(QDialog):
             parent_on = self.boxes[parent].isChecked()
             # Covered items go with their parent; dependent ones only make sense with it.
             self.boxes[item.id].setEnabled(not parent_on if item.covered_by else parent_on)
+        chosen = self.selected_ids()
         if self.plan.leftovers:
-            self.btn_uninstall.setEnabled(bool(self.selected_ids()))
-        freed = self.plan.freed_bytes(self.selected_ids())
+            self.btn_uninstall.setEnabled(bool(chosen))
+        freed = self.plan.freed_bytes(chosen)
         self.total_label.setText(tr("uninstall.total", size=format_size_bytes(freed)))
+        self._update_summary(chosen)
 
 
 def ask_uninstall(parent: QWidget | None, plan: un.UninstallPlan, also_steam: bool = False) -> set[str] | None:

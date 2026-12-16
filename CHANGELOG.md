@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.59.0
+
+- The window was redesigned. The tabs are now **Games**, **Add**, **Saves** and **Settings**, and every screen shows what will happen before you confirm.
+- **Games** has a panel for the selected game with **Play**, **Configure**, **Saves** and a **More** menu (favorite, cover, move, add to Steam, import saves, uninstall). Bulk actions moved to the **All games** menu. There is no Refresh button: the list reloads when you return to the window, and with F5.
+- **Add** guides you in three steps. It recommends Steam or Standalone for this computer, with **Change** to pick the other one, and keeps rarer options under **More options**.
+- **Saves** opens with a status banner and a table of your games. Use **Pair a device…** for a direct, encrypted connection, or **Sync with a folder…** for Syncthing, an SD card or another PC.
+- **Settings** is a single page: appearance and language, updates and components, free up space, backup and diagnostics, and removing home2play data.
+- **Remove game** and **Remove everything** list what will be removed and what will be kept, and update the lists as you change the checkboxes. Cancel is the default button.
+- The light and dark themes keep readable contrast on the new chips, banners and buttons.
+
 ## 0.58.3
 
 - Games started through Steam now get a save snapshot when home2play sees them close. Sessions played while home2play was closed are picked up the first time you open Saves after starting the app. Unchanged saves are not copied again.

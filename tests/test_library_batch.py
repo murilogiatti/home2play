@@ -1,4 +1,4 @@
-"""Bulk Proton and OptiScaler changes live once, in the Library's "All games" card."""
+"""Bulk Proton and OptiScaler changes live once, in the Library's "All games" menu."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ def test_batch_actions_are_grouped_in_the_library() -> None:
             idx: [b.text() for b in page.findChildren(QPushButton)] + [a.text() for a in page.findChildren(QAction)]
             for idx, page in pages.items()
         }
+        labels[ui.PAGE_LIBRARY] += [a.text() for a in win.btn_all_games.menu().actions()]  # the "All games" menu
         expected = {
             "library.btn_bulk_optiscaler": ui.PAGE_LIBRARY,
             "library.btn_bulk_proton": ui.PAGE_LIBRARY,

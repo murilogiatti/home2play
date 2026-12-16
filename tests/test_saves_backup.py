@@ -423,7 +423,7 @@ def test_backup_sync_page_lists_games_and_snapshots_now(tmp_path: Path) -> None:
     ):
         win = ui.MainWindow(app)
         try:
-            assert win.saves_list.columnCount() == 6
+            assert win.saves_list.columnCount() == 7
             assert win.spin_save_keep.value() == save_sync.SNAPSHOT_KEEP_DEFAULT
             win._apply_shortcuts_data(None, [], [sa], [], "")
             win.stack.setCurrentIndex(ui.PAGE_SAVES)  # the page is filled when it opens
@@ -1066,6 +1066,75 @@ def test_first_saves_refresh_catches_up_steam_sessions_played_while_closed(tmp_p
         ssd.refresh_saves_page(win, scan_sources=False)  # only once per start
         _wait(app, lambda: not win._after_play_running and not win._active_workers)
         assert len(list(root.glob("*/*.zip"))) == 1
+    finally:
+        win.close()
+        app.processEvents()
+
+
+def test_saves_banner_state_logic(tmp_path: Path) -> None:
+    from home2play.i18n import tr
+
+    t1 = ssd.SaveTarget("Alpha", tmp_path / "pfx1", None, None, None)
+    t2 = ssd.SaveTarget("Beta", tmp_path / "pfx2", None, None, None)
+    r1_no_snap = ssd.SaveRow("alpha", "Alpha", t1, 0, 0.0, 0)
+    r2_no_snap = ssd.SaveRow("beta", "Beta", t2, 0, 0.0, 0)
+    r1_snap = ssd.SaveRow("alpha", "Alpha", t1, 1, 100.0, 512)
+
+    # No saves anywhere -> plain text ("empty")
+    assert ssd.compute_saves_banner_state([], {})[0] == "empty"
+    assert ssd.compute_saves_banner_state([r1_no_snap], {})[0] == "empty"
+
+    # All games with saves have a copy -> ok
+    kind, title, text = ssd.compute_saves_banner_state([r1_snap, r2_no_snap], {})
+    assert kind == "ok"
+    assert title == tr("saves.banner_ok_title")
+    assert "1" in text and "2" in text
+
+    # Game with saves on disk and no copy -> warn
+    kind_w1, title_w1, text_w1 = ssd.compute_saves_banner_state(
+        [r1_snap, r2_no_snap], {ssd._target_size_key(t2): 256},
+    )
+    assert kind_w1 == "warn"
+    assert title_w1 == tr("saves.banner_warn_title")
+    assert text_w1 == tr("saves.banner_warn_one")
+
+    kind_w2, _, text_w2 = ssd.compute_saves_banner_state(
+        [r1_no_snap, r2_no_snap],
+        {ssd._target_size_key(t1): 128, ssd._target_size_key(t2): 256},
+    )
+    assert kind_w2 == "warn"
+    assert text_w2 == tr("saves.banner_warn_many", count=2)
+
+
+def test_saves_page_redesign_controls(tmp_path: Path, monkeypatch) -> None:
+    from home2play import ui
+    from home2play.ui_kit import Collapsible
+
+    app, win, _save = _steam_win(tmp_path, monkeypatch)
+    try:
+        # Default table shows only Game (0), Last copy (3), State (6)
+        assert not win.saves_list.isColumnHidden(0)
+        assert not win.saves_list.isColumnHidden(3)
+        assert not win.saves_list.isColumnHidden(6)
+        for col in (1, 2, 4, 5):
+            assert win.saves_list.isColumnHidden(col)
+
+        # Toggling Show details reveals the extra columns
+        win.btn_saves_details.setChecked(True)
+        for col in (1, 2, 4, 5):
+            assert not win.saves_list.isColumnHidden(col)
+
+        # More menus hold Export, Network backups, and Import
+        assert win.btn_games_more.menu() is not None
+        assert win.act_save_export in win.btn_games_more.menu().actions()
+        assert win.btn_devices_more.menu() is not None
+        assert win.act_save_import in win.btn_devices_more.menu().actions()
+
+        # Automatic copies section is collapsed by default
+        collapsibles = win.stack.widget(ui.PAGE_SAVES).findChildren(Collapsible)
+        assert len(collapsibles) == 1
+        assert not collapsibles[0].toggle.isChecked()
+        assert collapsibles[0].isAncestorOf(win.spin_save_keep)
     finally:
         win.close()
         app.processEvents()

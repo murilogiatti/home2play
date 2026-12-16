@@ -45,17 +45,57 @@ def contrast_ratio(a: QColor, b: QColor) -> float:
 
 _THEME_QSS_TEMPLATE = Template("""
 QWidget {
-    font-size: 12px;
+    font-size: 14px;
 }
 QMainWindow, QDialog, #ContentArea {
     background-color: $bg_window;
     color: $fg_text;
-    font-size: 12px;
+    font-size: 14px;
+}
+QFrame#Sidebar {
+    background-color: $bg_sidebar;
+    border: none;
+    border-right: 1px solid $border_subtle;
+}
+QLabel#SidebarBrand {
+    font-size: 20px;
+    font-weight: 700;
+    color: $title_fg;
+}
+QPushButton#NavItem {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 8px 12px;
+    min-height: 40px;
+    text-align: left;
+    font-size: 15px;
+    font-weight: 600;
+    color: $fg_text;
+}
+QPushButton#NavItem:hover {
+    background-color: $btn_hover_bg;
+}
+QPushButton#NavItem:checked {
+    background-color: #1d6fa5;
+    border-color: $primary_border;
+    color: #ffffff;
+}
+QPushButton#NavItem:focus {
+    border: 2px solid $focus_border;
+}
+QPushButton#NavItem:disabled {
+    color: $disabled_fg;
+    background-color: transparent;
+}
+QPushButton#NavItem:checked:disabled {
+    background-color: $primary_disabled_bg;
+    color: $primary_disabled_fg;
 }
 QFrame#Card, QFrame#DropZone {
     background-color: $bg_surface;
     border: 1px solid $border_subtle;
-    border-radius: 12px;
+    border-radius: 14px;
 }
 QFrame#DropZone {
     border: 2px dashed $dropzone_border;
@@ -85,18 +125,18 @@ QLabel {
     color: $fg_text;
 }
 QLabel#PageTitle {
-    font-size: 18px;
+    font-size: 26px;
     font-weight: 700;
     color: $title_fg;
 }
 QLabel#MutedText {
     color: $muted_fg;
-    font-size: 12px;
+    font-size: 13px;
 }
 QLabel#SectionTitle {
-    font-size: 13px;
-    font-weight: 600;
-    color: $section_fg;
+    font-size: 17px;
+    font-weight: 650;
+    color: $title_fg;
 }
 QLineEdit, QComboBox, QListWidget, QListView, QTableWidget, QTextEdit, QPlainTextEdit, QTreeWidget {
     background-color: $bg_input;
@@ -169,7 +209,7 @@ QPushButton#primaryBtn, QMessageBox QPushButton:default {
     font-weight: 600;
 }
 QPushButton#primaryBtn:hover, QMessageBox QPushButton:default:hover {
-    background-color: #2584c4;
+    background-color: #2279b5;
 }
 QPushButton#primaryBtn:disabled {
     background-color: $primary_disabled_bg;
@@ -268,12 +308,55 @@ QFrame#MessageBar[level="warning"] QLabel { color: $warning_fg; }
 QFrame#MessageBar[level="error"] { border-color: $error_fg; background-color: $error_bg; }
 QFrame#MessageBar[level="error"] QLabel { color: $error_fg; }
 QLabel#UpdateBadge { color: $info_fg; font-weight: 600; }
+/* Redesign kit (ui_kit.py): cards, state banners, chips, the Play button, links, steps, dialog sheet. */
+QLabel#Sub { color: $muted_fg; font-size: 14px; }
+QLabel#Small { color: $muted_fg; font-size: 12px; }
+QLabel#Big { font-size: 34px; font-weight: 700; color: $title_fg; }
+QLabel#H2 { font-size: 17px; font-weight: 650; color: $title_fg; }
+QLabel#Chip, QLabel#ChipOk, QLabel#ChipWarn, QLabel#ChipInfo {
+    border-radius: 10px; padding: 2px 10px; font-size: 12px; font-weight: 600;
+}
+QLabel#Chip { background: $btn_bg; color: $muted_fg; }
+QLabel#ChipOk { background: $good_bg; color: $good_fg; }
+QLabel#ChipWarn { background: $warning_bg; color: $warning_fg; }
+QLabel#ChipInfo { background: $info_bg; color: $info_fg; }
+QFrame#BannerOk { background-color: $good_bg; border: 1px solid $good_fg; border-radius: 14px; }
+QFrame#BannerWarn { background-color: $warning_bg; border: 1px solid $warning_fg; border-radius: 14px; }
+QFrame#BannerOk QLabel, QFrame#BannerWarn QLabel { background: transparent; }
+QFrame#Divider { background-color: $border_subtle; max-height: 1px; min-height: 1px; border: none; }
+QPushButton#PlayBtn {
+    background-color: #1d6fa5; border: 1px solid $primary_border; color: #ffffff;
+    font-weight: 700; font-size: 16px; min-height: 46px; padding: 0 16px; border-radius: 10px;
+}
+QPushButton#PlayBtn:hover { background-color: #2279b5; }
+QPushButton#PlayBtn:disabled {
+    background-color: $primary_disabled_bg; border-color: $primary_disabled_border; color: $primary_disabled_fg;
+}
+QPushButton#Link {
+    background: transparent; border: none; color: $section_fg; padding: 2px 4px; min-height: 0; font-weight: 600;
+}
+QPushButton#Link:hover { text-decoration: underline; }
+QPushButton#Link:focus { border: 1px solid $focus_border; border-radius: 6px; }
+QToolButton#More {
+    background: $btn_bg; border: 1px solid $btn_border; border-radius: 8px; padding: 8px 15px; min-height: 20px;
+    color: $fg_text; font-weight: 500;
+}
+QToolButton#More:hover { background-color: $btn_hover_bg; }
+QToolButton#More::menu-indicator { image: none; }
+QFrame#GameDetail { background-color: $bg_surface; border: 1px solid $border_subtle; border-radius: 14px; }
+QLabel#StepNum, QLabel#StepNumOn { border-radius: 13px; font-weight: 700; }
+QLabel#StepNum { background: $btn_bg; color: $muted_fg; }
+QLabel#StepNumOn { background: #1d6fa5; color: #ffffff; }
+QFrame#Dialog { background-color: $bg_surface; border: 1px solid $btn_border; border-radius: 16px; }
+QProgressBar#Thin { max-height: 8px; min-height: 8px; border-radius: 4px; background: $progress_bg; border: none; }
+QProgressBar#Thin::chunk { border-radius: 4px; background: #3daee9; }
 """)
 
 _DARK_TOKENS: dict[str, str] = {
     "bg_window": "#13161d",
     "fg_text": "#e6ebf5",
     "bg_surface": "#1a1e28",
+    "bg_sidebar": "#141821",
     "border_subtle": "#282f3e",
     "dropzone_border": "#344157",
     "title_fg": "#ffffff",
@@ -327,6 +410,7 @@ _LIGHT_TOKENS: dict[str, str] = {
     "bg_window": "#f3f5f9",
     "fg_text": "#1b2230",
     "bg_surface": "#ffffff",
+    "bg_sidebar": "#e9eef6",
     "border_subtle": "#dde3ee",
     "dropzone_border": "#b9c5d8",
     "title_fg": "#0f141e",

@@ -6,7 +6,7 @@
 - **A game won’t open.** [Check the game’s launch log](#a-game-fails-to-start-or-closes-right-away).
 - **The other device doesn’t appear.** [Check the pairing window and network](#direct-save-sync-cannot-connect).
 
-To get a system report, open **Settings → System → Copy diagnostics**. Paste it into a text editor and review it before sharing.
+To get a system report, open **Settings → Backup and diagnostics → Copy diagnostics**. Paste it into a text editor and review it before sharing.
 
 <a id="run---doctor-first"></a>
 
@@ -29,7 +29,7 @@ Add `--share` before posting the report in a GitHub issue. It masks your home fo
 
 The command returns `0` when the checks pass, `1` for warnings and `2` for failures.
 
-Under `system / ntsync`, `active` means you can read and write `/dev/ntsync`. If you see `available` or `no_access`, check **Settings > System** for **Enable NTSync**.
+Under `system / ntsync`, `active` means you can read and write `/dev/ntsync`. If you see `available` or `no_access`, check **Settings → Backup and diagnostics** for **Enable NTSync**.
 
 </details>
 
@@ -71,7 +71,7 @@ Run `--doctor` and look at the `sandbox / userns` check. If home2play detects th
 
 ## A game fails to start or closes right away
 
-1. Select the game in **Library**, click **Configure**, then click **View Last Execution Log…**. Managed games keep up to five runs under `~/.local/share/home2play/logs/<game id>/`. `run.log` is the most recent and includes the start time and exit code. A Steam shortcut can also show the older `<game name>.log` file when available.
+1. Select the game in **Games**, click **Configure**, then click **View Last Execution Log…**. Managed games keep up to five runs under `~/.local/share/home2play/logs/<game id>/`. `run.log` is the most recent and includes the start time and exit code. A Steam shortcut can also show the older `<game name>.log` file when available.
 2. If the problem started after a Proton update, try **Use previous version** in **Configure Game**.
 3. On a laptop with two GPUs, open MangoHud (in **Configure Game**) to see which GPU the game runs on. DirectX games use the dedicated GPU on their own.
 
@@ -79,7 +79,7 @@ Run `--doctor` and look at the `sandbox / userns` check. If home2play detects th
 
 ## Direct save sync cannot connect
 
-1. Keep the **Sync saves on the local network** window (**Saves > Sync on LAN…**) open on both devices and check that both are running the same home2play version.
+1. Keep the **Sync saves on the local network** window (**Saves → Pair a device…**) open on both devices and check that both are running the same home2play version.
 2. For a first connection, pairing mode opens automatically on the receiving device when there are no saved devices (otherwise click **Enable pairing mode**), then select it under **Devices in pairing mode** on the other. If it does not appear, enter one of its displayed addresses. For a VPN, enter the receiving device’s VPN IP and check that the VPN allows connections between devices. Pairing mode closes after two minutes. If the six digits differ, cancel on both screens and try again.
 3. For automatic discovery, allow incoming UDP port `28842` on the device in pairing mode. For pairing and sync, allow the displayed TCP port (default `28842`). Guest Wi-Fi may block broadcasts or connections between devices.
 4. If the receiving device’s IP changed, select it under **Saved devices** and click **Edit address**. If its certificate changed after a reinstall, use **Forget device** on both devices and pair again.
@@ -104,4 +104,4 @@ Untick **Check once a day when home2play opens** in **Settings > Updates**, or s
 
 ## Remove home2play
 
-Open **Settings > Remove home2play from this PC** and choose what to remove. For recorded changes that need root to undo, the dialog shows the commands saved in `system-changes.json`. Your games and saves stay on disk. See [Remove home2play from this PC](SETTINGS_AND_CLEANUP.md#remove-home2play-from-this-pc).
+Open **Settings → Remove home2play data → Remove home2play from this PC…** and choose what to remove. For recorded changes that need root to undo, the dialog shows the commands saved in `system-changes.json`. Your games and saves stay on disk. See [Remove home2play from this PC](SETTINGS_AND_CLEANUP.md#remove-home2play-from-this-pc).

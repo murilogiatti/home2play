@@ -44,7 +44,10 @@ def test_steam_found_later_becomes_the_default_until_the_user_picks(tmp_path: Pa
     try:
         _with_steam(win, tmp_path)
         assert win._selected_install_mode() == STEAM
-        assert not win.install_mode_choices.isHidden() and win.lbl_install_mode.isHidden()
+        assert win.install_mode_choices.isHidden() and win.lbl_install_mode.isHidden()
+        assert not win.btn_change_mode.isHidden()
+        win.btn_change_mode.click()
+        assert not win.install_mode_choices.isHidden()
         # Steam mode: no menu/desktop launchers, says why, Steam restart option shown.
         assert not win.btn_shortcut_menu.isEnabled() and not win.btn_shortcut_desktop.isEnabled()
         assert win.lbl_shortcuts_note.text() == tr("mode.note_shortcuts_steam")

@@ -179,14 +179,15 @@ class UniqueLibraryActionTests(unittest.TestCase):
             win = ui.MainWindow(app)
             try:
                 self.assertFalse(hasattr(win, "_tools_menu"))
-                remove = win.game_action_buttons[win.act_remove_game]  # a button in the row, not a menu
-                self.assertIsNone(remove.menu())
-                self.assertEqual(remove.text(), tr("library.btn_uninstall"))
+                more = win.btn_more_actions.menu()  # the less common game actions, Uninstall last and apart
+                self.assertIn(win.act_remove_game, more.actions())
+                self.assertIs(more.actions()[-1], win.act_remove_game)
+                self.assertTrue(more.actions()[-2].isSeparator())
                 self.assertEqual(win.act_remove_game.text(), tr("library.btn_uninstall"))
                 self.assertIsNone(win.btn_save_sync.menu())
                 self.assertEqual(win.stack.count(), 4)  # Settings is one page
-                self.assertFalse(hasattr(win, "_nav_buttons"))  # no sidebar
-                self.assertEqual(win.findChildren(QWidget, "Sidebar"), [])
+                self.assertEqual(len(win.findChildren(QWidget, "Sidebar")), 1)  # the nav sidebar mirrors the tab model
+                self.assertFalse(win.nav_tabs.isVisible())
                 self.assertEqual(win.stack.currentIndex(), ui.PAGE_LIBRARY)
                 self.assertTrue(win.stack.widget(ui.PAGE_SETTINGS).isAncestorOf(win.theme_combo))
                 self.assertTrue(win.stack.widget(ui.PAGE_SETTINGS).isAncestorOf(win.btn_redetect_steam))
@@ -397,7 +398,7 @@ class LibraryColumnsFilterAndLogsTests(unittest.TestCase):
                 win = ui.MainWindow(app)
                 try:
                     self.assertEqual(win.shortcuts_list.columnCount(), 7)
-                    self.assertEqual(win.saves_list.columnCount(), 6)
+                    self.assertEqual(win.saves_list.columnCount(), 7)
                     self.assertEqual(win.saves_list.rowCount(), 1)
 
                     sc = ShortcutEntry(

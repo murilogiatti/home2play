@@ -95,6 +95,7 @@ from .vdf_queue import BatchApplyResult, QueuedVdfEdit, VdfEditQueue
 
 if TYPE_CHECKING:
     from .ui import MainWindow
+    from .ui_kit import Collapsible
 
 
 class InstallFlow:
@@ -119,6 +120,16 @@ class InstallFlow:
         btn_mode_standalone: QPushButton
         _install_mode_group: QButtonGroup
         install_mode_choices: QWidget
+        mode_summary_row: QWidget
+        lbl_mode_summary_title: QLabel
+        lbl_mode_summary_desc: QLabel
+        btn_change_mode: QPushButton
+        _mode_expanded: bool
+        _mode_divider: QWidget
+        _options_divider: QWidget
+        add_more_options: Collapsible
+        install_stepper: QWidget
+        _install_stepper_items: list[tuple[QLabel, QLabel]]
         lbl_install_mode: QLabel
         lbl_mode_note: QLabel
         btn_shortcut_menu: QCheckBox
@@ -383,6 +394,10 @@ class InstallFlow:
             tr("install.btn_install_in_place") if self.chk_keep_in_place.isChecked() else tr("install.btn_install")
         )
 
+    def _toggle_mode_choices(self) -> None:
+        self._mode_expanded = not self._mode_expanded
+        self._apply_install_mode_ui()
+
     def _on_install_mode_clicked(self) -> None:
         from .ui import INSTALL_MODE_KEY
 
@@ -406,7 +421,6 @@ class InstallFlow:
             button.setToolTip(notes[mode])
         available = [mode for mode, note in notes.items() if not note]
         only_mode = available[0] if len(available) == 1 else None
-        self.install_mode_choices.setVisible(only_mode is None)
         self.lbl_install_mode.setVisible(only_mode is not None)
         self.lbl_install_mode.setText({
             STEAM: tr("mode.steam"),
@@ -424,10 +438,37 @@ class InstallFlow:
             or (follow_default and not self._install_mode_chosen and checked is not default_btn)
         ):
             default_btn.setChecked(True)
+            if only_mode is not None or not available:
+                self.mode_summary_row.setVisible(False)
+                self.btn_change_mode.setVisible(False)
+                self.install_mode_choices.setVisible(False)
+                self.lbl_mode_note.setVisible(True)
             return  # toggled() calls back with the new mode
         mode = self._selected_install_mode()
         if available:
             self.lbl_mode_note.setText(tr("mode.desc_steam") if mode == STEAM else tr("mode.desc_standalone"))
+        if only_mode is not None or not available:
+            self.mode_summary_row.setVisible(False)
+            self.btn_change_mode.setVisible(False)
+            self.install_mode_choices.setVisible(False)
+            self.lbl_install_mode.setVisible(only_mode is not None)
+            self.lbl_mode_note.setVisible(True)
+        else:
+            is_default = mode == env.default_mode
+            self.lbl_install_mode.setVisible(False)
+            self.mode_summary_row.setVisible(True)
+            self.btn_change_mode.setVisible(True)
+            self.lbl_mode_summary_title.setText(
+                tr("add.mode_summary_steam") if mode == STEAM else tr("add.mode_summary_standalone")
+            )
+            if is_default:
+                desc = tr("add.mode_rec_steam") if mode == STEAM else tr("add.mode_rec_standalone")
+            else:
+                desc = tr("add.mode_alt_steam") if mode == STEAM else tr("add.mode_alt_standalone")
+            self.lbl_mode_summary_desc.setText(desc)
+            show_choices = self._mode_expanded or not is_default
+            self.install_mode_choices.setVisible(show_choices)
+            self.lbl_mode_note.setVisible(show_choices)
         shortcuts_note = feature_note("app_shortcuts", mode) or tr("mode.note_steam_shortcut_standalone")
         launchers = (self.btn_shortcut_menu, self.btn_shortcut_desktop)
         if mode == STEAM and self.btn_shortcut_menu.isEnabled():
@@ -480,6 +521,13 @@ class InstallFlow:
             self.btn_choice_installer.setFocus()
             return
         installer = stage == STAGE_INSTALLER
+        active_step = 0 if installer else 1
+        for i, (num_lbl, text_lbl) in enumerate(self._install_stepper_items):
+            num_lbl.setObjectName("StepNumOn" if i == active_step else "StepNum")
+            text_lbl.setObjectName("H2" if i == active_step else "Sub")
+            for w in (num_lbl, text_lbl):
+                w.style().unpolish(w)
+                w.style().polish(w)
         self.lbl_install_stage.setText(tr("install.stage_installer") if installer else tr("install.stage_folder"))
         # The installer step needs the source, the name and the library; the folder step the rest.
         self.install_source_card.setVisible(installer)
@@ -492,7 +540,6 @@ class InstallFlow:
         self.install_preview_box.setVisible(not installer)
         self.install_actions_box.setVisible(not installer)
         self._add_form.setRowVisible(self.add_exe_combo, not installer)
-        self._add_form.setRowVisible(self._steam_art_row, not installer)
         for widget in self._run_extra_rows:
             self._add_run_form.setRowVisible(widget, not installer)
         self._apply_install_mode_ui()

@@ -1,20 +1,22 @@
 # Installing and adopting games
 
-The **Install game** tab opens on one question, **What do you have?**, with three cards:
+The **Add** tab opens with three cards and a drop zone (**Or drop an installer, a folder or an archive here**):
 
 | Card | Use it when | What happens |
 |---|---|---|
-| **I have an installer** | You have a `setup.exe` or `.msi` (GOG, Inno Setup, NSIS, repacks). | The installer runs in a Proton prefix, then you add the installed game to the library. |
-| **I have the game folder ready** | The game is already extracted and its `.exe` is inside. | The folder is added to the library without an installer: copied, moved or used where it is. |
-| **It is already installed in another app** | Heroic, Lutris, Faugus, Bottles or an existing Wine prefix has it. | The adopt wizard opens (see [Adopting games](#2-adopting-games-you-already-have)). |
+| **I have an installer** | You have an `.exe`, a GOG installer or a `.zip`/`.rar`/`.iso` file. | The installer runs in a Proton prefix, then you add the installed game to the library. |
+| **I have the game folder** | The game is already installed or extracted in a folder on your disk. | The folder is added to the library without an installer: copied, moved or used where it is. |
+| **Games from other launchers** | Heroic, Lutris, Bottles or Steam already has it. | The adopt wizard opens (see [Adopting games](#2-adopting-games-you-already-have)). |
 
-Drop an installer or a folder on the page to open the matching card. Extract `.zip`, `.rar` and `.7z` files in your file manager first. If you pick a folder on the installer screen or an installer on the folder screen, home2play asks whether you want to switch. Use **← Back** to return to the cards.
+Drop an installer, a folder or an archive on the page to open the matching card; nothing runs until you confirm on the next screen. If you pick a folder on the installer screen or an installer on the folder screen, home2play asks whether you want to switch. Use **← Back** to return to the cards.
 
 For a quick walkthrough, see step 3 of [Getting started](GETTING_STARTED.md).
 
 ## 1. The install steps
 
-![home2play Install game tab](screenshots/install_game.png)
+![home2play Add tab](screenshots/install_game.png)
+
+The add flow has three steps shown at the top: **Choose**, **Confirm**, and **Done**.
 
 ### Installer step and folder step
 
@@ -54,22 +56,23 @@ You can install `innoextract` from the **Components** card in **Settings** if it
 
 ### Game and warnings
 
-- Check the **Game name** and **Executable**. If home2play picked the wrong `.exe`, use **Pick an executable…**. You can change it later too, from the header at the top of **Configure**.
+- Under **What was found**, check the **Game name** and **Executable**. If home2play picked the wrong `.exe`, use **Pick an executable…**. You can change it later too, from the header at the top of **Configure**.
 - If the title or a `steam_appid.txt` file matches a Steam Store game, you see a preview of its artwork.
 - If your library already has a game with the same folder, Steam AppID or name, home2play warns you and shows where the existing copy is. *Cancel* is the default, but you can still install a second copy.
 - If the game ships files from a known kernel or Windows anti-cheat, home2play warns you before installing. These games often won't run on Linux.
 - After installation, home2play may offer to restore a matching save snapshot or an imported Ludusavi backup. If several backup histories match, it won’t pick one for you. *No* is the default when you’re offered a restore.
 
-### Where and how it runs
+<a id="where-and-how-it-runs"></a>
 
-![Step 3 of the Install game tab](screenshots/install_step3.png)
+### How it will be added
 
+![Confirm step of the Add tab](screenshots/install_step3.png)
+
+- **Mode (Steam or Standalone).** Shows the recommended mode (**Runs with Steam** or **Runs standalone**); click **Change** to switch between them. Steam mode uses Steam's own Proton by default. Standalone mode uses UMU-Proton by default. SteamOS only offers Steam mode, and systems without Steam only offer Standalone mode. In Standalone mode, if UMU-Proton or `umu-launcher` is missing and internet cannot be confirmed, home2play warns you and lets you **Continue anyway** (*Cancel* is the default). Local Proton (GE or Steam) and GOG installers unpacked with `innoextract` do not need internet.
 - **Library.** Pick internal storage (`~/home2play`) or a mounted microSD card or USB disk (`<disk>/home2play`). An existing `~/DeckInstall` library moves to `~/home2play` on first launch; `<disk>/DeckInstall` libraries stay in place and keep working. On `exFAT` or `NTFS`, game files go on the external disk and the Wine prefix stays on internal storage.
 - **Keep in current folder.** Leaves an extracted folder where it is instead of moving or copying it into `Games/`. The button then reads **Add to library (keep files where they are)**.
-- **Runs with.** Steam mode uses Steam's own Proton by default. Standalone mode uses UMU-Proton by default. SteamOS only offers Steam mode, and systems without Steam only offer Standalone mode. In Standalone mode, if UMU-Proton or `umu-launcher` is missing and internet cannot be confirmed, home2play warns you and lets you **Continue anyway** (*Cancel* is the default). Local Proton (GE or Steam) and GOG installers unpacked with `innoextract` do not need internet.
 - **Progress and cancellation.** Standalone file copies show progress and can be canceled. Canceling before completion leaves the source intact; after the point of no return the operation finishes and reports completion. Closing home2play while a write operation is running asks first.
-- **Launch.** Shows the launch options the game starts with: the general preferences from your last install (see below). Change them later in **Library > Configure**.
-- **Shortcuts on completion.** Steam mode adds a Steam shortcut and offers **Reopen Steam after adding (Steam only)**. Standalone mode can add an application menu shortcut, a desktop shortcut or both.
+- **More options.** Expand **More options** to adjust the Steam match for artwork, choose Standalone shortcuts (application menu, desktop, or both), toggle **Reopen Steam after adding (Steam only)**, or review the launch presets applied to the new game. You can change launch options later in **Games → Configure**.
 
 home2play also detects OnlineFix, Goldberg and CODEX and sets the DLL overrides that game needs.
 
@@ -77,7 +80,7 @@ home2play also detects OnlineFix, Goldberg and CODEX and sets the DLL overrides 
 
 When home2play starts again, it removes the temporary workspaces it created for an interrupted Windows installer. For a game that was being registered, home2play checks for the new manifest in the destination. If the manifest was never written successfully, it restores moved files to their original location and removes the integration files it created. If the manifest is valid, it finishes the library registration and creates the requested application menu and desktop shortcuts. A pending recovery is retried the next time you open home2play with the affected disks connected.
 
-Completed installations and adoptions appear under **Settings > Cleanup Candidates > History**.
+Completed installations and adoptions appear under **Settings → Free up space → History**.
 
 ### What a new install inherits
 
@@ -86,13 +89,13 @@ To save you clicks, a new install starts with the general preferences you used l
 - MangoHud (FPS and hardware overlay)
 - shader cache
 
-Per-game compatibility workarounds, such as NVAPI, fsync or OpenGL switches, and DLL overrides are never carried over. They fix one specific game and could break the next one. The summary under **Launch** shows which options will be applied, and you can change any of them later in **Configure**.
+Per-game compatibility workarounds, such as NVAPI, fsync or OpenGL switches, and DLL overrides are never carried over. They fix one specific game and could break the next one. The summary under **More options** shows which options will be applied, and you can change any of them later in **Configure**.
 
 ## 2. Adopting games you already have
 
-If you still have the original launcher, try **Library → External → Play**. You can play without moving the game or its prefix.
+If you still have the original launcher, try **Games → External → Play**. You can play without moving the game or its prefix.
 
-To let home2play manage the game, open **Install game** and choose **It is already installed in another app**.
+To let home2play manage the game, open **Add** and choose **Games from other launchers**.
 
 ![The Adopt games wizard listing two Heroic games](screenshots/adopt_games.png)
 

@@ -1,6 +1,6 @@
 # Save sync and backups
 
-In **Saves**, select a game and click **Keep a copy now** to back up your progress. To go back to an earlier save, choose **Restore a copy…**. home2play backs up your current saves before restoring a snapshot. To take your saves to another Linux device, sync them or export them in Ludusavi format.
+In **Saves**, a status banner at the top shows whether your games are protected. Under **Your games** (showing **Game**, **Last copy**, and **State**, with **Show details** for extra columns), select a game and click **Keep a copy now** to back up your progress. To go back to an earlier save, choose **Restore a copy…**. home2play backs up your current saves before restoring a snapshot. To take your saves to another Linux device, sync them or export them in Ludusavi format.
 
 Want to continue a game on another device? If both devices are on the same Wi-Fi, jump to [pairing the devices](#option-a-direct-sync-over-a-local-network-or-vpn). A local backup stays on this device until you transfer it.
 
@@ -23,7 +23,7 @@ home2play can also take a snapshot before adopting or moving a game. If your sav
 
 **Games with the same name** can have separate backup histories. For managed games, home2play uses the installation ID in the manifest when the prefix matches. For external games, it uses the title and prefix path. Moving an external prefix can start a new history. Older copies stay where they are. If several installations could match an older backup, look for it separately in **Saves**.
 
-Under **Automatic copies**, **Snapshots kept per game** defaults to 3 and accepts 1 to 50. home2play counts the newest regular snapshots in `~/home2play/saves/snapshots` for each game. Lowering the limit can remove older regular copies immediately. Ludusavi imports and safety copies made before a restore, import or sync pull are kept outside this limit.
+Expand **Automatic copies** at the bottom of **Saves** to configure automatic backups. **Snapshots kept per game** defaults to 3 and accepts 1 to 50. home2play counts the newest regular snapshots in `~/home2play/saves/snapshots` for each game. Lowering the limit can remove older regular copies immediately. Ludusavi imports and safety copies made before a restore, import or sync pull are kept outside this limit.
 
 Each file can be up to 512 MiB. A backup can contain up to 20,000 files totaling at most 2 GiB before compression. If a save exceeds a limit, home2play shows the size and the limit before it starts compressing.
 
@@ -47,9 +47,9 @@ If the devices are on different networks, use a VPN that lets them reach each ot
 
 Both devices need the same version of home2play. Close your games first. In this example, a **SteamOS** device syncs with a PC named **Living-room PC**. The same steps work for two PCs. The screenshots use fictional devices on one computer. Use the addresses, ports and pairing code shown on your own screens. You can start **Sync** on either device. Each device shares a copy of its current saves so you can review the changes before applying them.
 
-**Step 1. Open Sync on LAN on both devices.** Go to the **Saves** tab and click **Sync on LAN…**. Do this on the SteamOS device *and* on the PC, and leave both windows open until the end.
+**Step 1. Open Pair a device on both devices.** Go to the **Saves** tab and click **Pair a device…** under **Other devices**. Do this on the SteamOS device *and* on the PC, and leave both windows open until the end.
 
-![Open Sync on LAN in the Saves tab](screenshots/lan_step1_open.png)
+![Open Pair a device in the Saves tab](screenshots/lan_step1_open.png)
 
 **Step 2. Check the SteamOS device.** If you see **Disable pairing mode**, the device is ready. Otherwise click **Enable pairing mode**. You have two minutes to start pairing.
 
@@ -89,7 +89,7 @@ Use **Preview (Dry-Run)** to inspect the plan without changing any files. Click 
 
 ![Choosing which save to keep](screenshots/lan_step6_pc_conflict.png)
 
-**Step 7. Check the results.** Check the counts below the list. In this example, five games match their folder copies and no conflicts remain. Review any errors or skipped conflicts before closing the LAN sync windows. Closing them ends the temporary connection. If the SteamOS device also received saves, its review window opens when you close Sync on LAN there. Review the changes and click **Sync Now**.
+**Step 7. Check the results.** Check the counts below the list. In this example, five games match their folder copies and no conflicts remain. Review any errors or skipped conflicts before closing the LAN sync windows. Closing them ends the temporary connection. If the SteamOS device also received saves, its review window opens when you close the LAN sync window there. Review the changes and click **Sync Now**.
 
 ![Five copies ready in the local folder after the review](screenshots/lan_step7_pc_done.png)
 
@@ -100,7 +100,7 @@ To sync a third device, repeat with one pair at a time. LAN sync supports the sa
 <details>
 <summary>How it stays safe</summary>
 
-- The connection uses TLS 1.3. A device accepts connections while its Sync on LAN window is open.
+- The connection uses TLS 1.3. A device accepts connections while its LAN sync window is open.
 - The six digits are derived from both certificate fingerprints and fresh random values for each attempt. The connecting device commits to its random value before the receiving device sends its own. After both confirmations, each device stores the other’s ID, name, certificate and address in `~/.config/home2play/lan_trusted_peers.json` with permissions `0600`. Every subsequent sync verifies both pinned certificates.
 - Incoming saves go first to `~/home2play/saves/lan_sync_replica`; your real saves only change when you click **Sync Now**. Saves of games that are not installed here stay stored there as backups.
 - Saves are only written inside the game's own save folders; a backup with anything outside them is rejected whole.
@@ -118,7 +118,7 @@ home2play reads and writes a folder it can access on each device. Syncthing can 
 
 **Copy ready in folder** means the local saves match the copy in the folder. The source column identifies who wrote the copy, not who received or applied it. If you only saved locally, the other device may still need to receive the folder and apply the copy.
 
-Use **Saves → View network backups…** to open the local copy of the network save folder without connecting. **Backup stored** means the folder has a save for a game that does not have a matching local installation. It remains a backup and is not applied until the game can be matched locally.
+Use **Saves → More ▾ → View network backups…** (under **Other devices**) to open the local copy of the network save folder without connecting. **Backup stored** means the folder has a save for a game that does not have a matching local installation. It remains a backup and is not applied until the game can be matched locally.
 
 If a folder you used before is unavailable or loses its marker, check the mount or wait for the marker to arrive. home2play leaves the missing sync folder alone.
 
@@ -134,7 +134,7 @@ Select a game in the review and click **Preview (Dry-Run)** to inspect the files
 
 ### Free space in the sync folder
 
-**Settings → Cleanup → Scan Now** also shows when old save versions can be removed from the local network backup or the configured sync folder. Use **Review old saves…** to see the same confirmation. No saves are removed by a scan.
+**Settings → Free up space → Check now** also shows when old save versions can be removed from the local network backup or the configured sync folder. Use **Review old saves…** to see the same confirmation. No saves are removed by a scan.
 
 Old shared revisions stay until you choose **Clean up old versions…** and confirm. Cleanup keeps each current revision, two generations of its ancestors, and small history markers for the older ZIPs it removes. A tool that mirrors deletions can remove those ZIPs from the other devices too.
 
@@ -146,4 +146,4 @@ If an older version of home2play finds a newer manifest format on the card, it c
 
 ## Import or export with Ludusavi
 
-In **Saves**, select a game to export its saves in Ludusavi format, or choose the import action and select a Ludusavi backup folder. home2play checks SHA-1 hashes and validates paths on import. It keeps backups for games you have yet to install as snapshots and offers them during installation.
+In **Saves**, select a game and choose **More ▾ → Export to Ludusavi…** to export its saves in Ludusavi format, or choose **More ▾ → Import from Ludusavi…** under **Other devices** and select a Ludusavi backup folder. home2play checks SHA-1 hashes and validates paths on import. It keeps backups for games you have yet to install as snapshots and offers them during installation.

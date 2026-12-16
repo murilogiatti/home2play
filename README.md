@@ -11,7 +11,7 @@ Install and play Windows games on Linux and SteamOS. home2play uses Proton to ru
 
 Open home2play full screen on your Linux desktop. On Steam Deck, manage games in **Desktop Mode** and play them through Steam in **Gaming Mode**. The home2play window itself doesn’t support Gaming Mode or Big Picture.
 
-The app is available in **English** and **Brazilian Portuguese**. Change the language in **Settings → Preferences → Language**.
+The app is available in **English** and **Brazilian Portuguese**. Change the language in **Settings → Appearance and language → Language**.
 
 [![Latest release](https://img.shields.io/github/v/release/murilogiatti/home2play?label=latest%20release)](https://github.com/murilogiatti/home2play/releases/latest)
 
@@ -33,9 +33,9 @@ If you see a [FUSE error](docs/TROUBLESHOOTING.md#the-appimage-fails-with-a-fuse
 
 ## How it works
 
-1. Open **Install game** and choose your Windows installer (`.exe` or `.msi`) or the folder where you unpacked the game.
+1. Open **Add** and choose your Windows installer (`.exe` or `.msi`) or the folder where you unpacked the game.
 2. Check that the suggested `.exe` starts the game. Choose where to store it and click **Add to library**.
-3. Open **Library**, select the game and click **Play**. You’ll find available backups in **Saves**.
+3. Open **Games**, select the game and click **Play**. You’ll find available backups in **Saves**.
 
 ## Video guides
 
@@ -54,7 +54,7 @@ Both videos use fictional games. The sync demo pairs two profiles on one compute
 ### Two ways to play, one library
 
 - **Steam mode:** home2play adds your game to Steam as a non-Steam shortcut with cover artwork. Steam runs the game with its own Proton and overlay.
-- **Standalone mode:** home2play runs the game itself with `umu-run` and UMU-Proton, without needing Steam. You launch from the Library, the application menu, or the desktop.
+- **Standalone mode:** home2play runs the game itself with `umu-run` and UMU-Proton, without needing Steam. You launch from **Games**, the application menu, or the desktop.
 
 SteamOS offers Steam mode only. On desktop Linux with Steam installed, use **Configure** to switch eligible games between modes.
 
@@ -68,7 +68,7 @@ If your game came in an archive, unpack the `.zip`, `.rar` or `.7z` archive in y
 
 ### Adopt what you already have
 
-Already playing through Heroic, Lutris, Bottles, Faugus or Hydra? Try **Library → External → Play** to launch the game through its original app. You can also adopt the game and its prefix without reinstalling. The wizard supports UMU, Steam shortcuts and loose folders too. Check which files will move before you confirm. Moving them can break the original shortcut.
+Already playing through Heroic, Lutris, Bottles, Faugus or Hydra? Try **Games → External → Play** to launch the game through its original app. You can also adopt the game and its prefix without reinstalling. The wizard supports UMU, Steam shortcuts and loose folders too. Check which files will move before you confirm. Moving them can break the original shortcut.
 
 ### Back up and sync your saves
 
@@ -82,25 +82,25 @@ To sync between devices, use a shared folder (Syncthing, rclone, rsync or SFTP),
 
 home2play manages UMU-Proton, `umu-launcher` (`umu-run`), MangoHud and OptiScaler. The built-in updater checks digital signatures.
 
-Need help? Choose **Settings → System → Copy diagnostics**. Review the report before sharing it. If the app won’t open, see [Troubleshooting](docs/TROUBLESHOOTING.md).
+Need help? Choose **Settings → Backup and diagnostics → Copy diagnostics**. Review the report before sharing it. If the app won’t open, see [Troubleshooting](docs/TROUBLESHOOTING.md).
 
 ### Cleanup and recovery
 
-Review the selected files before cleanup or removal. Check the last 100 receipts under **Settings > Cleanup Candidates > History**. After an interruption, verify the installation and any recovery notices before retrying. Third-party patches can affect compatibility.
+Review the selected files before cleanup or removal. Check the last 100 receipts under **Settings → Free up space → History**. After an interruption, verify the installation and any recovery notices before retrying. Third-party patches can affect compatibility.
 
 ## Screenshots
 
 These screenshots use fictional games and devices. The LAN walkthrough runs two copies of home2play on one computer.
 
-| Library (List view) | Library (Covers view) |
+| Games (List view) | Games (Covers view) |
 |---|---|
-| ![home2play Library list view](docs/screenshots/library_list.png) | ![home2play Library covers view](docs/screenshots/library_grid.png) |
+| ![home2play Games list view](docs/screenshots/library_list.png) | ![home2play Games covers view](docs/screenshots/library_grid.png) |
 
-| Install game | Save sync over a local network or VPN |
+| Add | Save sync over a local network or VPN |
 |---|---|
-| ![home2play Install game tab](docs/screenshots/install_game.png) | ![home2play Save Sync review after a LAN exchange](docs/screenshots/lan_step5_pc_review.png) |
+| ![home2play Add tab](docs/screenshots/install_game.png) | ![home2play Save Sync review after a LAN exchange](docs/screenshots/lan_step5_pc_review.png) |
 
-| Saves | Settings (Updates and Components) |
+| Saves | Settings |
 |---|---|
 | ![home2play Saves tab](docs/screenshots/saves.png) | ![home2play Settings tab](docs/screenshots/settings.png) |
 
@@ -185,7 +185,7 @@ English (`en`) is the main language. To add a translation:
 
 1. Copy [`src/home2play/locales/en.json`](src/home2play/locales/en.json) to `src/home2play/locales/<locale>.json`, for example `es.json`, `fr.json` or `de.json`.
 2. Translate the values. Keep every `{placeholder}` exactly as it is.
-3. Restart home2play. It finds new `*.json` files in `locales/` and lists them in **Settings > Preferences > Language**.
+3. Restart home2play. It finds new `*.json` files in `locales/` and lists them in **Settings → Appearance and language → Language**.
 
 ## Local development
 

@@ -86,6 +86,8 @@ def test_cards_open_the_right_step_and_back_returns() -> None:
     with _window() as (_app, win, _root):
         win.btn_choice_installer.click()
         assert win._install_stage == STAGE_INSTALLER and win.install_stack.currentIndex() == 1
+        assert win._install_stepper_items[0][0].objectName() == "StepNumOn"
+        assert win._install_stepper_items[1][0].objectName() == "StepNum"
         assert not win.install_source_card.isHidden()
         assert win.install_list_box.isHidden()
         assert win.install_actions_box.isHidden()  # the installer has its own Install button
@@ -94,6 +96,12 @@ def test_cards_open_the_right_step_and_back_returns() -> None:
 
         win.btn_choice_folder.click()
         assert win._install_stage == STAGE_FOLDER and win.install_stack.currentIndex() == 1
+        assert win._install_stepper_items[0][0].objectName() == "StepNum"
+        assert win._install_stepper_items[1][0].objectName() == "StepNumOn"
+        assert win.add_more_options.body.isHidden()
+        win.add_more_options.toggle.click()
+        assert not win.add_more_options.body.isHidden()
+        win.add_more_options.toggle.click()
         assert win.install_source_card.isHidden()
         assert not win.install_list_box.isHidden()
         assert not win.install_actions_box.isHidden()

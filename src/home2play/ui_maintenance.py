@@ -46,6 +46,8 @@ from .ui_cards import (
     section_page,
     show_text_dialog,
 )
+from .ui_kit import divider
+from .ui_kit import label as kit_label
 from .ui_runtimes import show_runtime_health
 from .ui_workers_maint import (
     MaintBackupWorker,
@@ -77,22 +79,34 @@ def build_maintenance_page(win: MainWindow) -> QWidget:
 
     clean_card, clean_layout = _make_card()
     clean_top = QHBoxLayout()
-    clean_lbl = QLabel(tr("maint.cleanup_title"))
+    clean_lbl = QLabel(tr("settings.free_space_title"))
     clean_lbl.setObjectName("SectionTitle")
-    win.btn_maint_scan = QPushButton(tr("maint.btn_scan"))
-    win.btn_maint_scan.clicked.connect(lambda: scan_maintenance_cleanup(win))
     clean_top.addWidget(clean_lbl)
     clean_top.addStretch()
     history = QPushButton(tr("maint.history"))
     history.setObjectName("maintenanceHistory")
     history.clicked.connect(lambda: _show_maintenance_history(win))
     clean_top.addWidget(history)
-    clean_top.addWidget(win.btn_maint_scan)
     clean_layout.addLayout(clean_top)
-    clean_hint = QLabel(tr("maint.cleanup_hint"))
-    clean_hint.setObjectName("MutedText")
-    clean_hint.setWordWrap(True)
+
+    win.lbl_maint_headline_size = kit_label(tr("settings.free_space_unscanned"), "Big")
+    clean_layout.addWidget(win.lbl_maint_headline_size)
+
+    clean_hint = kit_label(tr("maint.cleanup_hint"), "Sub", wrap=True)
     clean_layout.addWidget(clean_hint)
+
+    headline_actions = QHBoxLayout()
+    headline_actions.setSpacing(10)
+    win.btn_maint_clean_safe = QPushButton()
+    win.btn_maint_clean_safe.setObjectName("PlayBtn")
+    win.btn_maint_clean_safe.clicked.connect(lambda: maint_clean_safe(win))
+    win.btn_maint_scan = QPushButton(tr("settings.btn_check_now"))
+    win.btn_maint_scan.clicked.connect(lambda: scan_maintenance_cleanup(win))
+    headline_actions.addWidget(win.btn_maint_clean_safe)
+    headline_actions.addWidget(win.btn_maint_scan)
+    headline_actions.addStretch(1)
+    clean_layout.addLayout(headline_actions)
+
     win.lbl_maint_disk = QLabel()  # where the space goes, filled by the runtime health check
     win.lbl_maint_disk.setObjectName("MutedText")
     win.lbl_maint_disk.setWordWrap(True)
@@ -103,6 +117,7 @@ def build_maintenance_page(win: MainWindow) -> QWidget:
     QVBoxLayout(old_saves).setContentsMargins(0, 0, 0, 0)
     old_saves.setVisible(False)
     clean_layout.addWidget(old_saves)
+    clean_layout.addWidget(divider())
 
     pills_flow = FlowLayout(spacing=6)
     win._maint_filter_group = QButtonGroup(win)
@@ -166,20 +181,18 @@ def build_maintenance_page(win: MainWindow) -> QWidget:
     clean_layout.addLayout(row_actions)
 
     footer = QVBoxLayout()
-    footer.setSpacing(6)
+    footer.setSpacing(8)
     win.lbl_maint_summary = QLabel()
     win.lbl_maint_summary.setWordWrap(True)
-    win.btn_maint_clean_safe = QPushButton()
-    win.btn_maint_clean_safe.setObjectName("primaryBtn")
-    win.btn_maint_clean_safe.clicked.connect(lambda: maint_clean_safe(win))
+    footer.addWidget(win.lbl_maint_summary)
+    footer.addWidget(divider())
+    danger_row = QHBoxLayout()
+    danger_row.addStretch(1)
     win.btn_maint_delete_selected = QPushButton()
     win.btn_maint_delete_selected.setObjectName("dangerBtn")
     win.btn_maint_delete_selected.clicked.connect(lambda: maint_delete_selected(win))
-    footer.addWidget(win.lbl_maint_summary)
-    footer_btns = FlowLayout(spacing=8)
-    footer_btns.addWidget(win.btn_maint_clean_safe)
-    footer_btns.addWidget(win.btn_maint_delete_selected)
-    footer.addLayout(footer_btns)
+    danger_row.addWidget(win.btn_maint_delete_selected)
+    footer.addLayout(danger_row)
     clean_layout.addLayout(footer)
 
     win.maint_result_bar = QWidget()
@@ -196,16 +209,25 @@ def build_maintenance_page(win: MainWindow) -> QWidget:
     clean_layout.addWidget(win.maint_result_bar)
     layout.addWidget(clean_card, 1)
 
-    # Last and apart: undo everything home2play changed on this PC.
-    remove_card, remove_layout, _top = section_card(tr("remove_all.card_title"), tr("remove_all.open_tip"))
+    _populate_maint_list(win)
+    return page
+
+
+def build_remove_data_card(win: MainWindow) -> QWidget:
+    """Isolated danger card at the bottom of Settings: undo everything home2play changed on this PC."""
+    wrap = QWidget()
+    lay = QVBoxLayout(wrap)
+    lay.setContentsMargins(0, 12, 0, 0)
+    lay.setSpacing(14)
+    lay.addWidget(divider())
+    remove_card, remove_layout, _top = section_card(tr("settings.remove_data_title"), tr("remove_all.open_tip"))
     btn_remove_all = QPushButton(tr("remove_all.open_btn"))
     btn_remove_all.setObjectName("dangerBtn")
     btn_remove_all.clicked.connect(win._remove_everything)
+    win.btn_remove_all = btn_remove_all
     remove_layout.addWidget(btn_remove_all, 0, Qt.AlignmentFlag.AlignLeft)
-    layout.addWidget(remove_card)
-
-    _populate_maint_list(win)
-    return page
+    lay.addWidget(remove_card)
+    return wrap
 
 
 
@@ -377,10 +399,15 @@ def _update_maint_summary(win: MainWindow) -> None:
     sel_size = format_size_bytes(sum(c.size_bytes for c in sel_items))
     safe_items = _safe_maint_selection(win)
     safe_size = format_size_bytes(sum(c.size_bytes for c in safe_items))
+    if hasattr(win, "lbl_maint_headline_size"):
+        win.lbl_maint_headline_size.setText(
+            safe_size if win._maint_scanned else tr("settings.free_space_unscanned")
+        )
+    win.btn_maint_scan.setText(tr("maint.btn_scan") if win._maint_scanned else tr("settings.btn_check_now"))
     win.lbl_maint_summary.setText(
         tr("maint.summary", sel_size=sel_size, sel_count=sel_count, safe_size=safe_size)
     )
-    win.btn_maint_clean_safe.setText(tr("maint.btn_clean_safe", size=safe_size))
+    win.btn_maint_clean_safe.setText(tr("settings.btn_clean_now", size=safe_size))
     win.btn_maint_delete_selected.setText(
         tr("maint.btn_delete_selected", size=sel_size)
     )

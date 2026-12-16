@@ -12,23 +12,26 @@ from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from PySide6.QtCore import QSettings, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QCheckBox,
     QDialog,
-    QGridLayout,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -83,7 +86,6 @@ from ..ui_cards import (
     _pick_dir_async,
     _setting_bool,
     _SortableTableItem,
-    action_row,
     ask_yes_no,
     dialog_footer,
     format_size_bytes,
@@ -91,6 +93,8 @@ from ..ui_cards import (
     section_card,
     show_text_dialog,
 )
+from ..ui_kit import Banner, Collapsible, link_button
+from ..ui_kit import label as kit_label
 from ..ui_workers import SteamOpWorker
 from ..ui_workers_library import close_steam_for_edit
 
@@ -366,13 +370,91 @@ def _snapshots_of(slug: str, legacy: tuple[str, ...] = ()) -> list[SaveArchiveEn
     ]
 
 
+def compute_saves_banner_state(
+    rows: list[SaveRow],
+    sizes: Mapping[str, int],
+) -> tuple[str, str, str]:
+    """Return (kind, title, text) for the Saves page state banner.
+
+    kind is "ok", "warn", or "empty" when there are no saves or copies at all.
+    """
+    protected = sum(1 for r in rows if r.snapshots > 0)
+    needs_copy = sum(
+        1
+        for r in rows
+        if r.target is not None
+        and r.snapshots == 0
+        and (sizes.get(_target_size_key(r.target), sizes.get(r.slug)) or 0) > 0
+    )
+    total_with_saves = protected + needs_copy
+    if total_with_saves == 0:
+        return ("empty", "", tr("saves.banner_empty"))
+    if needs_copy > 0:
+        text = (
+            tr("saves.banner_warn_one")
+            if needs_copy == 1
+            else tr("saves.banner_warn_many", count=needs_copy)
+        )
+        return ("warn", tr("saves.banner_warn_title"), text)
+    no_saves = len(rows) - total_with_saves
+    if no_saves > 0:
+        text = tr("saves.banner_ok_text_partial", protected=protected, total=len(rows), rest=no_saves)
+    else:
+        text = tr("saves.banner_ok_text_all", protected=protected)
+    return ("ok", tr("saves.banner_ok_title"), text)
+
+
+def _row_state_text(row: SaveRow, now: int | None) -> str:
+    if row.snapshots > 0:
+        return tr("saves.state_protected")
+    if now is not None and now > 0:
+        return tr("saves.state_needs_copy")
+    return tr("saves.state_no_saves")
+
+
+class _SavesResponsiveFilter(QObject):
+    """Stack the Saves cards vertically on narrow windows and side-by-side when wide."""
+
+    def __init__(self, page: QWidget, body: QBoxLayout, side_card: QWidget) -> None:
+        super().__init__(page)
+        self._body = body
+        self._side_card = side_card
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Resize and isinstance(watched, QWidget):
+            wide = watched.width() >= 860
+            target_dir = QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom
+            if self._body.direction() != target_dir:
+                self._body.setDirection(target_dir)
+            if wide:
+                self._side_card.setMinimumWidth(300)
+                self._side_card.setMaximumWidth(340)
+            else:
+                self._side_card.setMinimumWidth(0)
+                self._side_card.setMaximumWidth(16777215)
+        return super().eventFilter(watched, event)
+
+
 def build_saves_page(win: MainWindow) -> QWidget:
-    """The Saves page, by purpose: per-game copies first, then whole backups and sync, then
-    Ludusavi, then the automatic-copy settings."""
+    """The Saves page: protection banner, per-game table, other-devices sync, and collapsible settings."""
     page, layout = page_layout(tr("saves.page_title"), tr("saves.page_subtitle"))
 
+    win.saves_banner = Banner("", "", "ok")
+    win.saves_banner.setVisible(False)
+    layout.addWidget(win.saves_banner)
+    win.lbl_saves_banner_empty = kit_label(tr("saves.banner_empty"), "Sub", wrap=True)
+    layout.addWidget(win.lbl_saves_banner_empty)
+
+    body_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+    body_layout.setSpacing(18)
+
     # 1. Copies of each game: the everyday part.
-    card, card_layout, top = section_card(tr("saves.section_games"), tr("saves.section_games_hint"))
+    card, card_layout, top = section_card(tr("saves.card_games"))
+    win.btn_saves_details = link_button(tr("saves.show_details"))
+    win.btn_saves_details.setCheckable(True)
+    win.btn_saves_details.setChecked(False)
+    top.addWidget(win.btn_saves_details)
+
     win.chk_saves_orphans = QCheckBox(tr("saves.show_orphans", count=0))
     win.chk_saves_orphans.setChecked(_setting_bool(win.settings, SHOW_ORPHANS_KEY, False))
 
@@ -386,15 +468,16 @@ def build_saves_page(win: MainWindow) -> QWidget:
     win.btn_save_refresh.clicked.connect(lambda: refresh_saves_page(win))
     top.addWidget(win.btn_save_refresh)
 
-    table = QTableWidget(0, 6)
+    table = QTableWidget(0, 7)
     table.setHorizontalHeaderLabels(
         [
             tr("add.detected_name_column"),
             tr("saves.column_source"),
             tr("saves.column_now"),
-            tr("saves.column_last"),
+            tr("saves.column_last_copy"),
             tr("saves.column_count"),
             tr("maint.column_size"),
+            tr("saves.column_state"),
         ]
     )
     table.verticalHeader().setVisible(False)
@@ -402,8 +485,10 @@ def build_saves_page(win: MainWindow) -> QWidget:
     table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-    for col in (1, 2, 3, 4, 5):
+    for col in (1, 2, 3, 4, 5, 6):
         table.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+    for col in (1, 2, 4, 5):
+        table.setColumnHidden(col, True)
     now_header = table.horizontalHeaderItem(2)
     if now_header is not None:
         now_header.setToolTip(tr("saves.column_now_tip"))
@@ -412,6 +497,13 @@ def build_saves_page(win: MainWindow) -> QWidget:
     table.currentCellChanged.connect(lambda *_a: update_saves_action_states(win))
     win.saves_list = table
     card_layout.addWidget(table, 1)
+
+    def _toggle_details(on: bool) -> None:
+        for col in (1, 2, 4, 5):
+            table.setColumnHidden(col, not on)
+        win.btn_saves_details.setText(tr("saves.hide_details") if on else tr("saves.show_details"))
+
+    win.btn_saves_details.toggled.connect(_toggle_details)
 
     win.lbl_saves_empty = QLabel(tr("saves.empty_list"))
     win.lbl_saves_empty.setObjectName("MutedText")
@@ -426,44 +518,83 @@ def build_saves_page(win: MainWindow) -> QWidget:
     win.btn_save_restore_selected.clicked.connect(lambda: _restore_selected(win))
     win.btn_save_open_folder = QPushButton(tr("saves.btn_open_folder"))
     win.btn_save_open_folder.clicked.connect(lambda: _open_folder(win))
-    win.btn_save_export = QPushButton(tr("saves.btn_export"))
+
+    win.btn_save_export = QPushButton(tr("saves.btn_export"), page)
     win.btn_save_export.setToolTip(tr("saves.export_hint"))
     win.btn_save_export.clicked.connect(lambda: _ludusavi_pick(win, export=True))
+    win.btn_save_export.hide()
+
+    win.btn_games_more = QToolButton()
+    win.btn_games_more.setObjectName("More")
+    win.btn_games_more.setText(tr("saves.btn_more"))
+    win.btn_games_more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+    games_menu = QMenu(win.btn_games_more)
+    win.act_save_export = games_menu.addAction(tr("saves.btn_export"))
+    win.act_save_export.setToolTip(tr("saves.export_hint"))
+    win.act_save_export.triggered.connect(lambda: _ludusavi_pick(win, export=True))
+    win.btn_games_more.setMenu(games_menu)
+
     for b in (
-        win.btn_save_snapshot_now, win.btn_save_restore_selected, win.btn_save_open_folder,
-        win.btn_save_export,
+        win.btn_save_snapshot_now,
+        win.btn_save_restore_selected,
+        win.btn_save_open_folder,
+        win.btn_games_more,
     ):
         row_actions.addWidget(b)
     row_actions.addStretch()
     card_layout.addLayout(row_actions)
-    layout.addWidget(card, 1)
+    body_layout.addWidget(card, 3)
 
-    # 2. Every game at once: sync (folder or LAN), and Ludusavi import.
-    all_card, all_layout, _top = section_card(tr("saves.section_all"))
-    grid = QGridLayout()
-    grid.setHorizontalSpacing(12)
-    grid.setColumnStretch(1, 1)
-    win.btn_save_sync = QPushButton(tr("saves.btn_sync"))
-    win.btn_save_sync.clicked.connect(win._open_save_sync_dialog)
+    # 2. Other devices: pair on LAN or sync with a folder; network backups and Ludusavi import in More.
+    devices_card, devices_layout, _devices_top = section_card(tr("saves.card_devices"))
+    devices_card.setMinimumWidth(300)
+    devices_card.setMaximumWidth(340)
+
     from .lan_sync_dialog import open_lan_sync_dialog
 
-    win.btn_save_lan_sync = QPushButton(tr("saves.btn_lan_sync"))
+    win.btn_save_lan_sync = QPushButton(tr("saves.btn_pair_device"))
     win.btn_save_lan_sync.clicked.connect(lambda: open_lan_sync_dialog(win))
-    action_row(grid, 0, win.btn_save_sync, tr("saves.sync_hint"))
-    action_row(grid, 1, win.btn_save_lan_sync, tr("saves.lan_sync_hint"))
-    btn_network_backups = QPushButton(tr("saves.btn_network_backups"))
-    btn_network_backups.clicked.connect(
+    devices_layout.addWidget(win.btn_save_lan_sync)
+    devices_layout.addWidget(kit_label(tr("saves.pair_device_hint"), "MutedText", wrap=True))
+
+    win.btn_save_sync = QPushButton(tr("saves.btn_sync"))
+    win.btn_save_sync.clicked.connect(win._open_save_sync_dialog)
+    devices_layout.addWidget(win.btn_save_sync)
+    devices_layout.addWidget(kit_label(tr("saves.sync_folder_hint"), "MutedText", wrap=True))
+
+    win.btn_save_import = QPushButton(tr("saves.btn_import"), page)
+    win.btn_save_import.clicked.connect(lambda: _ludusavi_pick(win, export=False))
+    win.btn_save_import.hide()
+
+    win.btn_devices_more = QToolButton()
+    win.btn_devices_more.setObjectName("More")
+    win.btn_devices_more.setText(tr("saves.btn_more"))
+    win.btn_devices_more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+    devices_menu = QMenu(win.btn_devices_more)
+    act_network_backups = devices_menu.addAction(tr("saves.btn_network_backups"))
+    act_network_backups.setToolTip(tr("saves.network_backups_hint"))
+    act_network_backups.triggered.connect(
         lambda: open_save_sync_dialog(win, folder_override=saves_dir() / "lan_sync_replica")
     )
-    action_row(grid, 2, btn_network_backups, tr("saves.network_backups_hint"))
-    win.btn_save_import = QPushButton(tr("saves.btn_import"))
-    win.btn_save_import.clicked.connect(lambda: _ludusavi_pick(win, export=False))
-    action_row(grid, 3, win.btn_save_import, tr("saves.import_hint"))
-    all_layout.addLayout(grid)
-    layout.addWidget(all_card)
+    win.act_save_import = devices_menu.addAction(tr("saves.btn_import"))
+    win.act_save_import.setToolTip(tr("saves.import_hint"))
+    win.act_save_import.triggered.connect(lambda: _ludusavi_pick(win, export=False))
+    win.btn_devices_more.setMenu(devices_menu)
 
-    # 3. What happens on its own.
-    auto_card, auto_layout, _top = section_card(tr("saves.section_auto"))
+    devices_layout.addStretch(1)
+    devices_layout.addWidget(win.btn_devices_more, 0, Qt.AlignmentFlag.AlignLeft)
+    body_layout.addWidget(devices_card)
+    layout.addLayout(body_layout, 1)
+
+    page.installEventFilter(_SavesResponsiveFilter(page, body_layout, devices_card))
+
+    # 3. Automatic copies (collapsed by default below the table).
+    auto_collapsible = Collapsible(tr("saves.section_auto"), opened=False)
+    auto_card = QFrame()
+    auto_card.setObjectName("Card")
+    auto_layout = QVBoxLayout(auto_card)
+    auto_layout.setContentsMargins(16, 14, 16, 14)
+    auto_layout.setSpacing(8)
     chk_auto = QCheckBox(tr("save_sync.auto_snapshot"))
     chk_auto.setChecked(_setting_bool(win.settings, AUTO_SNAPSHOT_KEY, True))
     chk_auto.toggled.connect(lambda on: win.settings.setValue(AUTO_SNAPSHOT_KEY, bool(on)))
@@ -494,7 +625,8 @@ def build_saves_page(win: MainWindow) -> QWidget:
     folder_label.setObjectName("MutedText")
     folder_label.setWordWrap(True)
     auto_layout.addWidget(folder_label)
-    layout.addWidget(auto_card)
+    auto_collapsible.body_layout.addWidget(auto_card)
+    layout.addWidget(auto_collapsible)
 
     # Steam/Nexus sources and save sizes are looked up when the tab is opened, not at startup.
     refresh_saves_page(win, scan_sources=False)
@@ -547,7 +679,15 @@ def update_saves_action_states(win: MainWindow) -> None:
     win.btn_save_restore_selected.setEnabled(idle and has_target and row is not None and row.snapshots > 0)
     win.btn_save_open_folder.setEnabled(row is not None)
     win.btn_save_export.setEnabled(idle and has_target)
+    if hasattr(win, "act_save_export"):
+        win.act_save_export.setEnabled(idle and has_target)
+    if hasattr(win, "btn_games_more"):
+        win.btn_games_more.setEnabled(idle and has_target)
     win.btn_save_import.setEnabled(idle)  # every game of a backup folder, installed or not
+    if hasattr(win, "act_save_import"):
+        win.act_save_import.setEnabled(idle)
+    if hasattr(win, "btn_devices_more"):
+        win.btn_devices_more.setEnabled(idle)
 
 
 def refresh_saves_page(win: MainWindow, after_play: bool = True, scan_sources: bool = True) -> None:
@@ -592,6 +732,7 @@ def refresh_saves_page(win: MainWindow, after_play: bool = True, scan_sources: b
         table.setItem(r, 3, _SortableTableItem(last, sort_key=row.last_mtime))
         table.setItem(r, 4, _SortableTableItem(str(row.snapshots), sort_key=row.snapshots))
         table.setItem(r, 5, _SortableTableItem(format_size_bytes(row.size_bytes), sort_key=row.size_bytes))
+        table.setItem(r, 6, QTableWidgetItem(_row_state_text(row, now)))
         if selected is not None:
             same_row = (
                 row.target is not None
@@ -604,6 +745,16 @@ def refresh_saves_page(win: MainWindow, after_play: bool = True, scan_sources: b
     table.setSortingEnabled(True)
     _apply_orphan_filter(win)
     win.lbl_saves_empty.setVisible(not rows)
+    if hasattr(win, "saves_banner") and hasattr(win, "lbl_saves_banner_empty"):
+        kind, title, text = compute_saves_banner_state(rows, sizes)
+        if kind == "empty":
+            win.saves_banner.setVisible(False)
+            win.lbl_saves_banner_empty.setText(text)
+            win.lbl_saves_banner_empty.setVisible(True)
+        else:
+            win.lbl_saves_banner_empty.setVisible(False)
+            win.saves_banner.set_state(title, text, kind)
+            win.saves_banner.setVisible(True)
     update_saves_action_states(win)
     if after_play and _setting_bool(win.settings, AFTER_PLAY_KEY, True):
         pending = [t for t in targets if t.run_log is not None]

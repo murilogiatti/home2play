@@ -1,6 +1,6 @@
 # Configure a game and its Wine prefix
 
-Select a game in the **Library** and click **Configure**, double-click the game, or press `Enter`. This opens the **Configure Game** dialog.
+Select a game in **Games** and click **Configure**, double-click the game, or press `Enter`. This opens the **Configure Game** dialog.
 
 ![The Configure Game dialog for a Standalone game](screenshots/configure_game.png)
 
@@ -31,7 +31,7 @@ All the game-specific settings are listed below the header, one section after an
 
 OptiScaler works with 64-bit Windows games that ship an upscaler (DLSS, FSR 2 or newer, XeSS or Streamline) and use DirectX 11, DirectX 12, Vulkan or a graphics API home2play couldn't detect. `x86` and `ARM64` executables are not supported. For incompatible games, the OptiScaler options and action buttons are hidden and only the status reason is shown.
 
-Choose **Auto** to let home2play pick an upscaler for your GPU, or select FSR 2.1, FSR 2.2, FSR 3.1, XeSS or DLSS. The bulk OptiScaler dialog in the Library uses those same upscaler names when it lists compatibility results.
+Choose **Auto** to let home2play pick an upscaler for your GPU, or select FSR 2.1, FSR 2.2, FSR 3.1, XeSS or DLSS. The bulk OptiScaler dialog in **Games → All games ▾** uses those same upscaler names when it lists compatibility results.
 
 For frame generation, choose **Auto**, **Upscale only**, **OptiFG** or **Nukems** (DLSSG-to-FSR3). You can also set DXGI GPU spoofing and enable the in-game menu, which opens with `Insert`.
 

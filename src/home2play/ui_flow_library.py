@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from PySide6.QtCore import QDateTime, QSettings, Qt, QThread, QTimer, QUrl
-from PySide6.QtGui import QAction, QDesktopServices
+from PySide6.QtGui import QAction, QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
     QInputDialog,
@@ -144,6 +144,12 @@ class LibraryFlow:
         library_no_results_state: QWidget
         _lib_filter_group: QButtonGroup
         btn_configure_game: QPushButton
+        lbl_game_name: QLabel
+        lbl_game_cover: QLabel
+        chip_game_source: QLabel
+        chip_game_size: QLabel
+
+        def isVisible(self) -> bool: ...
         act_favorite: QAction
         act_game_art: QAction
         act_move_game: QAction
@@ -421,6 +427,7 @@ class LibraryFlow:
     def _refresh_shortcuts(
         self, *, on_done: Callable[[], None] | None = None, refresh_libraries: bool = True,
     ) -> None:
+        self._library_loaded_at = time.monotonic()
         if refresh_libraries:
             self._refresh_libraries()
         self._shortcuts_req_id += 1
@@ -627,6 +634,76 @@ class LibraryFlow:
         self.act_remove_game.setEnabled((is_steam and can_write_vdf) or (idle and is_standalone))
         self.act_remove_game.setVisible(not is_external)
         self._update_library_details(sel)
+        self._update_game_panel(sel)
+
+    def _update_game_panel(self, sel: tuple[str, object] | None = None) -> None:
+        """The detail panel beside the games: cover, name, where it runs from and its size."""
+        from .ui_kit import rounded, set_chip
+        from .ui_library_grid import _initials_tile, cover_path
+
+        panel = getattr(self, "game_detail", None)
+        if panel is None:
+            return
+        if sel is None:
+            sel = self._selected_library_item()
+        row = self.shortcuts_list.currentRow()
+        name_item = self.shortcuts_list.item(row, 0) if sel is not None and row >= 0 else None
+        if sel is None or name_item is None:
+            self.lbl_game_name.setText(tr("library.panel_empty"))
+            self.lbl_game_cover.clear()
+            self.chip_game_source.hide()
+            self.chip_game_size.hide()
+            return
+        kind, obj = sel
+        name = name_item.text()
+        self.lbl_game_name.setText(name)
+        path = cover_path(kind, obj, self.paths, self._selected_row_key() or "")
+        pix = QPixmap(str(path)) if path is not None else QPixmap()
+        if pix.isNull():
+            pix = _initials_tile(name)
+        self.lbl_game_cover.setPixmap(rounded(pix, 112, 168))
+        source = {
+            "steam": "Steam",
+            "standalone": tr("library.filter_standalone"),
+            "external": tr("library.filter_external"),
+        }.get(kind, "")
+        set_chip(self.chip_game_source, source, "info")
+        self.chip_game_source.setVisible(bool(source))
+        size_item = self.shortcuts_list.item(row, 5)
+        size = size_item.text().strip() if size_item is not None else ""
+        set_chip(self.chip_game_size, size, "")
+        self.chip_game_size.setVisible(bool(size) and size != "-")
+
+    def _on_app_state_changed(self, state: Qt.ApplicationState) -> None:
+        """Coming back to the window reloads the Library (there is no Refresh button), at most every 30 s."""
+        from .ui import PAGE_LIBRARY
+
+        if state != Qt.ApplicationState.ApplicationActive or not self.isVisible():
+            return
+        if self._steam_busy or self.stack.currentIndex() != PAGE_LIBRARY:
+            return
+        loaded_at = getattr(self, "_library_loaded_at", None)
+        if loaded_at is None or not self._library_loaded:  # the first load is still on its way
+            return
+        if time.monotonic() - loaded_at < 30.0:
+            return
+        self._refresh_shortcuts()
+
+    def _show_saves_of_selected_game(self) -> None:
+        """Jump to the Saves page with this game's row selected (when it is listed there)."""
+        from .ui import NAV_PAGES, PAGE_SAVES
+
+        name_item = self.shortcuts_list.item(self.shortcuts_list.currentRow(), 0)
+        name = name_item.text().removeprefix("★ ") if name_item is not None else ""  # favorites carry a star
+        self.nav_tabs.setCurrentIndex(NAV_PAGES.index(PAGE_SAVES))
+        table = getattr(self, "saves_list", None)
+        if table is None or not name:
+            return
+        for r in range(table.rowCount()):
+            cell = table.item(r, 0)
+            if cell is not None and cell.text() == name:
+                table.setCurrentCell(r, 0)
+                break
 
     def _update_library_details(self, sel: tuple[str, object] | None = None) -> None:
         """Show selected game's graphics API, engine, executable and playtime below the list/grid."""
@@ -844,7 +921,7 @@ class LibraryFlow:
             btn.setToolTip("")
             btn.setEnabled(sel is not None and not self._steam_busy)
         self._update_launch_status(sel)
-        name = "dangerBtn" if state == RUNNING else "primaryBtn"
+        name = "dangerBtn" if state == RUNNING else "PlayBtn"
         if btn.objectName() != name:
             btn.setObjectName(name)
             btn.style().unpolish(btn)

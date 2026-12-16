@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 if TYPE_CHECKING:
+    from .ui_kit import Banner
     from .ui_library_grid import LibraryGridView
 
 from PySide6.QtCore import (
@@ -30,6 +31,7 @@ from PySide6.QtGui import (
     QCloseEvent,
     QIcon,
     QKeySequence,
+    QPixmap,
     QShortcut,
 )
 from PySide6.QtWidgets import (
@@ -53,6 +55,7 @@ from PySide6.QtWidgets import (
     QTabBar,
     QTableWidget,
     QTextEdit,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -89,14 +92,16 @@ from .steam_paths import (
 )
 from .steam_vdf import ShortcutEntry, load_shortcuts, start_steam
 from .touch_scroll import install_touch_scroll
-from .ui_cards import MessageBar, PlainMessageBox, _dialog_parent, _resolve_asset_path, ask_yes_no
+from .ui_cards import MessageBar, PlainMessageBox, _dialog_parent, _resolve_asset_path, ask_yes_no, page_layout
 from .ui_dialogs.save_sync_dialog import SaveTarget, drain_after_play, save_row_buttons
 from .ui_flow_install import InstallFlow
 from .ui_flow_library import LibraryFlow
 from .ui_flow_saves import SavesFlow
 from .ui_flow_settings import SettingsFlow
-from .ui_maintenance import _update_maint_summary, refresh_maintenance_health
+from .ui_maintenance import _update_maint_summary, build_remove_data_card, refresh_maintenance_health
+from .ui_pages import build_appearance_card, build_backup_diagnostics_card
 from .ui_runtimes import apply_runtimes_mode, build_runtimes_page
+from .ui_sidebar import NavSidebar
 from .ui_workers import (
     ExtractWorker,
     ScanWorker,
@@ -168,7 +173,15 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     btn_install: QPushButton
     act_game_art: QAction
     lbl_sgdb_state: QLabel
-    btn_all_art: QPushButton
+    act_all_art: QAction
+    btn_all_games: QToolButton
+    btn_game_saves: QPushButton
+    btn_more_actions: QToolButton
+    game_detail: QFrame
+    lbl_game_cover: QLabel
+    lbl_game_name: QLabel
+    chip_game_source: QLabel
+    chip_game_size: QLabel
     btn_mode_standalone: QPushButton
     btn_mode_steam: QPushButton
     install_mode_choices: QWidget
@@ -210,6 +223,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     lbl_shortcuts_note: QLabel
     lbl_vdf_queue: QLabel
     lbl_library_details: QLabel
+    lbl_what_found: QLabel
     library_card: QWidget
     library_loading_state: QWidget
     library_search_input: QLineEdit
@@ -242,9 +256,11 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     lbl_maint_steamrt4: QLabel
     lbl_maint_mangohud: QLabel
     lbl_maint_disk: QLabel
+    lbl_maint_headline_size: QLabel
     lbl_maint_summary: QLabel
     maint_result_bar: QWidget
     lbl_maint_result: QLabel
+    btn_remove_all: QPushButton
     btn_update_runtimes: QPushButton
     library_empty_state: QWidget
     library_no_results_state: QWidget
@@ -269,6 +285,17 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     btn_rt_proton_update: QPushButton
     btn_rt_umu_update: QPushButton
     btn_rt_mangohud_update: QPushButton
+    btn_rt_proton_remove: QPushButton
+    btn_rt_umu_remove: QPushButton
+    btn_rt_mangohud_remove: QPushButton
+    btn_rt_optiscaler_remove: QPushButton
+    chip_rt_proton: QLabel
+    chip_rt_umu: QLabel
+    chip_rt_mangohud: QLabel
+    chip_rt_optiscaler: QLabel
+    chip_rt_tools: QLabel
+    _rt_proton_name_lbl: QLabel
+    _rt_umu_name_lbl: QLabel
     lbl_rt_steam_proton: QLabel
     lbl_rt_optiscaler: QLabel
     lbl_rt_tools: QLabel
@@ -276,9 +303,12 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     lbl_rt_umu_note: QLabel
     lbl_rt_mangohud_note: QLabel
     # Backup/Sync page (ui_dialogs/save_sync_dialog.py)
+    saves_banner: Banner
+    lbl_saves_banner_empty: QLabel
     saves_list: QTableWidget
     lbl_saves_empty: QLabel
     chk_saves_orphans: QCheckBox
+    btn_saves_details: QPushButton
     spin_save_keep: QSpinBox
     btn_save_sync: QPushButton
     btn_save_lan_sync: QPushButton
@@ -288,6 +318,10 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     btn_save_open_folder: QPushButton
     btn_save_export: QPushButton
     btn_save_import: QPushButton
+    act_save_export: QAction
+    act_save_import: QAction
+    btn_games_more: QToolButton
+    btn_devices_more: QToolButton
     _after_play_running: bool = False
     _steam_catchup_done: bool = False
     _save_sources_running: bool = False
@@ -350,6 +384,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     _settings_scroll: QScrollArea
     _settings_anchors: dict[int, QWidget]
     nav_tabs: QTabBar
+    nav_sidebar: NavSidebar
     stack: QStackedWidget
     status_label: QLabel
 
@@ -725,6 +760,9 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         brand_strip.setFixedHeight(3)
         shell.addWidget(brand_strip)
 
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
         right = QWidget()
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(22, 20, 22, 14)
@@ -737,8 +775,8 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             sa.setWidget(w)
             return sa
 
-        # Tabs on top: Library, Install, Backup/Sync and Maintenance (no "back" buttons).
-        self.nav_tabs = QTabBar()
+        # Library, Install, Saves and Settings. The QTabBar is the hidden model; the sidebar shows it.
+        self.nav_tabs = QTabBar(central)
         self.nav_tabs.setObjectName("NavTabs")
         self.nav_tabs.setExpanding(False)
         self.nav_tabs.setDrawBase(False)
@@ -747,7 +785,11 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         for idx, label in enumerate((tr("nav.library"), tr("nav.install"), tr("nav.saves"), tr("nav.settings"))):
             self.nav_tabs.addTab(label)
             self.nav_tabs.setAccessibleTabName(idx, label)
-        right_layout.addWidget(self.nav_tabs)
+        self.nav_tabs.hide()
+        logo_file = _resolve_asset_path("icon.png")
+        self.nav_sidebar = NavSidebar(
+            self.nav_tabs, "home2play", f"v{__version__}", QPixmap(str(logo_file)) if logo_file else None
+        )
         self.message_bar = MessageBar()  # inline news that needs no answer (instead of a modal box)
         right_layout.addWidget(self.message_bar)
         self.stack = QStackedWidget()
@@ -758,15 +800,14 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
 
         fit_card_to_viewport(library_area, self.library_card)
         self.stack.addWidget(_wrap_scroll(self._build_saves_page()))  # PAGE_SAVES
-        # Settings: one page, top to bottom: updates and components, preferences and system, cleanup.
+        # Settings: Free up space, Appearance, Updates & Components, Backup & diagnostics, Remove data.
         maint_section = self._build_maintenance_page()
+        appearance_section = build_appearance_card(self)
         runtimes_section = build_runtimes_page(self)  # its labels are filled by the health check
-        general_section = self._build_settings_page()
-        settings_body = QWidget()
-        settings_lay = QVBoxLayout(settings_body)
-        settings_lay.setContentsMargins(0, 0, 0, 0)
-        settings_lay.setSpacing(12)
-        for section in (runtimes_section, general_section, maint_section):
+        backup_section = build_backup_diagnostics_card(self)
+        remove_section = build_remove_data_card(self)
+        settings_body, settings_lay = page_layout(tr("settings.page_title"), tr("settings.page_subtitle"))
+        for section in (appearance_section, runtimes_section, maint_section, backup_section, remove_section):
             settings_lay.addWidget(section)
         settings_lay.addStretch(1)
         self._settings_scroll = _wrap_scroll(settings_body)
@@ -775,6 +816,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         self.stack.setCurrentIndex(PAGE_LIBRARY)  # always open on the Library (no jump after the scan)
         self.nav_tabs.setCurrentIndex(NAV_PAGES.index(PAGE_LIBRARY))
         self.nav_tabs.currentChanged.connect(self._on_nav_tab_changed)
+        QApplication.instance().applicationStateChanged.connect(self._on_app_state_changed)  # type: ignore[union-attr]
         # Ctrl+Tab / Ctrl+Shift+Tab: next / previous tab, in a loop (after the last comes the first).
         for keys, step in ((QKeySequence.StandardKey.NextChild, 1), (QKeySequence.StandardKey.PreviousChild, -1)):
             shortcut = QShortcut(keys, self)  # every binding of the platform (Ctrl+Tab, Ctrl+F6…)
@@ -797,7 +839,9 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         status_row.addWidget(self.status_label, 1)
         right_layout.addLayout(status_row)
 
-        shell.addWidget(right)
+        body.addWidget(self.nav_sidebar)
+        body.addWidget(right, 1)
+        shell.addLayout(body, 1)
         self.setCentralWidget(central)
         self._update_steam_mode_ui()
 
@@ -1477,7 +1521,10 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             self.act_move_game,
             self.act_remove_game,
             self.act_ext_import_saves,
-            self.btn_all_art,
+            self.act_all_art,
+            self.btn_game_saves,
+            self.btn_more_actions,
+            self.btn_all_games,
             self.act_bulk_optiscaler,
             self.act_bulk_proton,
         ):
@@ -1489,7 +1536,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             widget = getattr(self, name, None)
             if widget is not None:
                 widget.setEnabled(install_idle)
-        for w in (self.btn_save_sync, self.btn_save_refresh):
+        for w in (self.btn_save_sync, self.btn_save_refresh, self.btn_games_more, self.btn_devices_more):
             w.setEnabled(saves_idle)
         for b in save_row_buttons(self):
             b.setEnabled(saves_idle)

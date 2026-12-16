@@ -127,14 +127,14 @@ def test_library_buttons_fetch_art_and_the_cover_grid_shows_it(monkeypatch: pyte
             assert calls == []
             monkeypatch.setattr(ui_library_art, "api_key", lambda: "k")
             monkeypatch.setattr(steamgriddb, "api_key", lambda: "k")
-            win.btn_all_art.click()
+            win.act_all_art.trigger()
             assert ui._wait_for_workers(app, win, 10.0)  # type: ignore[arg-type]
             app.processEvents()
             assert calls == ["search/autocomplete/Hades", "grids/game/77"]  # the star is not part of the name
             assert win.message_bar.text().startswith(tr("art.done", games=1, files=1))
             cover = ui_library_grid.cover_path("standalone", object(), None, "standalone:/g/Hades")
             assert cover is not None and cover.parent == library_art.covers_dir()
-            win.btn_all_art.click()  # nothing missing any more
+            win.act_all_art.trigger()  # nothing missing any more
             assert ui._wait_for_workers(app, win, 10.0)  # type: ignore[arg-type]
             app.processEvents()
             assert win.message_bar.text() == tr("art.nothing_missing")

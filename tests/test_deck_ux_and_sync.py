@@ -56,6 +56,7 @@ def test_library_action_buttons_visible_at_1024x640(tmp_path: Path, monkeypatch)
         win.show()
         app.processEvents()
         app.processEvents()
+        win.game_detail.show()  # the panel is only up while the Library has games; this test is about its size
 
         scroll_area: QScrollArea | None = None
         parent = win.btn_play_game.parentWidget()
@@ -72,7 +73,8 @@ def test_library_action_buttons_visible_at_1024x640(tmp_path: Path, monkeypatch)
         action_buttons = [
             win.btn_play_game,
             win.btn_configure_game,
-            win.game_action_buttons[win.act_remove_game],
+            win.btn_game_saves,
+            win.btn_more_actions,
         ]
         for btn in action_buttons:
             assert btn.isVisible()
@@ -168,7 +170,9 @@ def test_accessibility_names_and_descriptions(tmp_path: Path, monkeypatch) -> No
             win.btn_reload,
             win.btn_play_game,
             win.btn_configure_game,
-            *win.game_action_buttons.values(),
+            win.btn_game_saves,
+            win.btn_more_actions,
+            win.btn_all_games,
             win.extract_src,
             win.btn_extract,
             win.games_list,
@@ -544,8 +548,7 @@ def test_cover_grid_asks_for_a_full_row_of_covers(tmp_path: Path, monkeypatch) -
         app.processEvents()
         grid = win.library_grid
         assert grid.minimumSizeHint().height() >= grid.gridSize().height() + 2 * grid.frameWidth()
-        row = grid.gridSize().height()
-        assert 1.4 * row < grid.maximumHeight() - 2 * grid.frameWidth() < 1.7 * row  # a row and a half
+        assert grid.maximumHeight() > 4 * grid.gridSize().height()  # fills the room beside the game panel
     finally:
         win.close()
 
@@ -645,8 +648,6 @@ def test_folder_sync_shows_received_backup_without_a_local_game(tmp_path: Path, 
 
 
 def test_saves_can_open_existing_network_backups_without_starting_a_share(tmp_path: Path, monkeypatch) -> None:
-    from PySide6.QtWidgets import QPushButton
-
     win = _make_offscreen_window(tmp_path, monkeypatch)
     open_review = mock.Mock()
     monkeypatch.setattr(save_sync_dialog, "open_save_sync_dialog", open_review)
@@ -654,8 +655,10 @@ def test_saves_can_open_existing_network_backups_without_starting_a_share(tmp_pa
     share = mock.Mock()
     monkeypatch.setattr("home2play.ui_dialogs.lan_sync_dialog.open_lan_sync_dialog", share)
     try:
-        button = next(b for b in win.findChildren(QPushButton) if b.text() == i18n.tr("saves.btn_network_backups"))
-        button.click()
+        action = next(
+            a for a in win.btn_devices_more.menu().actions() if a.text() == i18n.tr("saves.btn_network_backups")
+        )
+        action.trigger()
         open_review.assert_called_once_with(win, folder_override=tmp_path / "lan_sync_replica")
         share.assert_not_called()
         assert not (tmp_path / "lan_sync_replica").exists()
