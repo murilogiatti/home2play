@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.60.1
+
+- The guides and the README were rewritten in plainer English and brought up to date with the new window, and all the screenshots show the current screens.
+- The **Add** guide says the flow has two steps (Choose and Confirm), matching the app.
+
 ## 0.60.0
 
 - **Games** has a size slider for covers (70% to 150%), and you can drag the edge of the game panel to make it wider or narrower. **Saves** has the same for its right column and a text size slider. Both are remembered.
