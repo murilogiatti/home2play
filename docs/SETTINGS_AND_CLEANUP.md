@@ -55,7 +55,7 @@ The app also accepts `HOME2PLAY_GAMES_DIR`, `HOME2PLAY_LIBRARY_DIR`, `HOME2PLAY_
 1. Click **Check now** to find candidates across the groups below. The headline size updates with how much space can be freed safely. The scan does not copy or delete saves; use the explicit backup action if a prefix needs review.
 2. Use **All** or a group filter to narrow the review list. The largest items are shown first. Click a column header to change the sort.
 3. Select a row to use **Open folder** or **Back up saves (.zip)** below the table. **Open folder** opens the containing folder for file entries. The backup button is available when the selected prefix is flagged as containing saves. It creates a ZIP and shows where it was saved.
-4. Use **Clean now** to review the size and remove the checked items in the current filter eligible for automatic cleanup. Use **Delete Selected** to review and remove the items you checked. Both **Check now** and cleanup deletion show progress and can be canceled. Destructive confirmations default to *No*, so `Enter` and `Esc` never delete anything. **Select All in Filter** and **Deselect All in Filter** change only the checks for selectable items in the current view.
+4. Use **Clean now** to review the size and remove the checked items in the current filter eligible for automatic cleanup. Use **Delete Selected** to review and remove the items you checked. **Check now** and cleanup deletion both show progress and can be canceled. Destructive confirmations default to *No*, so `Enter` and `Esc` never delete anything. **Select All in Filter** and **Deselect All in Filter** change only the checks for selectable items in the current view.
 
 | Filter | What it finds |
 |---|---|

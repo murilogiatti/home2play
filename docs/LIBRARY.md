@@ -6,7 +6,7 @@ home2play opens on the **Games** tab. It lists three kinds of games:
 - your existing non-Steam shortcuts in Steam
 - games it found in other launchers (Heroic, Lutris, Bottles, Hydra or UMU), shown as `External`
 
-The basic flow is simple: select a game, then use the game panel on the right.
+Select a game, then use the game panel on the right.
 
 ## 1. List view and Covers view
 
@@ -14,7 +14,7 @@ The **List** and **Covers** buttons at the top right switch between the two view
 
 ![home2play Games list view](screenshots/library_list.png)
 
-List view is a clean 4-column sortable table (Name, Source, Proton / Runner and Size) designed to fit on a small `1280x800` screen, such as a SteamOS handheld, without sideways scrolling. Selecting a game shows its details (playtime, graphics API, engine and executable path) in the game panel on the right (all of which are still searchable with `Ctrl+F`):
+List view is a sortable table with four columns (Name, Source, Proton / Runner and Size). It fits a small `1280x800` screen, such as a SteamOS handheld, without sideways scrolling. Selecting a game shows its details (playtime, graphics API, engine and executable path) in the game panel on the right (all of which are still searchable with `Ctrl+F`):
 
 | Column | Shows |
 |---|---|
@@ -45,7 +45,7 @@ Can't find a game you just copied to a new folder? Add that folder in **Add → 
 
 ## 3. Actions for the selected game
 
-The primary actions for the selected game are in the game panel on the right: **Play** / **Stop**, **Configure**, **Saves**, and **More ▾** for the remaining actions. There are no hidden right-click menus.
+The primary actions for the selected game are in the game panel on the right: **Play** / **Stop**, **Configure**, **Saves**, and **More ▾** for the remaining actions. There are no right-click menus.
 
 | Action | What it does |
 |---|---|
