@@ -1,6 +1,6 @@
 # Settings, components and cleanup
 
-**Settings** is a single scrolling page with **Appearance and language**, **Updates** and **Components**, **Free up space**, **Backup and diagnostics**, and **Remove home2play data**.
+**Settings** is a single scrolling page with no tabs or sections to open. From top to bottom it has **Appearance and language**, **Updates** and **Components**, **Free up space**, **Backup and diagnostics**, and **Remove home2play data**.
 
 ![home2play Settings tab](screenshots/settings.png)
 
@@ -84,4 +84,4 @@ At the bottom of **Settings**, under **Remove home2play data**, click **Remove h
 
 For NTSync activation through home2play, the undo command removes the boot configuration and the udev rule. The module stays loaded until you reboot.
 
-This leaves your games, prefixes and saves on disk. Removing app data also removes the compatibility link from `~/Games/saves` to `~/home2play/saves`, when present. When the dialog finishes, you can delete the AppImage yourself.
+This leaves your games, prefixes and saves on disk. The dialog first lists what **Will be removed** and what **Will be kept**; **Cancel** is the default button. When the dialog finishes, you can delete the AppImage yourself.

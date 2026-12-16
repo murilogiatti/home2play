@@ -21,7 +21,7 @@ For a managed game, pick another detected `.exe` from **Executable**. home2play 
 
 Choose **Default** or pin an installed Proton build. In Steam mode, Default uses Steam's Proton. In Standalone mode, Default follows the newest UMU-Proton. If an update causes trouble, click **Use previous version** under the prefix details when a previous build is available.
 
-There is no GPU setting. On a laptop with integrated and dedicated graphics, DirectX games run on the dedicated card on their own: DXVK and VKD3D-Proton pick it. Since 0.48.1, the old PRIME offload variables are removed from existing games the next time their launcher is updated.
+There is no GPU setting. On a laptop with integrated and dedicated graphics, DirectX games run on the dedicated card on their own: DXVK and VKD3D-Proton pick it.
 
 ## OptiScaler and launch options
 

@@ -27,9 +27,9 @@ Expand **Automatic copies** at the bottom of **Saves** to configure automatic ba
 
 Each file can be up to 512 MiB. A backup can contain up to 20,000 files totaling at most 2 GiB before compression. If a save exceeds a limit, home2play shows the size and the limit before it starts compressing.
 
-home2play skips files in `$HOME` outside the Wine prefix when backing up or restoring saves. If an older backup contains only `$HOME` files, you’ll see a message and nothing will be restored.
+home2play skips files in `$HOME` outside the Wine prefix when backing up or restoring saves. If a backup contains only `$HOME` files, you’ll see a message and nothing will be restored.
 
-Saves in the game’s installation folder are excluded from backups and sync. If a received backup contains files from that folder (`game/` entries), home2play rejects the entire backup. It ignores Wine registry exports in older backups.
+Saves in the game’s installation folder are excluded from backups and sync. If a received backup contains files from that folder (`game/` entries), home2play rejects the entire backup. It ignores Wine registry exports inside backups.
 
 If Steam is running when you restore Steam Cloud saves, home2play offers to close Steam and reopen it afterward.
 
