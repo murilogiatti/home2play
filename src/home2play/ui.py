@@ -98,7 +98,7 @@ from .ui_flow_install import InstallFlow
 from .ui_flow_library import LibraryFlow
 from .ui_flow_saves import SavesFlow
 from .ui_flow_settings import SettingsFlow
-from .ui_kit import SideSplitter
+from .ui_kit import FitScrollArea, ScaleWithViewport, SideSplitter, make_elastic
 from .ui_maintenance import _update_maint_summary, build_remove_data_card, refresh_maintenance_health
 from .ui_pages import build_appearance_card, build_backup_diagnostics_card
 from .ui_runtimes import apply_runtimes_mode, build_runtimes_page
@@ -399,6 +399,8 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         self._smoke = smoke
         self._mount_search_roots: list[Path] | None = [] if smoke else None
         self.settings = open_settings(QSettings)
+        for dead in ("library/zoom", "saves/zoom"):  # the zoom sliders are gone (0.60.4): drop what they stored
+            self.settings.remove(dead)
         self._first_run = not self.settings.allKeys()  # before anything is saved
         _install_qt_translator(app, set_language(str(self.settings.value("language", "auto"))))
         self.paths: SteamPaths | None = None
@@ -772,10 +774,11 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         right_layout.setSpacing(12)
 
         def _wrap_scroll(w: QWidget) -> QScrollArea:
-            sa = QScrollArea()
+            sa = FitScrollArea()
             sa.setWidgetResizable(True)
             sa.setFrameShape(QFrame.Shape.NoFrame)
             sa.setWidget(w)
+            make_elastic(w)
             return sa
 
         # Library, Install, Saves and Settings. The QTabBar is the hidden model; the sidebar shows it.
@@ -796,13 +799,22 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         self.message_bar = MessageBar()  # inline news that needs no answer (instead of a modal box)
         right_layout.addWidget(self.message_bar)
         self.stack = QStackedWidget()
-        self.stack.addWidget(_wrap_scroll(self._build_extract_page()))  # PAGE_INSTALL
+        install_area = _wrap_scroll(self._build_extract_page())
+        self.stack.addWidget(install_area)  # PAGE_INSTALL
+        # The artwork preview and the found-games table give up height on a short window.
+        install_area._scale = ScaleWithViewport(  # type: ignore[attr-defined]
+            install_area, [(self.preview_label, 0.28, 110, 210), (self.games_list, 0.14, 70, 120)]
+        )
         library_area = _wrap_scroll(self._build_library_page())
         self.stack.addWidget(library_area)  # PAGE_LIBRARY
         from .ui_pages import fit_card_to_viewport
 
         fit_card_to_viewport(library_area, self.library_card)
-        self.stack.addWidget(_wrap_scroll(self._build_saves_page()))  # PAGE_SAVES
+        saves_area = _wrap_scroll(self._build_saves_page())
+        self.stack.addWidget(saves_area)  # PAGE_SAVES
+        saves_area._scale = ScaleWithViewport(  # type: ignore[attr-defined]
+            saves_area, [(self.saves_list, 0.42, 110, 330)]
+        )
         # Settings: Free up space, Appearance, Updates & Components, Backup & diagnostics, Remove data.
         maint_section = self._build_maintenance_page()
         appearance_section = build_appearance_card(self)

@@ -3,18 +3,162 @@ section, a stepper and rounded covers. Styling lives in theme.py (object names),
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, QSettings, Qt
-from PySide6.QtGui import QPainter, QPainterPath, QPixmap, QShowEvent
+from PySide6.QtCore import QEvent, QObject, QRectF, QSettings, QSize, Qt
+from PySide6.QtGui import QPainter, QPainterPath, QPixmap, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QScrollArea,
     QSplitter,
+    QStackedLayout,
+    QTableWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
+
+
+class _CurrentPageLayout(QStackedLayout):
+    """QStackedLayout takes the largest size hint and height-for-width of ALL pages, hidden ones too."""
+
+    def _page(self) -> QWidget | None:
+        return self.currentWidget()
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        page = self._page()
+        return page.sizeHint() if page is not None else QSize(0, 0)
+
+    def minimumSize(self) -> QSize:
+        page = self._page()
+        return page.minimumSizeHint() if page is not None else QSize(0, 0)
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802
+        page = self._page()
+        if page is None:
+            return False
+        lay = page.layout()
+        return lay.hasHeightForWidth() if lay is not None else page.sizePolicy().hasHeightForWidth()
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802
+        page = self._page()
+        if page is None:
+            return -1
+        lay = page.layout()
+        return lay.totalHeightForWidth(width) if lay is not None else page.heightForWidth(width)
+
+
+class CurrentPageStack(QWidget):
+    """Pages shown one at a time; the stack is only as big as the page on show.
+
+    QStackedWidget reports the largest hint of all its pages, so a short page inherits the height of
+    a tall one and its scroll area gets a bar over empty space.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._pages = _CurrentPageLayout(self)
+
+    def addWidget(self, widget: QWidget) -> int:  # noqa: N802
+        return self._pages.addWidget(widget)
+
+    def currentIndex(self) -> int:  # noqa: N802
+        return self._pages.currentIndex()
+
+    def setCurrentIndex(self, index: int) -> None:  # noqa: N802
+        self._pages.setCurrentIndex(index)
+        self._pages.invalidate()
+        self.updateGeometry()
+
+
+def make_elastic(root: QWidget) -> None:
+    """Let every combo box under `root` shrink with its window.
+
+    A combo sized to its longest entry (the Qt default) refuses to be narrower than a full path or a
+    long game name, which pushes the whole page wider than the screen and brings a horizontal bar.
+    """
+    for combo in root.findChildren(QComboBox):
+        if combo.sizeAdjustPolicy() in (
+            QComboBox.SizeAdjustPolicy.AdjustToContents,
+            QComboBox.SizeAdjustPolicy.AdjustToContentsOnFirstShow,
+        ):
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(12)
+
+
+class FitScrollArea(QScrollArea):
+    """A scroll area whose page shrinks to the visible height whenever its minimum fits.
+
+    With height-for-width layouts (wrapping buttons, labels) QScrollArea sizes the page by its
+    preferred height, so it shows a bar for a few pixels the page could do without.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._fitting = False
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
+        handled = super().eventFilter(obj, event)
+        if obj is self.widget() and event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest):
+            self._fit()
+        return handled
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self) -> None:
+        page = self.widget()
+        if page is None or self._fitting:
+            return
+        visible = self.viewport().height()
+        # Cap the page at the visible height while its minimum fits; QScrollArea honours the maximum.
+        cap = visible if page.minimumSizeHint().height() <= visible else 16_777_215
+        if page.maximumHeight() != cap:
+            self._fitting = True
+            try:
+                page.setMaximumHeight(cap)
+            finally:
+                self._fitting = False
+
+
+class ShortTable(QTableWidget):
+    """A table that asks for little height and takes the spare room through its stretch factor.
+
+    The default hint is about 190 px even for one row, which pushes the page into a scroll bar on a
+    short screen while the table sits half empty.
+    """
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        hint = super().sizeHint()
+        return QSize(hint.width(), min(hint.height(), self.minimumHeight() + 30))
+
+
+class ScaleWithViewport(QObject):
+    """Give widgets a minimum height that follows the visible height of a scroll area.
+
+    Each rule is (widget, fraction of the viewport height, lowest, highest). On a tall screen the
+    widget keeps its full size; on a short one (a Steam Deck at 150 % scale is about 530 px tall)
+    it shrinks in proportion, so the page fits instead of growing a scroll bar.
+    """
+
+    def __init__(self, area: QScrollArea, rules: list[tuple[QWidget, float, int, int]]) -> None:
+        super().__init__(area)
+        self._area = area
+        self._rules = rules
+        area.viewport().installEventFilter(self)
+
+    def refit(self) -> None:
+        height = self._area.viewport().height()
+        for widget, fraction, low, high in self._rules:
+            widget.setMinimumHeight(max(low, min(high, round(height * fraction))))
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Resize:
+            self.refit()
+        return False
 
 
 def label(text: str = "", name: str = "", *, wrap: bool = False) -> QLabel:
@@ -204,7 +348,8 @@ class SideSplitter(QSplitter):
         if self.count() == 2 and self.orientation() == Qt.Orientation.Horizontal:
             total = self.width()
             if total > 0:
-                self.setSizes([max(1, total - self._width - self.handleWidth()), self._width])
+                side = min(self._width, max(self._min, int(total * 0.42)))  # never more than ~40 % of a narrow window
+                self.setSizes([max(1, total - side - self.handleWidth()), side])
 
     def _remember(self, _pos: int, _index: int) -> None:
         if self.count() == 2 and self.orientation() == Qt.Orientation.Horizontal:

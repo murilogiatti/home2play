@@ -50,6 +50,7 @@ from .i18n import tr
 from .launch_presets import parse_presets
 from .steam_paths import is_gamescope_session
 from .steam_vdf import _strip_vdf_quotes
+from .ui_kit import make_elastic
 
 # Install tab: the three-card start screen, then one of two steps (the third card opens the adopt wizard).
 STAGE_CHOICE = "choice"
@@ -273,6 +274,7 @@ def clamp_dialog_size(
         max_w = max(320, int(avail.width() * 0.96))
         max_h = max(240, int(avail.height() * 0.92))
         dialog.setMaximumSize(max_w, max_h)
+        make_elastic(dialog)
         dialog.resize(min(width, max_w), min(height, max_h))
     else:
         dialog.resize(width, height)

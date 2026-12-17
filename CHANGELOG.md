@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.60.6
+
+- **Add** no longer shows a scroll bar over empty space: the first step (the three cards) fits the window, and the page is no longer as tall as the longest step. On a Steam Deck at any screen scale, no horizontal bar appears either: long lists of folders and the row of buttons now shrink or wrap with the window.
+- The game table, the artwork preview and the **Saves** table take their height from the window, so **Games** and **Saves** fit a 1280x720 window without a bar for the page.
+- The side column keeps to about 40% of a narrow window, and the leftover zoom settings from before 0.60.4 are cleared.
+
 ## 0.60.5
 
 - Fixes the release build of 0.60.4, which failed a code check and was never published; this version carries the same changes.

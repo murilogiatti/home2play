@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QProgressDialog,
     QPushButton,
-    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -94,7 +93,7 @@ from .vdf_queue import BatchApplyResult, QueuedVdfEdit, VdfEditQueue
 
 if TYPE_CHECKING:
     from .ui import MainWindow
-    from .ui_kit import Collapsible
+    from .ui_kit import Collapsible, CurrentPageStack
 
 
 class InstallFlow:
@@ -147,7 +146,7 @@ class InstallFlow:
         install_choice_page: QWidget
         _install_mismatch_path: str
         _install_mismatch_target: str
-        install_stack: QStackedWidget
+        install_stack: CurrentPageStack
         btn_choice_installer: QPushButton
         btn_choice_folder: QPushButton
         btn_install_back: QPushButton

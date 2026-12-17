@@ -33,7 +33,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -123,7 +122,7 @@ def build_extract_page(win: MainWindow) -> QWidget:
     win._extract_src_dirty = False
     win._install_mismatch_path = ""
     win._install_mismatch_target = ""
-    win.install_stack = QStackedWidget()
+    win.install_stack = ui_kit.CurrentPageStack()
 
     # Start screen: what do you have? Dropping a file or folder here opens the right step.
     choice = DropZoneFrame()
@@ -311,10 +310,14 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.btn_pick_folder.clicked.connect(win._pick_game_folder)
     scan_row.addWidget(lbl_det)
     scan_row.addWidget(win.lbl_scan_folders_count)
-    scan_row.addStretch()
-    scan_row.addWidget(win.btn_scan_folders)
-    scan_row.addWidget(win.btn_pick_folder)
-    scan_row.addWidget(btn_browse_exe)
+    # The three buttons wrap onto a second line on a narrow window instead of widening the page.
+    scan_buttons = QWidget()
+    scan_buttons_lay = FlowLayout(scan_buttons, spacing=8)
+    scan_buttons_lay.addWidget(win.btn_scan_folders)
+    scan_buttons_lay.addWidget(win.btn_pick_folder)
+    scan_buttons_lay.addWidget(btn_browse_exe)
+    scan_buttons.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+    scan_row.addWidget(scan_buttons, 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
     # The folder step's list (header, table, decisions) sits in one box so the installer step can hide it.
     win.install_list_box = QWidget()
     list_box_lay = QVBoxLayout(win.install_list_box)
@@ -322,7 +325,7 @@ def build_add_page(win: MainWindow) -> QWidget:
     list_box_lay.setSpacing(10)
     list_box_lay.addLayout(scan_row)
 
-    win.games_list = QTableWidget(1, 3)
+    win.games_list = ui_kit.ShortTable(1, 3)
     win.games_list.setAccessibleName(tr("install.detected_title"))
     win.games_list.setAccessibleDescription(tr("install.detected_desc"))
     win.games_list.setHorizontalHeaderLabels(
@@ -381,7 +384,7 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.preview_label.setObjectName("PreviewBox")
     win.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
     win.preview_label.setWordWrap(True)
-    win.preview_label.setMinimumSize(150, 210)
+    win.preview_label.setMinimumWidth(110)
     win.preview_label.setMaximumSize(180, 250)
     preview_lay.addWidget(win.preview_label)
     preview_lay.addStretch()
