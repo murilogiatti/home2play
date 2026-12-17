@@ -6,12 +6,14 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, QObject, QRectF, QSettings, QSize, Qt
 from PySide6.QtGui import QPainter, QPainterPath, QPixmap, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
     QStackedLayout,
     QTableWidget,
@@ -86,6 +88,64 @@ def make_elastic(root: QWidget) -> None:
         ):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(12)
+
+
+class WrapCheckBox(QCheckBox):
+    """A check box whose text wraps onto more lines instead of forcing the page wider.
+
+    QCheckBox never wraps: a long sentence (common in Portuguese) sets the minimum width of the
+    whole page, which then needs a horizontal scroll bar.
+    """
+
+    _GAP = 8
+
+    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._text = QLabel(self)
+        self._text.setWordWrap(True)
+        self._text.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        policy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        policy.setHeightForWidth(True)  # Minimum (the default) would make the full sentence the least width
+        self.setSizePolicy(policy)
+        self.setText(text)
+
+    def setText(self, text: str) -> None:  # noqa: N802
+        self._text.setText(text.replace("&", "&&"))  # shown as typed: no mnemonic
+        self.setAccessibleName(text.replace("&", ""))
+        self.updateGeometry()
+        self._place()
+
+    def text(self) -> str:
+        return self._text.text()
+
+    def _indicator(self) -> QSize:
+        base = QCheckBox.sizeHint(self)  # no text of its own: just the box and its padding
+        return QSize(base.width() + self._GAP, base.height())
+
+    def _place(self) -> None:
+        left = self._indicator().width()
+        self._text.setGeometry(left, 0, max(1, self.width() - left), self.height())
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._place()
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802
+        return True
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802
+        box = self._indicator()
+        return max(box.height(), self._text.heightForWidth(max(1, width - box.width())))
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        box = self._indicator()
+        width = box.width() + self._text.sizeHint().width()
+        return QSize(width, self.heightForWidth(width))
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        box = self._indicator()
+        width = box.width() + min(self._text.minimumSizeHint().width(), 160)
+        return QSize(width, self.heightForWidth(width))
 
 
 class FitScrollArea(QScrollArea):

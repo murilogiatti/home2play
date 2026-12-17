@@ -66,3 +66,25 @@ def test_games_and_saves_pages_fit_without_a_page_bar(page: int, size: tuple[int
         for _ in range(3):
             app.processEvents()
         assert [b for b in _bars(win) if b[1] == "FitScrollArea"] == []
+
+
+@pytest.mark.parametrize("page", [ui.PAGE_INSTALL, ui.PAGE_LIBRARY, ui.PAGE_SAVES])
+def test_no_page_needs_a_horizontal_bar_in_portuguese_on_a_narrow_window(page: int) -> None:
+    from home2play import i18n
+
+    previous = i18n.get_language() if hasattr(i18n, "get_language") else "en"
+    i18n.set_language("pt_BR")
+    try:
+        with _window() as (app, win, _root):
+            win.resize(840, 560)
+            win.show()
+            win._show_page(page)
+            if page == ui.PAGE_INSTALL:
+                win._set_install_stage(STAGE_FOLDER)
+                win.chk_show_other_programs.setText(i18n.tr("add.show_other_programs", count=1))
+                win.chk_show_other_programs.setVisible(True)
+            for _ in range(3):
+                app.processEvents()
+            assert not [b for b in _bars(win) if b[0] == "Horizontal"]
+    finally:
+        i18n.set_language(previous)

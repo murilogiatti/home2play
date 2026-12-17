@@ -20,7 +20,6 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QButtonGroup,
-    QCheckBox,
     QComboBox,
     QFormLayout,
     QFrame,
@@ -356,12 +355,11 @@ def build_add_page(win: MainWindow) -> QWidget:
     )
     list_box_lay.addWidget(win.games_list, 1)
     # Only games are listed; other programs found (tools, installers...) stay one tick away.
-    win.chk_show_other_programs = QCheckBox()
+    win.chk_show_other_programs = ui_kit.WrapCheckBox()
     win.chk_show_other_programs.setVisible(False)
     win.chk_show_other_programs.toggled.connect(lambda _on: win._show_detected_games())
     decisions_row = QHBoxLayout()
-    decisions_row.addWidget(win.chk_show_other_programs)
-    decisions_row.addStretch()
+    decisions_row.addWidget(win.chk_show_other_programs, 1)  # takes the spare width, wraps only when short
     win.btn_scan_classify = QPushButton(tr("scan_folders.not_game"))
     win.btn_scan_classify.setEnabled(False)
     win.btn_scan_classify.clicked.connect(lambda: win._decide_selected_game())
@@ -501,7 +499,7 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.add_library_combo.currentIndexChanged.connect(win._remember_library_choice)
     run_form.addRow(tr("add.library"), win.add_library_combo)
 
-    win.chk_keep_in_place = QCheckBox(tr("add.keep_in_place"))
+    win.chk_keep_in_place = ui_kit.WrapCheckBox(tr("add.keep_in_place"))
     win.chk_keep_in_place.setChecked(False)
     win.chk_keep_in_place.setAccessibleName(tr("add.keep_in_place"))
     win.chk_keep_in_place.setAccessibleDescription(tr("add.keep_in_place_desc"))
@@ -571,7 +569,7 @@ def build_add_page(win: MainWindow) -> QWidget:
     targets_col.addWidget(win.lbl_shortcuts_note)
     more_form.addRow(tr("add.shortcuts_label"), targets_box)
 
-    win.chk_restart = QCheckBox(tr("add.reopen_steam"))
+    win.chk_restart = ui_kit.WrapCheckBox(tr("add.reopen_steam"))
     win.chk_restart.setChecked(True)
     win.chk_restart.setToolTip(tr("add.reopen_steam_tooltip"))
     win.chk_restart.setAccessibleName(tr("add.reopen_steam"))
@@ -816,8 +814,7 @@ def build_library_page(win: MainWindow) -> QWidget:
     win._library_source_filter = "all"
     win._lib_filter_group = QButtonGroup(win)
     win._lib_filter_group.setExclusive(True)
-    source_row = QHBoxLayout()
-    source_row.setSpacing(6)
+    source_row = FlowLayout(spacing=6)  # the filter pills wrap on a narrow window
     for key, label in (
         ("all", tr("maint.filter_all")),
         ("steam", "Steam"),
@@ -837,7 +834,6 @@ def build_library_page(win: MainWindow) -> QWidget:
         )
         win._lib_filter_group.addButton(pill)
         source_row.addWidget(pill)
-    source_row.addStretch()
     lib_layout.addLayout(source_row)
 
     filter_row = QHBoxLayout()

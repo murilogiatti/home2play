@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.60.7
+
+- In Portuguese (and any language with long texts), **Add**, **Games** and **Saves** no longer get a horizontal scroll bar on a narrow window: the "show other programs" and "show orphans" check boxes wrap onto more lines, and the filter pills and the Saves buttons move to a second row when the window is short of width.
+
 ## 0.60.6
 
 - **Add** no longer shows a scroll bar over empty space: the first step (the three cards) fits the window, and the page is no longer as tall as the longest step. On a Steam Deck at any screen scale, no horizontal bar appears either: long lists of folders and the row of buttons now shrink or wrap with the window.

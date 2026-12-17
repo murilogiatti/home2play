@@ -78,6 +78,7 @@ from ..standalone import StandaloneGame, game_log_dir
 from ..steam_paths import SteamPaths, invalidate_process_cache, is_steam_running
 from ..steam_vdf import shutdown_steam
 from ..ui_cards import (
+    FlowLayout,
     PlainMessageBox,
     _dialog_parent,
     _format_worker_error,
@@ -92,7 +93,7 @@ from ..ui_cards import (
     section_card,
     show_text_dialog,
 )
-from ..ui_kit import Banner, Collapsible, SideSplitter, link_button
+from ..ui_kit import Banner, Collapsible, SideSplitter, WrapCheckBox, link_button
 from ..ui_kit import label as kit_label
 from ..ui_workers import SteamOpWorker
 from ..ui_workers_library import close_steam_for_edit
@@ -444,7 +445,7 @@ def build_saves_page(win: MainWindow) -> QWidget:
     win.btn_saves_details.setChecked(False)
     top.addWidget(win.btn_saves_details)
 
-    win.chk_saves_orphans = QCheckBox(tr("saves.show_orphans", count=0))
+    win.chk_saves_orphans = WrapCheckBox(tr("saves.show_orphans", count=0))
     win.chk_saves_orphans.setChecked(_setting_bool(win.settings, SHOW_ORPHANS_KEY, False))
 
     def _toggle_orphans(on: bool) -> None:
@@ -499,7 +500,7 @@ def build_saves_page(win: MainWindow) -> QWidget:
     win.lbl_saves_empty.setWordWrap(True)
     card_layout.addWidget(win.lbl_saves_empty)
 
-    row_actions = QHBoxLayout()
+    row_actions = FlowLayout(spacing=8)  # wraps on a narrow window instead of widening the page
     win.btn_save_snapshot_now = QPushButton(tr("saves.btn_snapshot_now"))
     win.btn_save_snapshot_now.setObjectName("primaryBtn")
     win.btn_save_snapshot_now.clicked.connect(lambda: _snapshot_now(win))
@@ -530,7 +531,6 @@ def build_saves_page(win: MainWindow) -> QWidget:
         win.btn_games_more,
     ):
         row_actions.addWidget(b)
-    row_actions.addStretch()
     card_layout.addLayout(row_actions)
     win.saves_splitter.add_main(card)
 
