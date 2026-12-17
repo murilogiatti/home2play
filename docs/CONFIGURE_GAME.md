@@ -8,7 +8,7 @@ Click **Apply** to save Proton and launch option changes. The executable picker,
 
 ## Switch mode or change the executable
 
-The dialog opens with the game's cover, name and folder, then a **How it runs** card with **Runs with**, **Executable**, Proton and the shortcuts. Compatibility fixes, Advanced options, the final launch line, and the Wine prefix and tools sit in collapsed sections you can open when needed. In **How it runs**, the first row shows the game's mode. For a game managed by home2play, it also shows the mode switch when available. The second row shows which file starts the game.
+The dialog opens with the game's cover, name and folder, then a **How it runs** card with **Runs with**, **Executable**, Proton and the shortcuts. Compatibility fixes, Advanced options, the final launch line, and the Wine prefix and tools follow in their own sections, all open. In **How it runs**, the first row shows the game's mode. For a game managed by home2play, it also shows the mode switch when available. The second row shows which file starts the game.
 
 - **Run with Steam…** removes the Standalone menu and desktop launchers, links `compatdata/<appid>` to the existing prefix and adds the Steam shortcut.
 - **Run in Standalone mode…** removes the Steam shortcut and creates the menu or desktop launchers you choose. home2play keeps the `compatdata` link if another Steam account still uses it.

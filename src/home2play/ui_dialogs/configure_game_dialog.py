@@ -95,7 +95,7 @@ from ..ui_cards import (
     note_label,
     section_card,
 )
-from ..ui_kit import Collapsible, chip, link_button, rounded
+from ..ui_kit import Collapsible, WrapCheckBox, chip, link_button, rounded
 from ..ui_kit import label as kit_label
 from ..ui_library_grid import _initials_tile, cover_path
 from ..ui_workers import SteamOpWorker
@@ -360,7 +360,7 @@ def _launcher_checkboxes(win: MainWindow, dlg: QDialog, game: StandaloneGame, st
         ("desktop", tr("configure.chk_desktop_launcher")),
         ("menu", tr("configure.chk_menu_launcher")),
     ):
-        chk = QCheckBox(label)
+        chk = WrapCheckBox(label)
         chk.setChecked(bool(found.get(where)))
         if steam_mode and not chk.isChecked():
             chk.setEnabled(False)
@@ -753,7 +753,7 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     saves_form.addRow(tr("configure.lbl_snapshots"), snap_row)
     saves_lay.addLayout(saves_form)
     saves_lay.addWidget(note_label(tr("configure.snap_hint")))
-    chk_sync_excluded = QCheckBox(tr("configure.sync_excluded"))
+    chk_sync_excluded = WrapCheckBox(tr("configure.sync_excluded"))
     chk_sync_excluded.setObjectName("gameSyncExcluded")
     chk_sync_excluded.setChecked(original_save_policy.sync_excluded)
     saves_lay.addWidget(chk_sync_excluded)

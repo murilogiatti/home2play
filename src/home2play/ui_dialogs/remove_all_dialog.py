@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFrame,
@@ -17,7 +16,7 @@ from PySide6.QtWidgets import (
 from .. import remove_all as ra
 from ..i18n import tr
 from ..ui_cards import clamp_dialog_size
-from ..ui_kit import chip, label
+from ..ui_kit import WrapCheckBox, chip, label
 
 
 def _part_label(part: ra.RemovalPart) -> str:
@@ -76,9 +75,9 @@ class RemoveAllDialog(QDialog):
         body = QWidget()
         body_lay = QVBoxLayout(body)
         body_lay.setContentsMargins(0, 0, 0, 0)
-        self._boxes: list[tuple[QCheckBox, ra.RemovalPart]] = []
+        self._boxes: list[tuple[WrapCheckBox, ra.RemovalPart]] = []
         for part in parts:
-            box = QCheckBox(_part_label(part))
+            box = WrapCheckBox(_part_label(part))
             box.setChecked(part.default_on)
             if part.paths:
                 box.setToolTip("\n".join(str(p) for p in part.paths))

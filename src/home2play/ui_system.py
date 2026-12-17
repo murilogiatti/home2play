@@ -8,10 +8,16 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QFileDialog,
+    QFormLayout,
+    QFrame,
     QInputDialog,
     QLineEdit,
     QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
 )
 
 from . import __app_name__
@@ -20,10 +26,10 @@ from .i18n import tr
 from .ui_cards import (
     PlainMessageBox,
     _dialog_parent,
-    ask_yes_no,
 )
 
 if TYPE_CHECKING:
+    from .settings_transfer import ImportPreview
     from .ui import MainWindow
 
 
@@ -208,6 +214,68 @@ def export_settings_file(win: MainWindow) -> None:
     win.notify(tr("transfer.exported", path=path), "success")
 
 
+def confirm_import(parent: QWidget | None, info: ImportPreview) -> bool:
+    """What an import would do, as facts and warning strips instead of one wall of text."""
+    from .ui_cards import clamp_dialog_size
+    from .ui_kit import label as kit_label
+
+    dlg = QDialog(parent)
+    dlg.setWindowTitle(tr("transfer.import_title"))
+    clamp_dialog_size(dlg, 600, 420, parent)
+    lay = QVBoxLayout(dlg)
+    lay.setSpacing(10)
+    lay.addWidget(kit_label(tr("transfer.preview_title"), "H2", wrap=True))
+    made = tr("transfer.preview_made", version=info.app_version, date=info.created_at)
+    lay.addWidget(kit_label(made, "MutedText", wrap=True))
+    facts = QFormLayout()
+    facts.setHorizontalSpacing(16)
+    for name, value in (
+        (tr("transfer.fact_settings"), str(info.settings_keys)),
+        (tr("transfer.fact_libraries"), str(len(info.libraries))),
+        (tr("transfer.fact_covers"), str(info.covers)),
+        (tr("transfer.fact_presets"), tr("transfer.yes") if info.has_presets else tr("transfer.no")),
+    ):
+        facts.addRow(kit_label(name, "MutedText"), kit_label(value))
+    lay.addLayout(facts)
+
+    def strip(text: str, items: list[str] | None = None, *, warn: bool = False) -> None:
+        box = QFrame()
+        box.setObjectName("BannerWarn" if warn else "BannerOk")
+        inner = QVBoxLayout(box)
+        inner.setContentsMargins(14, 10, 14, 10)
+        inner.setSpacing(4)
+        inner.addWidget(kit_label(text, "Sub", wrap=True))
+        for item in items or []:
+            inner.addWidget(kit_label(f"• {item}", "", wrap=True))
+        lay.addWidget(box)
+
+    if info.home_changed:
+        strip(tr("transfer.warn_home", old=info.source_home, new=Path.home()))
+    if info.missing_paths:
+        strip(tr("transfer.warn_missing"), list(info.missing_paths[:15]))
+    if info.launch_options:
+        shown = list(info.launch_options)
+        if info.launch_more:
+            shown.append(tr("transfer.preview_more", count=info.launch_more))
+        strip(tr("transfer.warn_launch"), shown, warn=True)
+    if info.safety_off:
+        strip(tr("transfer.warn_safety", keys=", ".join(info.safety_off)), warn=True)
+    lay.addWidget(kit_label(tr("transfer.foot"), "MutedText", wrap=True))
+    lay.addStretch(1)
+    btn_import = QPushButton(tr("transfer.btn_import"))
+    btn_import.setObjectName("primaryBtn")
+    btn_cancel = QPushButton(tr("install.btn_cancel"))
+    btn_cancel.setDefault(True)  # No is the default for anything that rewrites settings
+    btn_import.clicked.connect(dlg.accept)
+    btn_cancel.clicked.connect(dlg.reject)
+    from .ui_cards import dialog_footer
+
+    lay.addLayout(dialog_footer(btn_import, btn_cancel))
+    accepted = dlg.exec() == int(QDialog.DialogCode.Accepted)
+    dlg.deleteLater()
+    return accepted
+
+
 def import_settings_file(win: MainWindow) -> None:
     """Pick a settings ZIP, show what it holds, import it and close (the settings load at start)."""
     from .settings_transfer import SettingsTransferError, import_settings, preview_import
@@ -241,23 +309,7 @@ def import_settings_file(win: MainWindow) -> None:
     except SettingsTransferError as exc:
         _fail(exc)
         return
-    text = tr(
-        "transfer.preview_head", version=info.app_version, date=info.created_at, keys=info.settings_keys,
-        libraries=len(info.libraries), covers=info.covers,
-        presets=tr("transfer.yes") if info.has_presets else tr("transfer.no"),
-    )
-    if info.home_changed:
-        text += tr("transfer.preview_home", old=info.source_home, new=Path.home())
-    if info.missing_paths:
-        text += tr("transfer.preview_missing", paths="\n".join(f"• {p}" for p in info.missing_paths[:15]))
-    if info.launch_options:
-        shown = "\n".join(f"• {o}" for o in info.launch_options)
-        if info.launch_more:
-            shown += "\n" + tr("transfer.preview_more", count=info.launch_more)
-        text += tr("transfer.preview_launch", options=shown)
-    if info.safety_off:
-        text += tr("transfer.preview_safety", keys=", ".join(info.safety_off))
-    if not ask_yes_no(_dialog_parent(win), text + tr("transfer.preview_foot"), title=tr("transfer.import_title")):
+    if not confirm_import(_dialog_parent(win), info):
         return
     if _transfer_blocked(win):  # the dialogs above are modal: an operation may have started meanwhile
         return

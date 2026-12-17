@@ -221,7 +221,8 @@ def build_extract_page(win: MainWindow) -> QWidget:
     drop_layout.addLayout(src_row)
 
 
-    btn_row = FlowLayout(spacing=8)
+    win.install_run_buttons = QWidget()  # sits in the footer, bottom right, next to Back
+    btn_row = FlowLayout(win.install_run_buttons, spacing=8)
     win.btn_extract = QPushButton(tr("install.btn_extract"))
     win.btn_extract.setObjectName("primaryBtn")
     win.btn_extract.setAccessibleName(tr("install.btn_extract"))
@@ -244,7 +245,6 @@ def build_extract_page(win: MainWindow) -> QWidget:
     win.install_run_box = QWidget()
     run_box_lay = QVBoxLayout(win.install_run_box)
     run_box_lay.setContentsMargins(0, 0, 0, 0)
-    run_box_lay.addLayout(btn_row)
 
 
     # Progress and log appear in the Source step once an extraction/setup starts.
@@ -277,6 +277,7 @@ def build_extract_page(win: MainWindow) -> QWidget:
     win.btn_install_back.clicked.connect(lambda _=False: win._set_install_stage(STAGE_CHOICE))
     footer_row.addWidget(win.btn_install_back)
     footer_row.addStretch(1)
+    footer_row.addWidget(win.install_run_buttons)
     footer_row.addWidget(win.install_actions_box)
     work_lay.addLayout(footer_row)
 
@@ -520,7 +521,7 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.steam_match_combo.setSizeAdjustPolicy(
         QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
     )
-    win.steam_match_combo.setMinimumContentsLength(24)
+    win.steam_match_combo.setMinimumContentsLength(8)
     win.steam_match_combo.currentIndexChanged.connect(win._on_steam_match_changed)
     art_row = QHBoxLayout()
     win.steam_search_input = QLineEdit()
@@ -1019,6 +1020,7 @@ def build_library_page(win: MainWindow) -> QWidget:
     win.lbl_game_cover = QLabel()
     win.lbl_game_cover.setFixedSize(112, 168)
     pv.addWidget(win.lbl_game_cover, 0, Qt.AlignmentFlag.AlignHCenter)
+    win.game_detail._shrink_cover = ui_kit.ShrinkCover(win.game_detail, win.lbl_game_cover, rest=300)  # type: ignore[attr-defined]
     win.lbl_game_name = kit_label("", "H2", wrap=True)
     pv.addWidget(win.lbl_game_name)
     chips = QHBoxLayout()
@@ -1052,10 +1054,11 @@ def build_library_page(win: MainWindow) -> QWidget:
     more_menu.addSeparator()
     more_menu.addAction(win.act_remove_game)  # destructive: last and apart
     win.btn_more_actions.setMenu(more_menu)
-    row_actions = QHBoxLayout()
-    row_actions.setSpacing(8)
-    row_actions.addWidget(win.btn_configure_game, 1)
-    row_actions.addWidget(win.btn_game_saves, 1)
+    for compact in (win.btn_configure_game, win.btn_game_saves, win.btn_more_actions):
+        compact.setStyleSheet("padding: 8px 8px;")  # three across even in a narrow panel
+    row_actions = ui_kit.UniformRowLayout(spacing=8)  # same size for all three, wraps when the panel is narrow
+    row_actions.addWidget(win.btn_configure_game)
+    row_actions.addWidget(win.btn_game_saves)
     row_actions.addWidget(win.btn_more_actions)
     pv.addLayout(row_actions)
     pv.addStretch(1)
@@ -1069,6 +1072,7 @@ def build_library_page(win: MainWindow) -> QWidget:
     win.act_bulk_optiscaler.setToolTip(tr("library.bulk_optiscaler_hint"))
     win.btn_all_games = QToolButton()
     win.btn_all_games.setObjectName("More")
+    win.btn_all_games.setStyleSheet("min-height: 20px;")  # sits among the filter pills: not as tall as an action button
     win.btn_all_games.setText(tr("library.btn_all_games"))
     win.btn_all_games.setAccessibleName(tr("library.btn_all_games"))
     win.btn_all_games.setAccessibleDescription(tr("library.btn_all_games_desc"))

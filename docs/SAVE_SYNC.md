@@ -23,7 +23,7 @@ home2play can also take a snapshot before adopting or moving a game. If your sav
 
 **Games with the same name** can have separate backup histories. For managed games, home2play uses the installation ID in the manifest when the prefix matches. For external games, it uses the title and prefix path. Moving an external prefix can start a new history, and the earlier copies stay where they are. If several installations could match an existing backup, look for it separately in **Saves**.
 
-Expand **Automatic copies** at the bottom of **Saves** to configure automatic backups. **Snapshots kept per game** defaults to 3 and accepts 1 to 50. home2play counts the newest regular snapshots in `~/home2play/saves/snapshots` for each game. Lowering the limit can remove older regular copies immediately. Ludusavi imports and safety copies made before a restore, import or sync pull are kept outside this limit.
+**Automatic copies** at the bottom of **Saves** configures automatic backups. **Snapshots kept per game** defaults to 3 and accepts 1 to 50. home2play counts the newest regular snapshots in `~/home2play/saves/snapshots` for each game. Lowering the limit can remove older regular copies immediately. Ludusavi imports and safety copies made before a restore, import or sync pull are kept outside this limit.
 
 Each file can be up to 512 MiB. A backup can contain up to 20,000 files totaling at most 2 GiB before compression. If a save exceeds a limit, home2play shows the size and the limit before it starts compressing.
 

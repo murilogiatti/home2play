@@ -13,9 +13,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QCloseEvent, QDesktopServices
+from PySide6.QtGui import QCloseEvent, QDesktopServices, QFont, QPalette
 from PySide6.QtWidgets import (
-    QCheckBox,
     QDialog,
     QFrame,
     QHBoxLayout,
@@ -25,12 +24,14 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMenu,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QToolButton,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -78,7 +79,6 @@ from ..standalone import StandaloneGame, game_log_dir
 from ..steam_paths import SteamPaths, invalidate_process_cache, is_steam_running
 from ..steam_vdf import shutdown_steam
 from ..ui_cards import (
-    FlowLayout,
     PlainMessageBox,
     _dialog_parent,
     _format_worker_error,
@@ -93,7 +93,7 @@ from ..ui_cards import (
     section_card,
     show_text_dialog,
 )
-from ..ui_kit import Banner, Collapsible, SideSplitter, WrapCheckBox, link_button
+from ..ui_kit import Banner, Collapsible, SideSplitter, UniformRowLayout, WrapCheckBox, link_button
 from ..ui_kit import label as kit_label
 from ..ui_workers import SteamOpWorker
 from ..ui_workers_library import close_steam_for_edit
@@ -426,6 +426,88 @@ class _SavesResponsiveFilter(QObject):
         return super().eventFilter(watched, event)
 
 
+_PREVIEW_FILES_SHOWN = 8
+
+
+def show_sync_preview(
+    parent: QWidget, rows: list[tuple[SyncPlanItem, SyncDryRunPreview]], action_labels: dict[str, str]
+) -> None:
+    """The dry-run of Sync Now as a tree: one line per game (what happens, files, size), its reason in
+    grey underneath and the first files below. Nothing here changes any save."""
+    dlg = QDialog(parent)
+    dlg.setWindowTitle(tr("save_sync.preview_title"))
+    from ..ui_cards import clamp_dialog_size
+
+    clamp_dialog_size(dlg, 760, 520, parent)
+    lay = QVBoxLayout(dlg)
+    lay.setSpacing(10)
+    lay.addWidget(kit_label(tr("save_sync.preview_intro"), "H2", wrap=True))
+    counts: dict[str, int] = {}
+    for _item, pv in rows:
+        label = action_labels.get(pv.action, "")
+        counts[label] = counts.get(label, 0) + 1
+    if counts:
+        lay.addWidget(kit_label("   ·   ".join(f"{k}: {v}" for k, v in counts.items()), "MutedText", wrap=True))
+    else:
+        lay.addWidget(kit_label(tr("save_sync.preview_nothing"), "MutedText", wrap=True))
+
+    tree = QTreeWidget()
+    tree.setColumnCount(4)
+    tree.setHeaderLabels([
+        tr("add.detected_name_column"), tr("save_sync.preview_col_what"),
+        tr("save_sync.preview_col_files"), tr("maint.column_size"),
+    ])
+    tree.setRootIsDecorated(True)
+    tree.setUniformRowHeights(False)
+    tree.setSelectionMode(QTreeWidget.SelectionMode.NoSelection)
+    tree.setEditTriggers(QTreeWidget.EditTrigger.NoEditTriggers)
+    head = tree.header()
+    head.setStretchLastSection(False)
+    head.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+    head.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+    for col in (2, 3):
+        head.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+    tree.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+    muted = tree.palette().color(QPalette.ColorRole.PlaceholderText)
+    right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+    bold = QFont(tree.font())
+    bold.setBold(True)
+    for item, pv in rows:
+        top = QTreeWidgetItem([
+            pv.game_name, action_labels.get(pv.action, ""), str(len(pv.files)), format_size_bytes(pv.total_bytes),
+        ])
+        top.setFont(0, bold)
+        top.setTextAlignment(2, right)
+        top.setTextAlignment(3, right)
+        tree.addTopLevelItem(top)
+        reason = item.reason if item.action == pv.action else pv.reason
+        extra = tr("save_sync.preview_registry", count=pv.registry_entries) if pv.registry_entries else ""
+        note = "  ·  ".join(t for t in (reason, extra) if t)
+        if note:
+            line = QTreeWidgetItem([note])
+            line.setForeground(0, muted)
+            top.addChild(line)
+            line.setFirstColumnSpanned(True)
+        for f in pv.files[:_PREVIEW_FILES_SHOWN]:
+            tail = "/".join(f.rel_path.replace("\\", "/").split("/")[-3:])  # the game folder and the file
+            child = QTreeWidgetItem([tail, "", "", format_size_bytes(f.size_bytes)])
+            child.setToolTip(0, f.rel_path)
+            child.setTextAlignment(3, right)
+            top.addChild(child)
+        if len(pv.files) > _PREVIEW_FILES_SHOWN:
+            more = QTreeWidgetItem([tr("save_sync.preview_more_files", extra=len(pv.files) - _PREVIEW_FILES_SHOWN)])
+            more.setForeground(0, muted)
+            top.addChild(more)
+            more.setFirstColumnSpanned(True)
+        top.setExpanded(True)
+    lay.addWidget(tree, 1)
+    btn_ok = QPushButton(tr("proton_mgr.btn_close"))
+    btn_ok.clicked.connect(dlg.accept)
+    lay.addLayout(dialog_footer(btn_ok))
+    dlg.exec()
+    dlg.deleteLater()
+
+
 def build_saves_page(win: MainWindow) -> QWidget:
     """The Saves page: protection banner, per-game table, other-devices sync, and collapsible settings."""
     page, layout = page_layout(tr("saves.page_title"), tr("saves.page_subtitle"))
@@ -500,7 +582,7 @@ def build_saves_page(win: MainWindow) -> QWidget:
     win.lbl_saves_empty.setWordWrap(True)
     card_layout.addWidget(win.lbl_saves_empty)
 
-    row_actions = FlowLayout(spacing=8)  # wraps on a narrow window instead of widening the page
+    row_actions = UniformRowLayout(spacing=8)  # equal sizes; wraps on a narrow window instead of widening the page
     win.btn_save_snapshot_now = QPushButton(tr("saves.btn_snapshot_now"))
     win.btn_save_snapshot_now.setObjectName("primaryBtn")
     win.btn_save_snapshot_now.clicked.connect(lambda: _snapshot_now(win))
@@ -530,6 +612,7 @@ def build_saves_page(win: MainWindow) -> QWidget:
         win.btn_save_open_folder,
         win.btn_games_more,
     ):
+        b.setStyleSheet("padding: 8px 8px;")  # four across when the card is wide enough
         row_actions.addWidget(b)
     card_layout.addLayout(row_actions)
     win.saves_splitter.add_main(card)
@@ -569,23 +652,25 @@ def build_saves_page(win: MainWindow) -> QWidget:
     win.btn_devices_more.setMenu(devices_menu)
 
     devices_layout.addStretch(1)
-    devices_layout.addWidget(win.btn_devices_more, 0, Qt.AlignmentFlag.AlignLeft)
+    # As wide as the buttons above it.
+    win.btn_devices_more.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    devices_layout.addWidget(win.btn_devices_more)
     win.saves_splitter.add_side(devices_card)
     layout.addWidget(win.saves_splitter, 1)
 
     page.installEventFilter(_SavesResponsiveFilter(page, win.saves_splitter))
 
     # 3. Automatic copies (collapsed by default below the table).
-    auto_collapsible = Collapsible(tr("saves.section_auto"), opened=False)
+    auto_collapsible = Collapsible(tr("saves.section_auto"))
     auto_card = QFrame()
     auto_card.setObjectName("Card")
     auto_layout = QVBoxLayout(auto_card)
     auto_layout.setContentsMargins(16, 14, 16, 14)
     auto_layout.setSpacing(8)
-    chk_auto = QCheckBox(tr("save_sync.auto_snapshot"))
+    chk_auto = WrapCheckBox(tr("save_sync.auto_snapshot"))
     chk_auto.setChecked(_setting_bool(win.settings, AUTO_SNAPSHOT_KEY, True))
     chk_auto.toggled.connect(lambda on: win.settings.setValue(AUTO_SNAPSHOT_KEY, bool(on)))
-    chk_play = QCheckBox(tr("saves.after_play"))
+    chk_play = WrapCheckBox(tr("saves.after_play"))
     chk_play.setChecked(_setting_bool(win.settings, AFTER_PLAY_KEY, True))
     chk_play.toggled.connect(lambda on: win.settings.setValue(AFTER_PLAY_KEY, bool(on)))
     auto_layout.addWidget(chk_auto)
@@ -2115,38 +2200,7 @@ def open_save_sync_dialog(
                 return
             btn_preview.setEnabled(True)
             lbl_status.setText(plan_summary)
-            lines: list[str] = []
-            for item, pv in zip(targets, previews, strict=True):
-                lines.append(
-                    tr(
-                        "save_sync.preview_header",
-                        action=action_labels.get(pv.action, ""),
-                        name=pv.game_name,
-                        count=len(pv.files),
-                        size=format_size_bytes(pv.total_bytes),
-                        reg=pv.registry_entries,
-                    )
-                )
-                lines.append(f"  {item.reason if item.action == pv.action else pv.reason}")
-                for f in pv.files[:200]:
-                    lines.append(f"  {f.rel_path} ({format_size_bytes(f.size_bytes)})")
-                if len(pv.files) > 200:
-                    lines.append(tr("save_sync.preview_truncated", extra=len(pv.files) - 200))
-                lines.append("")
-
-            pv_dlg = QDialog(dlg)
-            pv_dlg.setWindowTitle(tr("save_sync.preview_title"))
-            clamp_dialog_size(pv_dlg, 640, 460, dlg)
-            pv_lay = QVBoxLayout(pv_dlg)
-            txt = QPlainTextEdit()
-            txt.setReadOnly(True)
-            txt.setPlainText("\n".join(lines).strip())
-            pv_lay.addWidget(txt, 1)
-            btn_ok = QPushButton(tr("proton_mgr.btn_close"))
-            btn_ok.clicked.connect(pv_dlg.accept)
-            pv_lay.addWidget(btn_ok)
-            pv_dlg.exec()
-            pv_dlg.deleteLater()
+            show_sync_preview(dlg, list(zip(targets, previews, strict=True)), action_labels)
 
         def _on_prev_err(err: str) -> None:
             if not dlg_alive["open"] or win._closing_pending or syncing["active"] or req_id != plan_req["id"]:

@@ -40,7 +40,7 @@ You can also drag an installer, a folder or an archive onto **Add**. Use **← B
 
 Check the game name and the suggested `.exe`. If home2play picked the installer, click **Pick an executable…** and choose the file that starts the game.
 
-Choose how to run the game (**Change** switches between Steam and Standalone) and where to store it. The internal library is the **home2play** folder inside **Home** (`~/home2play`). You can also choose a connected microSD card or USB drive. Expand **More options** if you want to adjust artwork matching, shortcuts or Steam reopening. Click **Add to library**.
+Choose how to run the game (**Change** switches between Steam and Standalone) and where to store it. The internal library is the **home2play** folder inside **Home** (`~/home2play`). You can also choose a connected microSD card or USB drive. Under **More options** you can adjust artwork matching, shortcuts or Steam reopening. Click **Add to library**.
 
 If home2play finds a matching backup, it may offer to restore it. Leave **No** selected if you’re unsure.
 
@@ -93,7 +93,7 @@ Installs new games and adopts existing ones, as described above.
 
 ### Saves
 
-To keep a local backup, select your game in **Saves** and click **Keep a copy now**. For automatic backups after a successful Standalone session, expand **Automatic copies**, enable after-play copies, and leave home2play open while you play.
+To keep a local backup, select your game in **Saves** and click **Keep a copy now**. For automatic backups after a successful Standalone session, find **Automatic copies** at the bottom of **Saves**, enable after-play copies, and leave home2play open while you play.
 
 To sync with another PC or a SteamOS device, close the game on both devices and use **Pair a device…**.
 

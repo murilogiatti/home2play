@@ -1122,10 +1122,10 @@ def test_saves_page_redesign_controls(tmp_path: Path, monkeypatch) -> None:
         assert win.btn_devices_more.menu() is not None
         assert win.act_save_import in win.btn_devices_more.menu().actions()
 
-        # Automatic copies section is collapsed by default
+        # The automatic copies section is always open
         collapsibles = win.stack.widget(ui.PAGE_SAVES).findChildren(Collapsible)
         assert len(collapsibles) == 1
-        assert not collapsibles[0].toggle.isChecked()
+        assert collapsibles[0].body.isVisibleTo(collapsibles[0])
         assert collapsibles[0].isAncestorOf(win.spin_save_keep)
     finally:
         win.close()

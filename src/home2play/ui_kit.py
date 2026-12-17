@@ -3,7 +3,7 @@ section, a stepper and rounded covers. Styling lives in theme.py (object names),
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, QRectF, QSettings, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QRect, QRectF, QSettings, QSize, Qt
 from PySide6.QtGui import QPainter, QPainterPath, QPixmap, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -11,13 +11,13 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QPushButton,
     QScrollArea,
     QSizePolicy,
     QSplitter,
     QStackedLayout,
     QTableWidget,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -88,6 +88,89 @@ def make_elastic(root: QWidget) -> None:
         ):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(12)
+
+
+class UniformRowLayout(QLayout):
+    """A row of buttons that all get the same size, wrapping onto more rows when the width is short.
+
+    The cell is as wide as the widest button needs, then stretched so each row fills the width: the
+    labels are never cut, and a menu button ("More") is no smaller than its neighbours.
+    """
+
+    def __init__(self, parent: QWidget | None = None, spacing: int = 8) -> None:
+        super().__init__(parent)
+        self._items: list = []
+        self._gap = spacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item) -> None:  # noqa: N802
+        widget = item.widget()
+        if widget is not None:  # buttons and menu tool buttons differ in default policy: all take their whole cell
+            widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int):  # noqa: N802
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index: int):  # noqa: N802
+        return self._items.pop(index) if 0 <= index < len(self._items) else None
+
+    def _shown(self) -> list:
+        return [i for i in self._items if i.widget() is None or not i.widget().isHidden()]
+
+    def _cell(self) -> QSize:
+        shown = self._shown()
+        if not shown:
+            return QSize(0, 0)
+        return QSize(max(i.sizeHint().width() for i in shown), max(i.sizeHint().height() for i in shown))
+
+    def _columns(self, width: int, n: int, cell_w: int) -> int:
+        return max(1, min(n, (width + self._gap) // (cell_w + self._gap))) if n else 1
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802
+        return True
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802
+        m = self.contentsMargins()
+        inner = width - m.left() - m.right()
+        shown, cell = self._shown(), self._cell()
+        if not shown:
+            return m.top() + m.bottom()
+        rows = -(-len(shown) // self._columns(inner, len(shown), cell.width()))
+        return m.top() + m.bottom() + rows * cell.height() + (rows - 1) * self._gap
+
+    def setGeometry(self, rect: QRect) -> None:  # noqa: N802
+        super().setGeometry(rect)
+        m = self.contentsMargins()
+        inner = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        shown, cell = self._shown(), self._cell()
+        if not shown:
+            return
+        cols = self._columns(inner.width(), len(shown), cell.width())
+        width = (inner.width() - (cols - 1) * self._gap) // cols
+        for k, item in enumerate(shown):
+            row, col = divmod(k, cols)
+            item.setGeometry(QRect(
+                inner.x() + col * (width + self._gap), inner.y() + row * (cell.height() + self._gap),
+                width, cell.height(),
+            ))
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        m = self.contentsMargins()
+        shown, cell = self._shown(), self._cell()
+        n = len(shown)
+        return QSize(
+            m.left() + m.right() + n * cell.width() + max(0, n - 1) * self._gap,
+            m.top() + m.bottom() + cell.height(),
+        )
+
+    def minimumSize(self) -> QSize:  # noqa: N802
+        m = self.contentsMargins()
+        cell = self._cell()
+        return QSize(cell.width() + m.left() + m.right(), cell.height() + m.top() + m.bottom())
 
 
 class WrapCheckBox(QCheckBox):
@@ -182,6 +265,30 @@ class FitScrollArea(QScrollArea):
                 page.setMaximumHeight(cap)
             finally:
                 self._fitting = False
+
+
+class ShrinkCover(QObject):
+    """Keeps a 2:3 cover label inside a panel that may be short: the cover gives up height first.
+
+    `room` is the height the cover may take (the panel height minus what the rest of the panel
+    needs); the label is scaled between `low` and `high` pixels tall and the picture follows it.
+    """
+
+    def __init__(self, panel: QWidget, cover: QLabel, rest: int, low: int = 80, high: int = 168) -> None:
+        super().__init__(panel)
+        self._panel, self._cover, self._rest, self._low, self._high = panel, cover, rest, low, high
+        cover.setScaledContents(True)
+        panel.installEventFilter(self)
+        self.refit()
+
+    def refit(self) -> None:
+        height = max(self._low, min(self._high, self._panel.height() - self._rest))
+        self._cover.setFixedSize(round(height * 2 / 3), height)
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Resize:
+            self.refit()
+        return False
 
 
 class ShortTable(QTableWidget):
@@ -284,33 +391,21 @@ class Banner(QFrame):
 
 
 class Collapsible(QWidget):
-    """A "More options" row that shows or hides the widgets put in `body`. Closed by default."""
+    """A titled section whose widgets go in `body`. It is always open: nothing to click to see options."""
 
-    def __init__(self, text: str, *, opened: bool = False) -> None:
+    def __init__(self, text: str, *, opened: bool = True) -> None:
         super().__init__()
-        self._text = text
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
-        self.toggle = QToolButton()
-        self.toggle.setObjectName("Link")
-        self.toggle.setCheckable(True)
-        self.toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self.toggle.setCursor(Qt.CursorShape.PointingHandCursor)
-        lay.addWidget(self.toggle, 0, Qt.AlignmentFlag.AlignLeft)
+        lay.setContentsMargins(0, 6, 0, 0)
+        lay.setSpacing(8)
+        self.heading = QLabel(text)
+        self.heading.setObjectName("SectionTitle")
+        lay.addWidget(self.heading)
         self.body = QWidget()
         self.body_layout = QVBoxLayout(self.body)
         self.body_layout.setContentsMargins(0, 0, 0, 0)
         self.body_layout.setSpacing(8)
         lay.addWidget(self.body)
-        self.toggle.toggled.connect(self._apply)
-        self.toggle.setChecked(opened)
-        self._apply(opened)
-
-    def _apply(self, opened: bool) -> None:
-        self.toggle.setText(f"{self._text}  {'▾' if opened else '▸'}")
-        self.body.setVisible(opened)
-        self.toggle.setAccessibleName(self._text)
 
 
 def stepper(labels: tuple[str, ...], active: int) -> QHBoxLayout:

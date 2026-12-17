@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 from .. import uninstall as un
 from ..i18n import tr
 from ..ui_cards import clamp_dialog_size, format_size_bytes
-from ..ui_kit import chip, label
+from ..ui_kit import WrapCheckBox, chip, label
 
 
 def _item_label(item_id: str) -> str:
@@ -105,7 +105,7 @@ class UninstallDialog(QDialog):
         grid.setContentsMargins(0, 0, 0, 0)
         self.boxes: dict[str, QCheckBox] = {}
         for row, item in enumerate(plan.items):
-            box = QCheckBox(_item_label(item.id))
+            box = WrapCheckBox(_item_label(item.id))
             box.setChecked(item.checked)
             box.setToolTip("\n".join(str(p) for p in item.paths))
             if item.locked:

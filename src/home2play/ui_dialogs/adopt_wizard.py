@@ -16,7 +16,6 @@ from PySide6.QtCore import Qt, QThread
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
-    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -43,6 +42,7 @@ from ..i18n import tr
 from ..modes import STEAM, feature_note
 from ..steam_paths import SteamPaths, is_gamescope_session
 from ..ui_cards import FlowLayout, PlainMessageBox, _pick_dir_async, _pick_file_async, format_size_bytes, shortcut_check
+from ..ui_kit import WrapCheckBox
 from ..ui_workers_adopt import AdoptPlanWorker, AdoptScanWorker, AdoptWorker
 
 TrackFn = Callable[[QThread], None]
@@ -388,7 +388,7 @@ class AdoptWizard(QDialog):
         folder_row = QHBoxLayout()
         self.btn_pick_game_folder = QPushButton(tr("adopt.btn_pick_game_folder"))
         self.btn_pick_game_folder.clicked.connect(self._pick_game_folder)
-        self.chk_confirm_folder = QCheckBox(tr("adopt.chk_confirm_folder"))
+        self.chk_confirm_folder = WrapCheckBox(tr("adopt.chk_confirm_folder"))
         self.chk_confirm_folder.toggled.connect(self._on_confirm_folder)
         folder_row.addWidget(self.btn_pick_game_folder)
         folder_row.addWidget(self.chk_confirm_folder)
@@ -402,10 +402,10 @@ class AdoptWizard(QDialog):
             self.cmb_library.addItem(label, str(root))
         self.cmb_library.currentIndexChanged.connect(self._on_options_changed)
         form.addRow(tr("adopt.library"), self.cmb_library)
-        self.chk_move_game = QCheckBox(tr("adopt.chk_move_game"))
+        self.chk_move_game = WrapCheckBox(tr("adopt.chk_move_game"))
         self.chk_move_game.toggled.connect(self._on_options_changed)
         form.addRow("", self.chk_move_game)
-        self.chk_move_prefix = QCheckBox(tr("adopt.chk_move_prefix"))
+        self.chk_move_prefix = WrapCheckBox(tr("adopt.chk_move_prefix"))
         self.chk_move_prefix.setToolTip(tr("adopt.chk_move_prefix_tip"))
         self.chk_move_prefix.toggled.connect(self._on_options_changed)
         form.addRow("", self.chk_move_prefix)

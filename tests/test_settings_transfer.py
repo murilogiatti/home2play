@@ -333,7 +333,7 @@ def test_ui_import_rechecks_busy_before_writing(tmp_path: Path, monkeypatch: pyt
 
     called: list[Path] = []
     monkeypatch.setattr(ui_system, "_dialog_parent", lambda w: None)
-    monkeypatch.setattr(ui_system, "ask_yes_no", confirm)
+    monkeypatch.setattr(ui_system, "confirm_import", confirm)
     monkeypatch.setattr(ui_system.QFileDialog, "getOpenFileName", lambda *a, **k: (str(good), ""))
     monkeypatch.setattr(ui_system.PlainMessageBox, "information", lambda *a, **k: None)
     monkeypatch.setattr(settings_transfer, "import_settings", lambda p: called.append(p))

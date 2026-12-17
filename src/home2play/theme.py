@@ -338,7 +338,7 @@ QPushButton#Link {
 QPushButton#Link:hover { text-decoration: underline; }
 QPushButton#Link:focus { border: 1px solid $focus_border; border-radius: 6px; }
 QToolButton#More {
-    background: $btn_bg; border: 1px solid $btn_border; border-radius: 8px; padding: 8px 15px; min-height: 20px;
+    background: $btn_bg; border: 1px solid $btn_border; border-radius: 8px; padding: 8px 15px; min-height: 36px;
     color: $fg_text; font-weight: 500;
 }
 QToolButton#More:hover { background-color: $btn_hover_bg; }

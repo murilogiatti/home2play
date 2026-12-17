@@ -56,7 +56,7 @@ from ..ui_cards import (
     note_label,
     section_card,
 )
-from ..ui_kit import Collapsible
+from ..ui_kit import Collapsible, WrapCheckBox
 from ..ui_workers import SteamOpWorker
 from ..vdf_queue import QueuedVdfEdit
 
@@ -146,7 +146,7 @@ def build_launch_options(
         lbl.setContentsMargins(20, 0, 0, 4)
         return lbl
 
-    chk_mh = QCheckBox(tr("opt.mangohud"))
+    chk_mh = WrapCheckBox(tr("opt.mangohud"))
     chk_mh.setChecked(bool(st["mangohud"]) and not mangohud_note)
     chk_mh.setEnabled(not mangohud_note)
 
@@ -192,14 +192,14 @@ def build_launch_options(
 
     profile = hardware()
 
-    chk_debug = QCheckBox(tr("opt.debug_log"))
+    chk_debug = WrapCheckBox(tr("opt.debug_log"))
     chk_debug.setChecked(bool(st.get("debug_log")))
 
-    chk_w3d = QCheckBox(tr("opt.wined3d"))
+    chk_w3d = WrapCheckBox(tr("opt.wined3d"))
     chk_w3d.setChecked(bool(st["wined3d"]))
-    chk_fsync = QCheckBox(tr("opt.no_fsync"))
+    chk_fsync = WrapCheckBox(tr("opt.no_fsync"))
     chk_fsync.setChecked(bool(st["no_fsync"]))
-    chk_dxgi = QCheckBox(tr("opt.dxgi"))
+    chk_dxgi = WrapCheckBox(tr("opt.dxgi"))
     chk_dxgi.setChecked(remove_winedlloverride(winedll_now, "dxgi") != winedll_now)
 
     st_all = parse_presets(opts_now)
@@ -214,7 +214,7 @@ def build_launch_options(
     }
     toggle_checks: dict[str, QCheckBox] = {}
     for toggle in TOGGLES:
-        chk = QCheckBox(toggle_texts[toggle.key][0])
+        chk = WrapCheckBox(toggle_texts[toggle.key][0])
         chk.setChecked(bool(st_all.get(toggle.key)))
         toggle_checks[toggle.key] = chk
 

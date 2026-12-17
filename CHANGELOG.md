@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.60.8
+
+- Every section with options is open: no more "More options", "Compatibility fixes", "Advanced" or "Automatic copies" rows to click before you see them.
+- **Games**: Configure, Saves and More have the same size and their text is no longer cut; the cover shrinks on a short window instead of covering the name.
+- **Saves**: the buttons under the table (and More under Other devices) share one size.
+- **Add from an installer**: Back is at the bottom left and Install at the bottom right, on the same line.
+- The save sync preview (dry run) is a readable list: one line per game with what would happen, the number of files and the size, the reason in grey and the first files below. The settings import preview is a short form with warnings in strips.
+- Check boxes with long texts wrap everywhere, so they no longer widen windows and dialogs.
+- The About text describes what home2play does today.
+
 ## 0.60.7
 
 - In Portuguese (and any language with long texts), **Add**, **Games** and **Saves** no longer get a horizontal scroll bar on a narrow window: the "show other programs" and "show orphans" check boxes wrap onto more lines, and the filter pills and the Saves buttons move to a second row when the window is short of width.

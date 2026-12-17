@@ -157,6 +157,7 @@ class InstallFlow:
         btn_install_mismatch: QPushButton
         install_source_card: QWidget
         install_run_box: QWidget
+        install_run_buttons: QWidget
         install_add_page: QWidget
         install_list_box: QWidget
         install_preview_box: QWidget
@@ -528,6 +529,7 @@ class InstallFlow:
         # The installer step needs the source, the name and the library; the folder step the rest.
         self.install_source_card.setVisible(installer)
         self.install_run_box.setVisible(installer)
+        self.install_run_buttons.setVisible(installer)
         work = self.install_add_page.parentWidget()
         work_lay = work.layout() if work is not None else None
         if isinstance(work_lay, QBoxLayout):

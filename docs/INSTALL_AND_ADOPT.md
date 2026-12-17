@@ -72,7 +72,7 @@ You can install `innoextract` from the **Components** card in **Settings** if it
 - **Library.** Pick internal storage (`~/home2play`) or a mounted microSD card or USB disk (`<disk>/home2play`). On `exFAT` or `NTFS`, game files go on the external disk and the Wine prefix stays on internal storage.
 - **Keep in current folder.** Leaves an extracted folder where it is instead of moving or copying it into `Games/`. The button then reads **Add to library (keep files where they are)**.
 - **Progress and cancellation.** Standalone file copies show progress and can be canceled. Canceling before completion leaves the source intact; after the point of no return the operation finishes and reports completion. Closing home2play while a write operation is running asks first.
-- **More options.** Expand **More options** to adjust the Steam match for artwork, choose Standalone shortcuts (application menu, desktop, or both), toggle **Reopen Steam after adding (Steam only)**, or review the launch presets applied to the new game. You can change launch options later in **Games → Configure**.
+- **More options.** **More options** lets you adjust the Steam match for artwork, choose Standalone shortcuts (application menu, desktop, or both), toggle **Reopen Steam after adding (Steam only)**, or review the launch presets applied to the new game. You can change launch options later in **Games → Configure**.
 
 home2play also detects OnlineFix, Goldberg and CODEX and sets the DLL overrides that game needs.
 

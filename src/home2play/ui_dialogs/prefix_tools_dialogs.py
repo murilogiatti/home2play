@@ -74,6 +74,7 @@ from ..ui_cards import (
     note_label,
     section_card,
 )
+from ..ui_kit import WrapCheckBox
 from ..ui_workers import RunExeInPrefixWorker, SteamOpWorker, WinetricksWorker
 from ..vdf_queue import QueuedVdfEdit
 
@@ -313,7 +314,7 @@ def open_winetricks_dialog(
     checks_grid = QGridLayout()
     checks_grid.setHorizontalSpacing(16)
     for i, (verb, desc) in enumerate(WINETRICKS_PRESETS.items()):
-        chk = QCheckBox(desc)
+        chk = WrapCheckBox(desc)
         chk.setToolTip(verb)
         preset_checks[verb] = chk
         checks_grid.addWidget(chk, i // 2, i % 2)
@@ -506,7 +507,7 @@ def build_optiscaler_panel(
         spoof_combo.addItem(spoof_labels.get(sp, sp), sp)
     form.addRow(tr("optiscaler.spoof_label"), spoof_combo)
 
-    chk_overlay_menu = QCheckBox(tr("optiscaler.overlay_menu_label"))
+    chk_overlay_menu = WrapCheckBox(tr("optiscaler.overlay_menu_label"))
     chk_overlay_menu.setChecked(True)
     form.addRow("", chk_overlay_menu)
     lay.addWidget(opts_widget)

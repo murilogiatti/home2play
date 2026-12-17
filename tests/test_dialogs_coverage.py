@@ -836,8 +836,7 @@ def test_launch_presets_applies_checkbox_with_real_dialog(
         apply = dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Apply)
         assert not apply.isEnabled()
         adv = dialog.findChild(Collapsible, "advancedCollapsible")
-        assert adv is not None and not adv.toggle.isChecked()
-        adv.toggle.click()
+        assert adv is not None  # sections are always open
         assert dialog.findChild(QLineEdit, "gameLaunchOptions").isVisibleTo(dialog)
         checkbox = next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log"))
         checkbox.click()
@@ -883,8 +882,7 @@ def test_configure_applies_proton_and_options_together_for_steam(
         apply = _button(dialog, "rec.apply")
         assert not apply.isEnabled()
         adv = dialog.findChild(Collapsible, "advancedCollapsible")
-        assert adv is not None and not adv.toggle.isChecked()
-        adv.toggle.click()
+        assert adv is not None  # sections are always open
         assert dialog.findChild(QLineEdit, "gameLaunchOptions").isVisibleTo(dialog)
         next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log")).click()
         proton.setCurrentIndex(proton.findData("proton_experimental"))
@@ -1229,11 +1227,7 @@ def test_configure_hero_chips_and_collapsibles(
         for name in ("compatCollapsible", "advancedCollapsible", "prefixToolsCollapsible"):
             sec = dialog.findChild(Collapsible, name)
             assert sec is not None
-            assert not sec.toggle.isChecked()
-            assert not sec.body.isVisibleTo(dialog)
-            sec.toggle.click()
-            assert sec.toggle.isChecked()
-            assert sec.body.isVisibleTo(dialog)
+            assert sec.body.isVisibleTo(dialog)  # always open: nothing to click
 
         return _escape(dialog)
 

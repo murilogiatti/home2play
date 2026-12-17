@@ -12,12 +12,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QDateTime, QLocale, QTimer
-from PySide6.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QWidget
 
 from .app_paths import env
 from .app_updater import GITHUB_RELEASES_URL
 from .i18n import tr
 from .ui_cards import _make_card, _setting_bool
+from .ui_kit import WrapCheckBox
 from .ui_workers import UpdatesCheckWorker
 from .updates import APP, LABELS, MANUAL_CHECK_COOLDOWN, auto_check_due, pending
 
@@ -57,7 +58,7 @@ def build_updates_card(win: MainWindow) -> QWidget:
     layout.addWidget(win.updates_rows)
 
     foot = QHBoxLayout()
-    win.chk_updates_auto = QCheckBox(tr("updates.auto"))
+    win.chk_updates_auto = WrapCheckBox(tr("updates.auto"))
     win.chk_updates_auto.setChecked(_setting_bool(win.settings, _AUTO_KEY, True))
     win.chk_updates_auto.toggled.connect(lambda on: win.settings.setValue(_AUTO_KEY, on))
     # Keeps the old name: the busy state (and tests) find the Runtimes "update" action by it.
@@ -148,7 +149,7 @@ def render_updates(win: MainWindow) -> None:
             w.deleteLater()
     win._update_checks = {}
     for row, (comp, entry) in enumerate(win._update_results.items()):
-        check = QCheckBox(_label(comp))
+        check = WrapCheckBox(_label(comp))
         can = bool(entry["update"]) and not entry["error"]
         check.setChecked(can)
         check.setEnabled(can)

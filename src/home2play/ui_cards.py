@@ -50,7 +50,7 @@ from .i18n import tr
 from .launch_presets import parse_presets
 from .steam_paths import is_gamescope_session
 from .steam_vdf import _strip_vdf_quotes
-from .ui_kit import make_elastic
+from .ui_kit import WrapCheckBox, make_elastic
 
 # Install tab: the three-card start screen, then one of two steps (the third card opens the adopt wizard).
 STAGE_CHOICE = "choice"
@@ -565,7 +565,7 @@ SHORTCUT_DESKTOP_KEY = "install/shortcut_desktop"
 
 def shortcut_check(label: str, selected: bool = False) -> QCheckBox:
     """A check box for a shortcut made when the install finishes (each one on or off by itself)."""
-    box = QCheckBox(label)
+    box = WrapCheckBox(label)
     box.setChecked(selected)
     return box
 
