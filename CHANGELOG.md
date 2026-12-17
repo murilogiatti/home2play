@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.60.5
+
+- Fixes the release build of 0.60.4, which failed a code check and was never published; this version carries the same changes.
+
 ## 0.60.4
 
 - The cover size slider in **Games** and the text size slider in **Saves** were removed; covers and the table keep one fixed size.

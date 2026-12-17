@@ -3,7 +3,7 @@ section, a stepper and rounded covers. Styling lives in theme.py (object names),
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, QSettings, Qt, Signal
+from PySide6.QtCore import QRectF, QSettings, Qt
 from PySide6.QtGui import QPainter, QPainterPath, QPixmap, QShowEvent
 from PySide6.QtWidgets import (
     QFrame,
