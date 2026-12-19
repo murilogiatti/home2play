@@ -14,7 +14,8 @@ import tarfile
 import tempfile
 import time
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
@@ -22,6 +23,7 @@ from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import HTTPError, SSLError, Timeout
 
 from . import library, runtime_manager
+from .app_paths import data_dir
 from .fsutil import _safe_chmod, atomic_copy_file, clean_child_env, copy_dir_no_symlinks, move_dir_safely
 from .i18n import tr
 from .operations import extraction_workspace
@@ -632,8 +634,8 @@ class UnarcError(RuntimeError):
         super().__init__(f"unarc.dll failed (code {code or '?'}): {detail}".strip())
 
 
-_UNARC_RE = re.compile(r"(unarc\.dll|isdone\.dll).*?(error|failed|returned)", re.IGNORECASE)
-_UNARC_CODE_RE = re.compile(r"code\s*:?\s*(-?\d+)", re.IGNORECASE)
+_UNARC_RE = re.compile(r"(unarc\.dll|isdone\.dll).*?\b(error|failed|returned\s+-[1-9]\d*)\b", re.IGNORECASE)
+_UNARC_CODE_RE = re.compile(r"(?:code|returned)\s*:?\s*(-?\d+)", re.IGNORECASE)
 _SYSTEM_DIRS = {"common files", "internet explorer", "windows media player", "windows nt", "uninstall information"}
 
 
@@ -1080,12 +1082,17 @@ def _adopt_from_drive_c(drive_c: Path, target_dir: Path) -> bool:
         return False
     adopted = False
     placed: set[Path] = set()
-    for cand in picked or fallback:
+    candidates = picked or fallback
+    for cand in candidates:
         try:
             if not cand.resolve().is_relative_to(drive_c_resolved):
                 continue
         except OSError:
             continue
+        if (len(candidates) == 1 and cand.name.casefold() == target_dir.name.casefold()
+                and target_dir.is_dir() and not target_dir.is_symlink() and not any(target_dir.iterdir())):
+            _unwrap_single_folder(cand, target_dir, unwrap=False)
+            return True
         dest = target_dir / cand.name
         if dest in placed:
             # Two different folders from this install share a name: never overwrite the first one.
@@ -1114,13 +1121,13 @@ def _installed_elsewhere_roots(target_dir: Path) -> list[Path]:
 
 
 def _adopt_installed_elsewhere(
-    new_dirs: set[Path], target_dir: Path, started: float, on_log: Callable[[str], None] | None
+    new_dirs: set[Path], target_dir: Path, started: float | None, on_log: Callable[[str], None] | None
 ) -> bool:
     """Move the one game folder an installer created outside target_dir into target_dir."""
     games: list[Path] = []
     for cand in sorted(new_dirs):
         try:
-            if cand.is_symlink() or cand.stat().st_mtime < started - 5:
+            if cand.is_symlink() or (started is not None and cand.stat().st_mtime < started - 5):
                 continue
         except OSError:
             continue
@@ -1138,6 +1145,59 @@ def _adopt_installed_elsewhere(
     return True
 
 
+@contextmanager
+def _installer_trace(
+    enabled: bool, env: dict[str, str], on_log: Callable[[str], None] | None,
+) -> Iterator[Callable[..., None] | None]:
+    """Keep Wine traces out of the GUI and clipboard. A logging failure must not abort setup."""
+    if not enabled:
+        yield None
+        return
+    try:
+        folder = data_dir() / "logs" / "installers"
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if folder.is_symlink() or folder.stat().st_mode & 0o077:
+            raise PermissionError("Installer log directory is not private")
+        stream = tempfile.NamedTemporaryFile(dir=folder, prefix="installer-", suffix=".log", delete=False)
+    except OSError:
+        if on_log:
+            on_log(tr("install.debug_unavailable"))
+        yield None
+        return
+
+    remaining = 16 * 1024 * 1024
+    failed = False
+
+    def record(line: str, *, final: bool = False) -> None:
+        nonlocal remaining, failed
+        if failed or (remaining <= 256 and not final):
+            return
+        data = (time.strftime("%Y-%m-%d %H:%M:%S ") + line[:16384] + "\n").encode("utf-8", "replace")
+        if remaining < len(data) + 256 and not final:
+            data = b"[trace truncated]\n"
+            remaining = 256
+        try:
+            stream.write(data[:remaining])
+            stream.flush()
+            remaining -= len(data)
+        except OSError:
+            failed = True
+            if on_log:
+                on_log(tr("install.debug_unavailable"))
+
+    try:
+        if on_log:
+            on_log(tr("install.debug_path", path=stream.name))
+        env["WINEDEBUG"] = "-all,err+all,+timestamp,+pid,+tid,+process,+seh"
+        record("BEGIN")
+        yield record
+    finally:
+        try:
+            stream.close()
+        except OSError:
+            logging.warning("Could not close installer trace")
+
+
 def run_windows_installer(
     installer_exe: Path,
     target_dir: Path,
@@ -1146,6 +1206,7 @@ def run_windows_installer(
     *,
     repack: bool = False,
     keep_prefix: bool | None = None,
+    debug: bool = False,
 ) -> Path:
     """Run a Windows installer in a throwaway prefix and return the folder holding the game.
 
@@ -1215,22 +1276,30 @@ def run_windows_installer(
             text = line.strip()
             if not text:
                 return
+            if trace:
+                trace(text)
+                if ":trace:seh:" in text or ":trace:process:" in text:
+                    return
             if _UNARC_RE.search(text):
                 code = _UNARC_CODE_RE.search(text)
-                unarc_hits.append(code.group(1) if code else "")
+                if not code or code.group(1) != "0":
+                    unarc_hits.append(code.group(1) if code else "")
             if on_log:
-                on_log(text[:140])
+                on_log(text if len(text) <= 4096 else text[:2048] + " … " + text[-2048:])
 
-        proc = subprocess.Popen(
-            cmd,
-            cwd=str(installer_workdir(installer_exe, env, sandbox)),
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        rc = _drain_stream_lines(proc, cancel_flag, _handle_inst_line, "Installer cancelled by user.")
+        with _installer_trace(debug, env, on_log) as trace:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(installer_workdir(installer_exe, env, sandbox)),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            rc = _drain_stream_lines(proc, cancel_flag, _handle_inst_line, "Installer cancelled by user.")
+            if trace:
+                trace(f"END rc={rc}", final=True)
         leaked = unsafe_prefix_drives(inst_pfx)
         if leaked:
             logging.warning("Installer prefix drives reached / or home after the run: %s", ", ".join(leaked))
@@ -1238,9 +1307,7 @@ def run_windows_installer(
             code = next((c for c in unarc_hits if c), "")
             raise UnarcError(code, f"installer exit code {rc}")
         if rc != 0:
-            if repack:
-                raise UnarcError("", f"installer exit code {rc}")
-            raise RuntimeError(f"Installer exited with code {rc}.")
+            raise RuntimeError(tr("install.process_exit", code=rc))
 
         # Publish files written inside the isolated D: staging root into target_dir (preserving layout).
         if not stage_target.is_symlink() and stage_target.is_dir() and _collect_regular_files(stage_target):
@@ -1252,7 +1319,20 @@ def run_windows_installer(
                 if d.is_dir() and not d.is_symlink() and d != stage_target
             }
             if stage_other:
-                _adopt_installed_elsewhere(stage_other, target_dir, started, on_log)
+                # A repack may default to D:\Games\Title. Strip only an unambiguous wrapper
+                # in our disposable staging area, never a folder from the user's home.
+                if repack and len(stage_other) == 1:
+                    wrapper = next(iter(stage_other))
+                    try:
+                        children = list(wrapper.iterdir()) if wrapper.name.casefold() == "games" else []
+                    except OSError:
+                        children = []
+                    if (len(children) == 1
+                            and children[0].name.casefold() == target_dir.name.casefold()
+                            and not children[0].is_symlink() and children[0].is_dir()):
+                        stage_other = {children[0]}
+                # Only the fresh staging tree can contain restored, older directory timestamps.
+                _adopt_installed_elsewhere(stage_other, target_dir, None, on_log)
 
         if not (_collect_regular_files(target_dir) - pre_existing):
             new_dirs = {

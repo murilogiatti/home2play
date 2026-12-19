@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -91,6 +92,7 @@ def test_repack_runs_without_dir_and_installs_into_dir(tmp_path: Path) -> None:
     assert out == target and (target / "Game.exe").is_file()
     assert not any(a.startswith("/DIR=") for a in runner.cmd)
     assert runner.env["WINE_LARGE_ADDRESS_AWARE"] == "0"
+    assert "WINEDEBUG" not in runner.env
     assert space.call_args.args[1] >= 2 * (1000 + len(INNO) + 1)
     assert not (target / ".deckinstall_installer_pfx").exists()
     assert not list(target.parent.glob("deckinstall_pfx_*"))  # throwaway prefix is gone
@@ -106,7 +108,7 @@ def test_repack_that_ignores_dir_is_moved_out_of_drive_c(tmp_path: Path) -> None
         (game / "Game.exe").write_bytes(b"MZ")
 
     out = _run(_Runner(installer), setup, target, repack=True)
-    assert out == target / "Game"  # the folder the game really lives in
+    assert out == target  # C:\Games\Game should not produce Game/Game
     assert (out / "Game.exe").is_file()
 
 
@@ -160,8 +162,20 @@ def test_unarc_failure_has_its_own_error(tmp_path: Path) -> None:
     with pytest.raises(extractor.UnarcError) as err:
         _run(runner, setup, tmp_path / "Lib" / "Games" / "Game", repack=True)
     assert err.value.code == "-11"
-    with pytest.raises(extractor.UnarcError):
-        _run(_Runner(rc=3), setup, tmp_path / "Lib" / "Games" / "Game2", repack=True)
+
+
+def test_repack_exit_preserves_proton_diagnostic_without_assuming_unarc(tmp_path: Path) -> None:
+    setup = _repack(tmp_path)
+    line = "Proton: Error while copying to " + "long/path/" * 20 + "file.dll: Permission denied"
+    oversized = "Proton: " + "x" * 5000 + "Permission denied"
+    log: list[str] = []
+    runner = _Runner(lines=(line, oversized), rc=3)
+    with pytest.raises(RuntimeError) as err:
+        _run(runner, setup, tmp_path / "Lib" / "Games" / "Game", repack=True, on_log=log.append)
+    assert not isinstance(err.value, extractor.UnarcError)
+    assert str(err.value) == tr("install.process_exit", code=3)
+    assert line in log
+    assert oversized[:2048] + " … " + oversized[-2048:] in log
 
 
 def test_plain_installer_keeps_prefix_and_plain_error(tmp_path: Path) -> None:
@@ -315,3 +329,77 @@ def test_worker_reports_unarc_without_md5(tmp_path: Path) -> None:
     assert run.call_args.kwargs["repack"] is True
     assert failures and "-7" in failures[0] and "unarc.dll" in failures[0]
     assert "MD5" not in failures[0]
+
+
+@pytest.mark.parametrize("sibling", [False, True])
+def test_repack_games_wrapper_preserves_siblings(tmp_path: Path, sibling: bool) -> None:
+    setup = _repack(tmp_path)
+    target = tmp_path / "Lib" / "Games" / "My Game"
+
+    def installer(_cmd: list[str], env: dict[str, str]) -> None:
+        stage = (Path(env["WINEPREFIX"]) / "dosdevices" / "d:").resolve()
+        game = stage / "Games" / target.name
+        (game / "Data").mkdir(parents=True)
+        (game / "Game.exe").write_bytes(b"MZ")
+        (game / "Data" / "pack").write_bytes(b"data")
+        os.utime(game, (1, 1))  # some installers restore the original folder timestamp
+        if sibling:
+            (game.parent / "shared.dat").write_bytes(b"keep")
+
+    out = _run(_Runner(installer), setup, target, repack=True)
+    assert out == target
+    root = target / target.name if sibling else target
+    assert (root / "Game.exe").is_file()
+    assert (root / "Data" / "pack").read_bytes() == b"data"
+    if sibling:
+        assert (target / "shared.dat").read_bytes() == b"keep"
+
+
+def test_installer_trace_private_and_separate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = _repack(tmp_path)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    logs: list[str] = []
+    trace = "0001:trace:process:NtCreateUserProcess setup.exe"
+    runner = _Runner(lines=(trace, "Proton: failure"), rc=3)
+    with pytest.raises(RuntimeError, match="3"):
+        _run(runner, setup, tmp_path / "Games" / "Game", debug=True, on_log=logs.append)
+    assert "+process" in runner.env["WINEDEBUG"]
+    assert trace not in logs and "Proton: failure" in logs
+    log, = (tmp_path / "data").rglob("installer-*.log")
+    assert log.stat().st_mode & 0o777 == 0o600
+    assert trace in log.read_text() and "END rc=3" in log.read_text()
+
+
+def test_trace_reserves_space_for_exit_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    with extractor._installer_trace(True, {}, None) as record:
+        assert record is not None
+        for _ in range(1030):
+            record("x" * 16384)
+        record("END rc=9", final=True)
+    log, = tmp_path.rglob("installer-*.log")
+    assert log.stat().st_size <= 16 * 1024 * 1024
+    with log.open("rb") as stream:
+        stream.seek(-120, 2)
+        tail = stream.read()
+    assert b"[trace truncated]" in tail and tail.endswith(b"END rc=9\n")
+
+
+def test_unavailable_trace_does_not_prevent_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    (tmp_path / "home2play").touch()
+    logs: list[str] = []
+    env: dict[str, str] = {}
+    with extractor._installer_trace(True, env, logs.append) as record:
+        assert record is None
+    assert "WINEDEBUG" not in env and logs == [tr("install.debug_unavailable")]
+
+
+def test_unarc_success_is_not_a_failure(tmp_path: Path) -> None:
+    target = tmp_path / "Games" / "Game"
+
+    def installer(_cmd: list[str], _env: dict[str, str]) -> None:
+        (target / "Game.exe").write_bytes(b"MZ")
+
+    runner = _Runner(installer, lines=("Unarc.dll returned 0", "Unarc.dll returned an error code: 0"))
+    assert _run(runner, _repack(tmp_path), target, repack=True) == target

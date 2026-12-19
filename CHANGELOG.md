@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.60.9
+
+- Installers show the process exit code when the log gives no specific unpacking error. Long Proton messages keep the end of the line.
+- Settings offers optional Wine diagnostics for the current session. Each installer gets a private local log of up to 16 MiB.
+- New installations avoid a repeated game folder when a repack chooses a matching title under the Games folder on drive D or C. Existing games stay where they are.
+
 ## 0.60.8
 
 - Every section with options is open: no more "More options", "Compatibility fixes", "Advanced" or "Automatic copies" rows to click before you see them.

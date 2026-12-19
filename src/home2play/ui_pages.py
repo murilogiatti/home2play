@@ -1230,6 +1230,10 @@ def build_backup_diagnostics_card(win: MainWindow) -> QWidget:
         _settings_action_row(tr("settings.row_diag_title"), tr("settings.row_diag_desc"), win.btn_copy_diag)
     )
 
+    win.chk_installer_debug = ui_kit.WrapCheckBox(tr("settings.installer_debug"))
+    system_layout.addWidget(win.chk_installer_debug)
+    system_layout.addWidget(note_label(tr("settings.installer_debug_hint")))
+
     # Artwork: the SteamGridDB key (never shown, only whether one is saved).
     win.lbl_sgdb_state = note_label()
     btn_sgdb = QPushButton(tr("sgdb.btn"))

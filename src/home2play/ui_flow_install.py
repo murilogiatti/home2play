@@ -101,6 +101,7 @@ class InstallFlow:
 
     if TYPE_CHECKING:
         settings: QSettings
+        chk_installer_debug: QCheckBox
         paths: SteamPaths | None
         _steam_root_found: bool
         _smoke: bool
@@ -708,6 +709,7 @@ class InstallFlow:
             src,
             dst,
             name,
+            debug=self.chk_installer_debug.isChecked(),
         )
         self._track_worker(self._extract_worker)
         self._extract_worker.progress.connect(self._on_extract_progress)
@@ -740,7 +742,7 @@ class InstallFlow:
     def _on_extract_progress(self, pct: int, msg: str) -> None:
         self.extract_progress.setValue(pct)
         self.extract_log.append(msg)
-        self.status_label.setText(msg)
+        self.status_label.setText(msg[:140])
 
     def _on_extract_done(self, out_dir: str, _source_kind: str) -> None:
         self._end_busy("install")

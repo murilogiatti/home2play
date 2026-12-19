@@ -81,8 +81,11 @@ class ExtractWorker(QThread):
         source: Path,
         dest_root: Path,
         folder_name: str,
+        *,
+        debug: bool = False,
     ) -> None:
         super().__init__()
+        self.debug = debug
         self.source = source
         self.dest_root = dest_root
         self.folder_name = folder_name
@@ -116,6 +119,7 @@ class ExtractWorker(QThread):
             on_log=lambda msg: self.progress.emit(50, msg),
             cancel_flag=self._is_cancelled,
             repack=repack,
+            debug=self.debug,
         )
         self.progress.emit(100, tr("install.installer_done", out=out))
         return out
@@ -172,7 +176,7 @@ class ExtractWorker(QThread):
             if self._is_cancelled():
                 self.cancelled.emit()
             else:
-                self.failed.emit(tr("install.unarc_error", code=exc.code or "?"))
+                self.failed.emit(tr("install.unarc_error", code=exc.code or tr("install.unarc_unknown_code")))
         except Exception as exc:
             if self._is_cancelled():
                 self.cancelled.emit()

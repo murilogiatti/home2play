@@ -50,6 +50,8 @@ You can also click **Choose folder…** to pick a game folder, **Pick an executa
 | FitGirl or DODI repack | Runs it with `WINE_LARGE_ADDRESS_AWARE=0` in a throwaway installer prefix. That prefix only sees three Wine drives: `C:`, the installer folder (`I:`) and the library (`D:`). If `unarc.dll` fails, you get a clear message. |
 | Inno Setup, NSIS, MSI, InstallShield | Runs it through Proton. Inno Setup gets `/DIR=` pointing at the library, and MSI files run through `msiexec`. |
 
+For a failed installation, turn on **Installer diagnostics for this session** in **Settings** and retry. The installer panel shows the log path under `$XDG_DATA_HOME/home2play/logs/installers` (normally `~/.local/share/home2play/logs/installers`). Each Wine run gets a separate owner-only file capped at 16 MiB. Logs remain on disk after you close the app. Review paths and command arguments before sharing. The option resets when you restart home2play.
+
 The drive letters keep an installer from wandering into the rest of your disk by mistake. They don't stop a hostile one, because Windows programs can still reach Linux files directly. When home2play runs an installer through `umu-run` (no Steam Proton on the computer), it adds a container. The installer can't see your home folder, and it gets throwaway copies of Proton and the Steam Runtime, so nothing it changes there survives the install. With Steam's Proton, the installer runs without that container. Either way, only run installers you trust.
 
 You can install `innoextract` from the **Components** card in **Settings** if it's missing. It's listed there as the tool for GOG installers.
