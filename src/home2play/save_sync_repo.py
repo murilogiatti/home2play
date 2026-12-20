@@ -321,6 +321,8 @@ def _revision_from_manifest(raw: dict[str, object], path: Path) -> Revision:
         raise RevisionInvalid("revision id does not match its file name")
     if not isinstance(parents, list) or not all(isinstance(p, str) and _valid_parent_id(p) for p in parents):
         raise RevisionInvalid("bad parents")
+    if rev_id in parents:
+        raise RevisionInvalid("revision cannot list itself as a parent")
     if not _is_hex(raw.get("content_digest"), 64):
         raise RevisionInvalid("bad content digest")
     count, size, created = raw.get("file_count"), raw.get("uncompressed_bytes"), raw.get("created_at")
@@ -445,12 +447,57 @@ class CleanupPlan:
     used_bytes: int = 0  # every stored revision, measured in the same scan
 
 
-def plan_cleanup(game_dir: Path, keep_ancestors: int = KEEP_ANCESTORS) -> CleanupPlan:
-    """Old revisions whose saves can go: never a head, never one of the last keep_ancestors
-    versions before each head, never a file not verified as complete."""
-    state = scan_game_folder(game_dir)
+def _has_cycle(revisions: dict[str, Revision]) -> bool:
+    """Return True if the revision parent graph contains any directed cycle."""
+    # 0 = unvisited, 1 = on current path, 2 = finished
+    color: dict[str, int] = {}
+    for start in revisions:
+        if color.get(start, 0) != 0:
+            continue
+        stack: list[tuple[str, int]] = [(start, 0)]
+        color[start] = 1
+        while stack:
+            rid, idx = stack[-1]
+            rev = revisions.get(rid)
+            parents = rev.parents if rev is not None else ()
+            if idx < len(parents):
+                stack[-1] = (rid, idx + 1)
+                parent = parents[idx]
+                if parent not in revisions:
+                    continue
+                state = color.get(parent, 0)
+                if state == 1:
+                    return True
+                if state == 0:
+                    color[parent] = 1
+                    stack.append((parent, 0))
+            else:
+                color[rid] = 2
+                stack.pop()
+    return False
+
+
+def _has_missing_ancestors(revisions: dict[str, Revision]) -> bool:
+    """Return True if any known revision points to a parent absent from the folder."""
+    return any(parent not in revisions for rev in revisions.values() for parent in rev.parents)
+
+
+def _plan_cleanup_from_state(
+    game_dir: Path, state: RepoState, keep_ancestors: int = KEEP_ANCESTORS,
+) -> CleanupPlan:
+    full = [r for r in state.revisions.values() if not r.pruned]
+    used = sum(r.stored_bytes for r in state.revisions.values())
+    heads = state.heads()
+    has_pending_rev = any(_is_hex(p.stem, 32) for p in state.waiting)
+    if (
+        has_pending_rev
+        or _has_cycle(state.revisions)
+        or _has_missing_ancestors(state.revisions)
+        or (state.revisions and not heads)
+    ):
+        return CleanupPlan(game_dir, (), len(full), 0, used)
     keep: set[str] = set()
-    frontier = [h.rev_id for h in state.heads()]
+    frontier = [h.rev_id for h in heads]
     keep.update(frontier)
     for _ in range(keep_ancestors):
         nxt: list[str] = []
@@ -465,9 +512,13 @@ def plan_cleanup(game_dir: Path, keep_ancestors: int = KEEP_ANCESTORS) -> Cleanu
         r for r in state.revisions.values()
         if r.rev_id not in keep and not r.pruned and r.path.is_file()
     )
-    full = [r for r in state.revisions.values() if not r.pruned]
-    used = sum(r.stored_bytes for r in state.revisions.values())
     return CleanupPlan(game_dir, remove, len(full) - len(remove), sum(r.stored_bytes for r in remove), used)
+
+
+def plan_cleanup(game_dir: Path, keep_ancestors: int = KEEP_ANCESTORS) -> CleanupPlan:
+    """Old revisions whose saves can go: never a head, never one of the last keep_ancestors
+    versions before each head, never a file not verified as complete."""
+    return _plan_cleanup_from_state(game_dir, scan_game_folder(game_dir), keep_ancestors=keep_ancestors)
 
 
 def apply_cleanup(plan: CleanupPlan) -> int:
@@ -481,8 +532,29 @@ def apply_cleanup(plan: CleanupPlan) -> int:
     revs_resolved = (plan.game_dir / REVS_DIR).resolve()
     freed = 0
     with game_lock(plan.game_dir):
-        current = plan_cleanup(plan.game_dir)
+        state = scan_game_folder(plan.game_dir)
+        current = _plan_cleanup_from_state(plan.game_dir, state)
         allowed = {r.rev_id for r in current.remove}
+        if not allowed:
+            return 0
+        # Verify every full revision we intend to keep before deleting any older copy.
+        for kept in state.revisions.values():
+            if kept.pruned or kept.rev_id in allowed:
+                continue
+            if kept.path.is_symlink():
+                logging.warning("Aborting sync cleanup for %s: kept revision %s is a symlink", plan.game_dir, kept.path)
+                return 0
+            try:
+                if not kept.path.resolve().is_relative_to(revs_resolved):
+                    logging.warning("Aborting sync cleanup for %s: kept revision escapes revs dir", plan.game_dir)
+                    return 0
+                verify_revision_zip(kept.path, kept.path)
+            except (OSError, zipfile.BadZipFile, zlib.error, EOFError, RevisionInvalid) as exc:
+                logging.warning(
+                    "Aborting sync cleanup for %s: kept revision %s failed integrity check: %s",
+                    plan.game_dir, kept.path.name, exc,
+                )
+                return 0
         for rev in plan.remove:
             if rev.rev_id not in allowed:
                 continue  # it became current again (e.g. a branch arrived meanwhile)
@@ -569,6 +641,46 @@ def _check_zip_limits(
             raise _ZipLimitExceeded(f"archive exceeds maximum uncompressed size ({max_total_bytes})")
 
 
+def verify_revision_zip(
+    source: Path | BinaryIO,
+    expected_path: Path | None = None,
+    *,
+    max_entries: int = _DEFAULT_MAX_ENTRIES,
+    max_file_bytes: int = _DEFAULT_MAX_FILE_BYTES,
+    max_total_bytes: int = _DEFAULT_MAX_TOTAL_BYTES,
+) -> Revision:
+    """Validate structure, limits, manifest, CRC, duplicate names and content digest of a revision ZIP."""
+    with _open_revision_zip(source) as zf:
+        for info in zf.infolist():
+            name = info.filename.replace("\\", "/")
+            if name.startswith("/") or ".." in Path(name).parts:
+                raise RevisionInvalid(f"unsafe archive entry {info.filename!r}")
+        _check_zip_limits(
+            zf,
+            max_entries=max_entries,
+            max_file_bytes=max_file_bytes,
+            max_total_bytes=max_total_bytes,
+        )
+        names = [i.filename for i in zf.infolist()]
+        if len(names) != len(set(names)) or len({n.lower() for n in names}) != len(names):
+            raise RevisionInvalid("repeated entry names")
+        raw = _read_manifest(zf)
+        path_for_check = expected_path
+        if path_for_check is None:
+            raw_id = raw.get("rev_id")
+            if not isinstance(raw_id, str):
+                raise RevisionInvalid("missing revision id")
+            path_for_check = Path(f"{raw_id}.zip")
+        copied = _revision_from_manifest(raw, path_for_check)
+        bad = zf.testzip()
+        if bad is not None:
+            raise RevisionInvalid(f"damaged entry {bad}")
+        digest, count, total = save_entries_digest(zf)
+    if digest != copied.content_digest or count != copied.file_count or total != copied.uncompressed_bytes:
+        raise RevisionInvalid("save files do not match the revision manifest")
+    return copied
+
+
 def verified_local_copy(
     rev: Revision,
     staging: Path,
@@ -588,24 +700,16 @@ def verified_local_copy(
     copy = Path(name)
     try:
         shutil.copyfile(rev.path, copy)
-        with _open_revision_zip(copy) as zf:
-            _check_zip_limits(
-                zf,
-                max_entries=max_entries,
-                max_file_bytes=max_file_bytes,
-                max_total_bytes=max_total_bytes,
-            )
-            bad = zf.testzip()
-            if bad is not None:
-                raise RevisionInvalid(f"damaged entry {bad}")
-            copied = _revision_from_manifest(_read_manifest(zf), rev.path)
-            names = [i.filename for i in zf.infolist()]
-            if len(names) != len(set(names)) or len({n.lower() for n in names}) != len(names):
-                raise RevisionInvalid("repeated entry names")
-            digest, count, total = save_entries_digest(zf)
+        copied = verify_revision_zip(
+            copy,
+            rev.path,
+            max_entries=max_entries,
+            max_file_bytes=max_file_bytes,
+            max_total_bytes=max_total_bytes,
+        )
         if (copied.content_digest, copied.parents) != (rev.content_digest, rev.parents):
             raise RevisionInvalid("revision changed while it was copied")
-        if digest != rev.content_digest or count != rev.file_count or total != rev.uncompressed_bytes:
+        if (copied.file_count, copied.uncompressed_bytes) != (rev.file_count, rev.uncompressed_bytes):
             raise RevisionInvalid("save files do not match the revision manifest")
         return copy
     except (zipfile.BadZipFile, zlib.error, OSError, EOFError, RevisionInvalid) as exc:

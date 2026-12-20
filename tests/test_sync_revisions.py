@@ -1184,3 +1184,74 @@ def test_running_steam_only_blocks_actual_cloud_restore(tmp_path: Path, cloud: b
         pull()
         check.assert_not_called()
     assert (dest / REL).read_bytes() == b"new"
+
+
+def _write_raw_rev_zip(revs_dir: Path, rev_id: str, parents: list[str], payload: bytes = b"ok") -> Path:
+    import hashlib
+
+    revs_dir.mkdir(parents=True, exist_ok=True)
+    zp = revs_dir / f"{rev_id}.zip"
+    rel = "slot.sav"
+    digest = hashlib.sha256(f"{rel}\0{len(payload)}\0".encode() + payload).hexdigest()
+    manifest = {
+        "format": repo.FORMAT,
+        "rev_id": rev_id,
+        "parents": parents,
+        "content_digest": digest,
+        "file_count": 1,
+        "uncompressed_bytes": len(payload),
+        "created_at": 1700000000.0,
+    }
+    with zipfile.ZipFile(zp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(repo.REV_MANIFEST, json.dumps(manifest))
+        zf.writestr(f"save/{rel}", payload)
+    return zp
+
+
+def test_cleanup_blocks_self_reference_and_cycles(tmp_path: Path) -> None:
+    game_dir = tmp_path / "game"
+    revs = game_dir / repo.REVS_DIR
+    # 1) Self-reference is rejected on read (lands in waiting)
+    self_id = "1" * 32
+    zp = _write_raw_rev_zip(revs, self_id, [self_id])
+    with pytest.raises(repo.RevisionInvalid):
+        repo.read_revision(zp)
+    zp.unlink()
+
+    # 2) Pure 2-node cycle with no heads must never mark all revisions for removal
+    a, b = "a" * 32, "b" * 32
+    _write_raw_rev_zip(revs, a, [b])
+    _write_raw_rev_zip(revs, b, [a])
+    assert repo.plan_cleanup(game_dir).remove == ()
+
+    # 3) Cycle reachable from a valid head must also block cleanup
+    h = "c" * 32
+    _write_raw_rev_zip(revs, h, [a])
+    assert repo.plan_cleanup(game_dir).remove == ()
+
+
+def test_cleanup_blocks_when_waiting_or_corrupt_kept_revision(tmp_path: Path) -> None:
+    game_dir = tmp_path / "game"
+    revs = game_dir / repo.REVS_DIR
+    ids = [f"{i:032x}" for i in range(1, 7)]
+    for idx, rid in enumerate(ids):
+        _write_raw_rev_zip(revs, rid, [ids[idx - 1]] if idx > 0 else [], payload=f"v{idx}".encode())
+
+    # Pending invalid ZIP in waiting blocks cleanup
+    junk = revs / f"{'f' * 32}.zip"
+    junk.write_bytes(b"not a zip")
+    assert repo.plan_cleanup(game_dir).remove == ()
+    junk.unlink()
+
+    plan = repo.plan_cleanup(game_dir)
+    assert len(plan.remove) == 3
+
+    # Corrupt payload of the head (manifest still readable) -> apply_cleanup must abort and delete nothing
+    head_zip = revs / f"{ids[-1]}.zip"
+    with zipfile.ZipFile(head_zip, "r") as zf:
+        manifest_bytes = zf.read(repo.REV_MANIFEST)
+    with zipfile.ZipFile(head_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(repo.REV_MANIFEST, manifest_bytes)
+        zf.writestr("save/slot.sav", b"CORRUPTED-PAYLOAD")
+    assert repo.apply_cleanup(plan) == 0
+    assert all((revs / f"{rid}.zip").is_file() for rid in ids)

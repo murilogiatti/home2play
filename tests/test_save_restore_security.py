@@ -250,3 +250,65 @@ def test_restore_never_writes_executables(tmp_path: Path) -> None:
     assert not list((pfx / "drive_c").rglob("x.exe"))
     assert (docs / "slot1.sav").read_bytes() == b"SAVE"
     assert (docs / "s.dat").read_bytes() == b"S"
+
+
+def test_interrupted_save_restore_journal_rolls_back_idempotently(tmp_path: Path) -> None:
+    import os
+
+    from home2play import operations
+
+    prefix = tmp_path / "prefix"
+    prefix.mkdir()
+    existing = prefix / "slot1.sav"
+    existing.write_bytes(b"original-1")
+    untouched = prefix / "slot2.sav"
+    untouched.write_bytes(b"original-2")
+    created = prefix / "slot3.sav"
+
+    # Simulate state after SIGKILL mid-commit:
+    # - slot1 was moved to bak1 and replaced by tmp1
+    # - slot2 still sits in place while bak2 is an empty placeholder
+    # - slot3 (did not exist before) was already created from tmp3
+    orig1_id = operations.path_identity(existing)
+    orig2_id = operations.path_identity(untouched)
+    bak1 = prefix / ".slot1.sav.abc.bak.tmp"
+    os.replace(existing, bak1)
+    tmp1 = prefix / ".slot1.sav.new.tmp"
+    tmp1.write_bytes(b"new-1")
+    tmp1_id = operations.path_identity(tmp1)
+    os.replace(tmp1, existing)
+
+    bak2 = prefix / ".slot2.sav.def.bak.tmp"
+    bak2.write_bytes(b"")  # empty placeholder, different inode from orig2_id
+    bak2_placeholder_id = operations.path_identity(bak2)
+    tmp2 = prefix / ".slot2.sav.new.tmp"
+    tmp2.write_bytes(b"new-2")
+    tmp2_id = operations.path_identity(tmp2)
+
+    tmp3 = prefix / ".slot3.sav.new.tmp"
+    tmp3.write_bytes(b"new-3")
+    tmp3_id = operations.path_identity(tmp3)
+    os.replace(tmp3, created)
+
+    jpath = operations.journal_dir("save_restore") / "interrupted-test.json"
+    operations.write_journal(jpath, {
+        "type": "save_restore",
+        "lock_root": str(prefix.resolve()),
+        "entries": [
+            {"target": str(existing), "tmp": str(tmp1), "bak": str(bak1), "existed": True, "orig_id": orig1_id, "tmp_id": tmp1_id, "bak_placeholder_id": None},
+            {"target": str(untouched), "tmp": str(tmp2), "bak": str(bak2), "existed": True, "orig_id": orig2_id, "tmp_id": tmp2_id, "bak_placeholder_id": bak2_placeholder_id},
+            {"target": str(created), "tmp": str(tmp3), "bak": None, "existed": False, "orig_id": None, "tmp_id": tmp3_id, "bak_placeholder_id": None},
+        ],
+    }, "committing")
+
+    recovered, pending = operations.reconcile_operations()
+    assert recovered == 1 and pending == []
+    assert not jpath.exists()
+    assert existing.read_bytes() == b"original-1"
+    assert untouched.read_bytes() == b"original-2"
+    assert not created.exists()
+    assert not bak1.exists() and not bak2.exists() and not tmp2.exists()
+
+    # Running reconcile again is idempotent
+    recovered2, pending2 = operations.reconcile_operations()
+    assert (recovered2, pending2) == (0, [])

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import os
 import zipfile
 from pathlib import Path
@@ -16,9 +18,21 @@ from home2play.steam_vdf import SteamPaths
 
 def _zip(compression: int) -> bytes:
     buf = io.BytesIO()
+    payload = b"save data" * 100
+    rel = "users/steamuser/Saved Games/slot.sav"
+    digest = hashlib.sha256(f"{rel}\0{len(payload)}\0".encode() + payload).hexdigest()
+    manifest = {
+        "format": save_sync_repo.FORMAT,
+        "rev_id": "a" * 32,
+        "parents": [],
+        "content_digest": digest,
+        "file_count": 1,
+        "uncompressed_bytes": len(payload),
+        "created_at": 1700000000.0,
+    }
     with zipfile.ZipFile(buf, "w", compression=compression) as zf:
-        zf.writestr(save_sync_repo.REV_MANIFEST, "{}")
-        zf.writestr("users/steamuser/Saved Games/slot.sav", b"save data" * 100)
+        zf.writestr(save_sync_repo.REV_MANIFEST, json.dumps(manifest))
+        zf.writestr(f"save/{rel}", payload)
     return buf.getvalue()
 
 

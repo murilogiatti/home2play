@@ -337,3 +337,47 @@ class TestExtractorRegressions(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     extractor._extract_zip_safe(zpath, dest)
 
+
+def test_unwrap_single_folder_propagates_walk_error_and_preserves_unmoved_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    final_dir = tmp_path / "Game"
+    sub = final_dir / "Game" / "data"
+    locked = sub / "locked"
+    locked.mkdir(parents=True)
+    (locked / "important.dat").write_bytes(b"keep-me")
+    (final_dir / "data").mkdir(parents=True)
+
+    real_walk = extractor.os.walk
+
+    def failing_walk(top, *args, **kwargs):
+        onerror = kwargs.get("onerror")
+        if Path(top) == sub and onerror is not None:
+            onerror(PermissionError(13, "Permission denied", str(locked)))
+        yield from real_walk(top, *args, **kwargs)
+
+    monkeypatch.setattr(extractor.os, "walk", failing_walk)
+    with pytest.raises(PermissionError):
+        extractor._unwrap_single_folder(final_dir / "Game", final_dir, unwrap=False)
+    assert (locked / "important.dat").read_bytes() == b"keep-me"
+
+
+def test_merge_staging_dir_propagates_walk_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stage = tmp_path / "stage"
+    dest = tmp_path / "dest"
+    (stage / "sub").mkdir(parents=True)
+    (stage / "sub" / "a.bin").write_bytes(b"abc")
+
+    def failing_walk(top, *args, **kwargs):
+        onerror = kwargs.get("onerror")
+        if onerror is not None:
+            onerror(PermissionError(13, "Permission denied", str(stage / "sub")))
+        return iter(())
+
+    monkeypatch.setattr(extractor.os, "walk", failing_walk)
+    with pytest.raises(PermissionError):
+        extractor._merge_staging_dir(stage, dest)
+    assert (stage / "sub" / "a.bin").read_bytes() == b"abc"
+

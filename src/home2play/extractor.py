@@ -381,11 +381,23 @@ def _precheck_7z_archive(seven_z_bin: str, archive: Path) -> int:
     return total_bytes
 
 
+def _raise_walk_error(err: OSError) -> None:
+    raise err
+
+
+def _remove_empty_tree(root: Path) -> None:
+    """Remove directories under root bottom-up only if every file has been moved out."""
+    for current, _dirs, files in os.walk(root, topdown=False, followlinks=False, onerror=_raise_walk_error):
+        if files:
+            raise OSError(f"Refusing to remove non-empty directory after merge: {current}")
+        Path(current).rmdir()
+
+
 def _merge_staging_dir(stage_dir: Path, dest_dir: Path) -> None:
     """Move files/directories from stage_dir into dest_dir without following symlinks."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest_resolved = dest_dir.resolve()
-    for root_s, dirs_s, files_s in os.walk(stage_dir, followlinks=False):
+    for root_s, dirs_s, files_s in os.walk(stage_dir, followlinks=False, onerror=_raise_walk_error):
         rel = Path(root_s).relative_to(stage_dir)
         target_sub = dest_dir / rel
         if target_sub.is_symlink():
@@ -522,7 +534,7 @@ def _unwrap_single_folder(temp_dir: Path, final_dir: Path, *, unwrap: bool = Tru
             raise RuntimeError(f"Destination escapes target folder: {dest}")
         if dest.exists():
             if item.is_dir() and dest.is_dir():
-                for root_s, dirs_s, files_s in os.walk(item, followlinks=False):
+                for root_s, dirs_s, files_s in os.walk(item, followlinks=False, onerror=_raise_walk_error):
                     rel = Path(root_s).relative_to(item)
                     target_sub = dest / rel
                     if target_sub.is_symlink():
@@ -543,7 +555,7 @@ def _unwrap_single_folder(temp_dir: Path, final_dir: Path, *, unwrap: bool = Tru
                             src_f.unlink(missing_ok=True)
                             continue
                         _move_file_replace(src_f, target_sub / f)
-                shutil.rmtree(item)
+                _remove_empty_tree(item)
                 continue
             if dest.is_dir() or item.is_dir():
                 # File/folder type clash: never delete existing user data, rename it aside.

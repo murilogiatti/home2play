@@ -447,7 +447,7 @@ def ensure_mangohud(force_update: bool = False, progress_cb: ProgressCb | None =
             shutil.copytree(src_lib, staged / lib, symlinks=False)
             shutil.copy2(inner / "usr" / "share" / "vulkan" / "implicit_layer.d" / json_name, staged / "layers")
         layers = _mangohud_layers(staged, mh_dir)
-        with _publish_runtime_directory(staged, mh_dir):
+        with _publish_runtime_directory(staged, mh_dir, lock_name="mangohud"):
             _write_mangohud_layers(layers)
 
     def _record(versions: dict[str, Any]) -> None:
@@ -1588,15 +1588,104 @@ def _pick_optiscaler_asset(release: dict[str, Any]) -> dict[str, Any]:
     return chosen
 
 
+def _runtime_publish_lock_name(target: Path, explicit: str | None) -> str:
+    if explicit:
+        return explicit
+    name = target.name.lower()
+    if "mangohud" in name:
+        return "mangohud"
+    if "optiscaler" in name:
+        return "optiscaler"
+    return "compat-tools"
+
+
+def reconcile_runtime_publish(journal: Path, data: dict[str, object]) -> None:
+    """Recover an interrupted runtime directory swap using recorded inode identities and component lock."""
+    from .operations import path_identity
+
+    target_raw = data.get("target")
+    backup_raw = data.get("backup")
+    lock_name = data.get("lock_name")
+    step = data.get("step")
+    backup_id = data.get("backup_id")
+    staged_id = data.get("staged_id")
+    if (
+        not isinstance(target_raw, str)
+        or not isinstance(lock_name, str)
+        or not re.fullmatch(r"[a-z0-9_-]{1,40}", lock_name)
+        or step not in ("publishing", "published")
+    ):
+        raise ValueError(f"Invalid runtime_publish journal: {journal}")
+
+    with file_lock(get_runtime_dir() / ".locks" / f"{lock_name}.lock"):
+        if not journal.exists():
+            return
+        target = Path(target_raw)
+        backup = Path(backup_raw) if isinstance(backup_raw, str) else None
+        target_id = None if target.is_symlink() else path_identity(target)
+        has_valid_backup = (
+            backup is not None
+            and isinstance(backup_id, list)
+            and not backup.is_symlink()
+            and backup.is_dir()
+            and path_identity(backup) == backup_id
+        )
+
+        if step == "published":
+            if (
+                has_valid_backup
+                and backup is not None
+                and isinstance(staged_id, list)
+                and target_id == staged_id
+                and target.is_dir()
+            ):
+                shutil.rmtree(backup, ignore_errors=True)
+            journal.unlink(missing_ok=True)
+            return
+
+        # Still in "publishing": the post-swap body (e.g. Vulkan layer registration) may not have finished.
+        # Roll back to the previous runtime rather than discarding the backup.
+        if target_id is None and has_valid_backup and backup is not None:
+            os.replace(backup, target)
+        elif isinstance(staged_id, list) and target_id == staged_id and has_valid_backup and backup is not None:
+            discard = Path(tempfile.mkdtemp(prefix=f".{target.name}_aborted_", dir=target.parent))
+            discard.rmdir()
+            os.replace(target, discard)
+            os.replace(backup, target)
+            shutil.rmtree(discard, ignore_errors=True)
+        journal.unlink(missing_ok=True)
+
+
 @contextlib.contextmanager
-def _publish_runtime_directory(staged: Path, target: Path) -> Iterator[None]:
-    """Publish a complete runtime and preserve the previous directory until commit."""
+def _publish_runtime_directory(
+    staged: Path, target: Path, *, lock_name: str | None = None,
+) -> Iterator[None]:
+    """Publish a complete runtime and preserve the previous directory with a durable recovery journal."""
+    from .manifest import new_uid
+    from .operations import journal_dir, path_identity, write_journal
+
     backup: Path | None = None
     if target.is_symlink() or (target.exists() and not target.is_dir()):
         raise ValueError(f"Refusing to replace a non-directory runtime: {target}")
+    backup_id: list[int] | None = None
     if target.is_dir():
+        backup_id = path_identity(target)
         backup = Path(tempfile.mkdtemp(prefix=f".{target.name}_old_", dir=target.parent))
         backup.rmdir()
+
+    jpath = journal_dir("runtime_publish") / f"{new_uid()}.json"
+    jdata: dict[str, object] = {
+        "type": "runtime_publish",
+        "lock_name": _runtime_publish_lock_name(target, lock_name),
+        "target": str(target),
+        "backup": str(backup) if backup is not None else None,
+        "backup_id": backup_id,
+        "staged": str(staged),
+        "staged_id": path_identity(staged),
+    }
+    write_journal(jpath, jdata, "publishing")
+
+    if backup is not None:
         os.replace(target, backup)
     published = False
     try:
@@ -1607,23 +1696,27 @@ def _publish_runtime_directory(staged: Path, target: Path) -> Iterator[None]:
         try:
             if published:
                 os.replace(target, staged)
-            if backup is not None:
+            if backup is not None and backup.exists():
                 os.replace(backup, target)
         except OSError:
             logging.exception("Runtime rollback failed for %s. Previous runtime: %s", target, backup)
+        else:
+            jpath.unlink(missing_ok=True)
         raise
+    write_journal(jpath, jdata, "published")
     if backup is not None:
         shutil.rmtree(backup, ignore_errors=True)
+    jpath.unlink(missing_ok=True)
 
 
-def _swap_directory_atomic(src_dir: Path, target_dir: Path) -> None:
+def _swap_directory_atomic(src_dir: Path, target_dir: Path, *, lock_name: str | None = None) -> None:
     """Copy src_dir into a staging sibling and atomically swap it into target_dir."""
     parent = target_dir.parent
     parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f".{target_dir.name}_stage_", dir=parent) as tmp:
         staged = Path(tmp) / "payload"
         shutil.copytree(src_dir, staged, symlinks=False)
-        with _publish_runtime_directory(staged, target_dir):
+        with _publish_runtime_directory(staged, target_dir, lock_name=lock_name):
             pass
 
 
@@ -1718,7 +1811,7 @@ def _ensure_optiscaler_payload(
         payload_src = min(dll_candidates, key=lambda p: len(p.parts)).parent
 
         _emit_progress(progress_cb, "Installing OptiScaler runtime...", 96)
-        _swap_directory_atomic(payload_src, opti_dir)
+        _swap_directory_atomic(payload_src, opti_dir, lock_name="optiscaler")
 
     def _set_opti(versions: dict[str, Any]) -> None:
         if tag:
@@ -1896,7 +1989,7 @@ def ensure_umu_proton(
         atomic_write_text(extracted_root / _MANAGED_MARKER, f"{tag}\n")
         if (target_dir.exists() or target_dir.is_symlink()) and not is_managed_compat_tool(target_dir):
             raise ValueError(f"Refusing to overwrite a compatibility tool installed outside home2play: {target_dir}")
-        with _publish_runtime_directory(extracted_root, target_dir):
+        with _publish_runtime_directory(extracted_root, target_dir, lock_name="compat-tools"):
             pass
 
     def _set_latest(versions: dict[str, Any]) -> None:
@@ -2252,13 +2345,20 @@ def fix_bwrap_userns(confirmed: bool = False) -> tuple[bool, str]:
     if not re.fullmatch(r"/[\w./+-]+", bwrap_path):
         return (False, f"Unexpected bwrap path: {bwrap_path!r}")
     script = (
-        "set -e; "
-        "if [ -d /etc/apparmor.d ] && command -v apparmor_parser >/dev/null 2>&1; then "
-        # Never replace a profile someone else wrote (ours carries the marker or the old exact line).
-        f"if [ -e {BWRAP_PROFILE} ] && ! grep -q -e '{_BWRAP_MARKER}' "
-        f"-e 'profile bwrap /usr/bin/bwrap flags=(unconfined)' {BWRAP_PROFILE}; then "
-        f"echo '{BWRAP_PROFILE} exists and was not written by home2play.' >&2; exit 3; fi; "
-        f"cat <<'EOF' >{BWRAP_PROFILE}\n"
+        "set -e\n"
+        "if [ ! -d /etc/apparmor.d ] || ! command -v apparmor_parser >/dev/null 2>&1; then\n"
+        "  echo 'AppArmor profile directory or apparmor_parser not found.' >&2; exit 1\n"
+        "fi\n"
+        # Never follow symlinks or replace a profile someone else wrote.
+        f"if [ -L {BWRAP_PROFILE} ] || {{ [ -e {BWRAP_PROFILE} ] && "
+        f"{{ [ ! -f {BWRAP_PROFILE} ] || ! grep -q -e '{_BWRAP_MARKER}' "
+        f"-e 'profile bwrap /usr/bin/bwrap flags=(unconfined)' {BWRAP_PROFILE}; }}; }}; then\n"
+        f"  echo '{BWRAP_PROFILE} exists and was not written by home2play.' >&2; exit 3\n"
+        "fi\n"
+        "tmp=$(mktemp /etc/apparmor.d/.bwrap.XXXXXX)\n"
+        "bak=''\n"
+        "trap 'rm -f -- \"$tmp\"' EXIT\n"
+        "cat <<'EOF' >\"$tmp\"\n"
         f"{_BWRAP_MARKER}\n"
         "abi <abi/4.0>,\n"
         "include <tunables/global>\n"
@@ -2267,10 +2367,19 @@ def fix_bwrap_userns(confirmed: bool = False) -> tuple[bool, str]:
         "  include if exists <local/bwrap>\n"
         "}\n"
         "EOF\n"
-        f"apparmor_parser -r {BWRAP_PROFILE}; "
-        "else "
-        "echo 'AppArmor profile directory or apparmor_parser not found.' >&2; exit 1; "
-        "fi"
+        "chmod 644 \"$tmp\"\n"
+        "apparmor_parser -p \"$tmp\" >/dev/null\n"
+        f"if [ -f {BWRAP_PROFILE} ]; then\n"
+        "  bak=$(mktemp /etc/apparmor.d/.bwrap.bak.XXXXXX)\n"
+        f"  cp -p -- {BWRAP_PROFILE} \"$bak\"\n"
+        "fi\n"
+        f"mv -f -- \"$tmp\" {BWRAP_PROFILE}\n"
+        f"if ! apparmor_parser -r {BWRAP_PROFILE}; then\n"
+        f"  if [ -n \"$bak\" ]; then mv -f -- \"$bak\" {BWRAP_PROFILE} || true; "
+        f"else rm -f -- {BWRAP_PROFILE}; fi\n"
+        "  exit 1\n"
+        "fi\n"
+        "if [ -n \"$bak\" ]; then rm -f -- \"$bak\"; fi\n"
     )
     try:
         proc = subprocess.run(

@@ -30,12 +30,48 @@ from home2play.i18n import tr
 from home2play.ui_dialogs import lan_sync_dialog, save_sync_dialog
 
 
-def _make_rev(repo_root: Path, game: str, rev_id: str, payload: bytes) -> Path:
+def _valid_rev_bytes(
+    rev_id: str,
+    files: dict[str, bytes],
+    *,
+    compression: int = zipfile.ZIP_DEFLATED,
+    game_name: str = "",
+) -> bytes:
+    from home2play import save_sync_repo
+
+    h = hashlib.sha256()
+    count = 0
+    total = 0
+    for rel, data in files.items():
+        total += len(data)
+        if data:
+            h.update(f"{rel}\0{len(data)}\0".encode())
+            h.update(data)
+            count += 1
+    manifest: dict[str, object] = {
+        "format": save_sync_repo.FORMAT,
+        "rev_id": rev_id,
+        "parents": [],
+        "content_digest": h.hexdigest(),
+        "file_count": count,
+        "uncompressed_bytes": total,
+        "created_at": 1700000000.0,
+    }
+    if game_name:
+        manifest["game_name"] = game_name
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=compression) as zf:
+        zf.writestr(save_sync_repo.REV_MANIFEST, json.dumps(manifest, ensure_ascii=False))
+        for rel, data in files.items():
+            zf.writestr(f"save/{rel}", data)
+    return buf.getvalue()
+
+
+def _make_rev(repo_root: Path, game: str, rev_id: str, payload: bytes, *, game_name: str = "") -> Path:
     revs = repo_root / game / "revs"
     revs.mkdir(parents=True, exist_ok=True)
     zp = revs / f"{rev_id}.zip"
-    with zipfile.ZipFile(zp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("save.dat", payload)
+    zp.write_bytes(_valid_rev_bytes(rev_id, {"save.dat": payload}, game_name=game_name))
     return zp
 
 
@@ -608,9 +644,9 @@ def test_bidirectional_sync_between_three_devices(tmp_path: Path) -> None:
     repo_pc = tmp_path / "pc"
     repo_deck = tmp_path / "deck"
     repo_laptop = tmp_path / "laptop"
-    _make_rev(repo_pc, "kiborg", "rev-pc-1", b"pc-save")
-    _make_rev(repo_deck, "hollow_spire", "rev-deck-1", b"deck-save")
-    _make_rev(repo_laptop, "cindervale", "rev-lap-1", b"lap-save")
+    _make_rev(repo_pc, "kiborg", "0c010c010c010c010c010c010c010c01", b"pc-save")
+    _make_rev(repo_deck, "hollow_spire", "dec1dec1dec1dec1dec1dec1dec1dec1", b"deck-save")
+    _make_rev(repo_laptop, "cindervale", "1a011a011a011a011a011a011a011a01", b"lap-save")
 
     # PC <-> Deck
     t_pc, t_deck, t_lap = tmp_path / "t_pc.json", tmp_path / "t_deck.json", tmp_path / "t_lap.json"
@@ -629,9 +665,9 @@ def test_bidirectional_sync_between_three_devices(tmp_path: Path) -> None:
         assert res.pulled == 2 and res.pushed == 1
 
     expected = {
-        "cindervale": ["rev-lap-1"],
-        "hollow_spire": ["rev-deck-1"],
-        "kiborg": ["rev-pc-1"],
+        "cindervale": ["1a011a011a011a011a011a011a011a01"],
+        "hollow_spire": ["dec1dec1dec1dec1dec1dec1dec1dec1"],
+        "kiborg": ["0c010c010c010c010c010c010c010c01"],
     }
     assert lan_sync.list_repo_revisions(repo_deck) == expected
     assert lan_sync.list_repo_revisions(repo_laptop) == expected
@@ -640,7 +676,7 @@ def test_bidirectional_sync_between_three_devices(tmp_path: Path) -> None:
 def test_persisted_pair_reconnects_both_ways_after_address_change(tmp_path: Path) -> None:
     repo_a, repo_b = tmp_path / "a", tmp_path / "b"
     state_a, state_b = tmp_path / "a.json", tmp_path / "b.json"
-    _make_rev(repo_a, "game", "rev-a", b"A")
+    _make_rev(repo_a, "game", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", b"A")
     with (
         lan_sync.LanSyncServer(repo_b, "B", bind_host="127.0.0.1", port=0, trusted_path=state_b) as b,
         lan_sync.LanSyncServer(repo_a, "A", bind_host="127.0.0.1", port=0, trusted_path=state_a) as a,
@@ -662,7 +698,7 @@ def test_persisted_pair_reconnects_both_ways_after_address_change(tmp_path: Path
             assert lan_sync.edit_trusted_peer_address(a_id, f"localhost:{moved.port}", state_b)
             assert lan_sync.list_trusted_peers(state_b)[a_id] == {**before, "address": f"localhost:{moved.port}"}
             assert lan_sync.sync_with_peer(a_id, repo_b, trusted_path=state_b).pulled == 1
-            _make_rev(repo_b, "game", "rev-b", b"B")
+            _make_rev(repo_b, "game", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", b"B")
             assert lan_sync.sync_with_peer(b.device_id, repo_a, trusted_path=state_a).pulled == 1
 
             # Knowing the paired device ID is insufficient without its certificate.
@@ -865,7 +901,7 @@ def test_parse_invalid_address(address: str) -> None:
 def test_security_rejects_traversal_and_zipslip(tmp_path: Path) -> None:
     repo_host = tmp_path / "host"
     repo_client = tmp_path / "client"
-    _make_rev(repo_host, "kiborg", "rev-1", b"ok")
+    _make_rev(repo_host, "kiborg", "11111111111111111111111111111111", b"ok")
 
     t_host, t_cli = tmp_path / "t_host.json", tmp_path / "t_cli.json"
     with lan_sync.LanSyncServer(repo_host, "Host", bind_host="127.0.0.1", port=0, trusted_path=t_host) as srv:
@@ -884,11 +920,11 @@ def test_security_rejects_traversal_and_zipslip(tmp_path: Path) -> None:
         with zipfile.ZipFile(bad_zip, "w") as zf:
             zf.writestr("../escape.txt", "evil")
         st_zip, *_ = lan_sync._https_request(
-            "127.0.0.1", srv.port, "PUT", "/rev/kiborg/rev-bad",
+            "127.0.0.1", srv.port, "PUT", "/rev/kiborg/bad0bad0bad0bad0bad0bad0bad0bad0",
             context=context, peer_id=client_id, expected_fp=srv.cert_fp, body=bad_zip.getvalue(),
         )
         assert st_zip == 400
-        assert not (repo_host / "kiborg" / "revs" / "rev-bad.zip").exists()
+        assert not (repo_host / "kiborg" / "revs" / "bad0bad0bad0bad0bad0bad0bad0bad0.zip").exists()
 
         # Cert fingerprint mismatch rejected
         with pytest.raises(lan_sync.LanSyncError, match="fingerprint"):
@@ -952,7 +988,7 @@ def test_server_copies_saves_played_after_the_window_opened(tmp_path: Path) -> N
 
 def test_server_refuses_to_serve_old_saves_when_copying_the_current_ones_fails(tmp_path: Path) -> None:
     host, client = tmp_path / "host", tmp_path / "client"
-    _make_rev(host, "game", "rev-old", b"old")
+    _make_rev(host, "game", "01d001d001d001d001d001d001d001d0", b"old")
 
     def broken_refresh() -> tuple[tuple[str, str], ...]:
         raise OSError("disk unplugged")
@@ -981,7 +1017,7 @@ def test_security_impersonation_immutable_revs_and_restore_hardening(tmp_path: P
     t_real = tmp_path / "t_real.json"
     t_rogue = tmp_path / "t_rogue.json"
     t_cli = tmp_path / "t_cli.json"
-    _make_rev(repo_real, "stella", "rev-1", b"real-save")
+    _make_rev(repo_real, "stella", "11111111111111111111111111111111", b"real-save")
 
     with lan_sync.LanSyncServer(repo_real, "RealDeck", bind_host="127.0.0.1", port=0, trusted_path=t_real) as real_srv:
         peer_id = _pair(real_srv, t_cli)
@@ -996,15 +1032,15 @@ def test_security_impersonation_immutable_revs_and_restore_hardening(tmp_path: P
             "127.0.0.1",
             real_srv.port,
             "PUT",
-            "/rev/stella/rev-1",
+            "/rev/stella/11111111111111111111111111111111",
             context=context,
             peer_id=client_id,
             expected_fp=real_srv.cert_fp,
             body=tampered.getvalue(),
         )
         assert st_conflict == 409
-        with zipfile.ZipFile(repo_real / "stella" / "revs" / "rev-1.zip") as zf:
-            assert zf.read("save.dat") == b"real-save"
+        with zipfile.ZipFile(repo_real / "stella" / "revs" / "11111111111111111111111111111111.zip") as zf:
+            assert zf.read("save/save.dat") == b"real-save"
 
     # A different certificate is rejected even when the saved address is changed to match.
     with lan_sync.LanSyncServer(
@@ -1029,8 +1065,8 @@ def test_server_tracks_live_activity_and_sync_complete(tmp_path: Path) -> None:
     repo_cli = tmp_path / "cli"
     t_host = tmp_path / "t_host.json"
     t_cli = tmp_path / "t_cli.json"
-    _make_rev(repo_host, "kiborg", "rev-host-1", b"host-save")
-    _make_rev(repo_cli, "stellar-blade", "rev-deck-1", b"deck-save")
+    _make_rev(repo_host, "kiborg", "f051f051f051f051f051f051f051f051", b"host-save")
+    _make_rev(repo_cli, "stellar-blade", "dec1dec1dec1dec1dec1dec1dec1dec1", b"deck-save")
 
     with lan_sync.LanSyncServer(repo_host, "Laptop", bind_host="127.0.0.1", port=0, trusted_path=t_host) as srv:
         assert srv.activity.state == "waiting"
@@ -1111,16 +1147,12 @@ def _zip_ok(data: bytes) -> bool:
 def test_revision_zip_check_rejects_zip_bombs_and_accepts_normal_zip(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    normal_buf = io.BytesIO()
-    with zipfile.ZipFile(normal_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("save/slot1.sav", b"normal-save-payload-12345")
-    assert _zip_ok(normal_buf.getvalue()) is True
+    normal_data = _valid_rev_bytes("1" * 32, {"slot1.sav": b"normal-save-payload-12345"})
+    assert _zip_ok(normal_data) is True
 
     # Zero-padded saves compress far beyond 200x and must still be accepted (no ratio cap).
-    padded_buf = io.BytesIO()
-    with zipfile.ZipFile(padded_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("save/zeros.bin", b"\x00" * (2 * 1024 * 1024))
-    assert _zip_ok(padded_buf.getvalue()) is True
+    padded_data = _valid_rev_bytes("2" * 32, {"zeros.bin": b"\x00" * (2 * 1024 * 1024)})
+    assert _zip_ok(padded_data) is True
 
     # Entry count limit (> MAX_ZIP_ENTRIES)
     monkeypatch.setattr(lan_sync, "MAX_ZIP_ENTRIES", 3)
@@ -1314,14 +1346,14 @@ def test_put_returns_507_on_low_disk_or_session_quota(
     repo_host = tmp_path / "host"
     repo_cli = tmp_path / "cli"
     repo_host.mkdir()
-    _make_rev(repo_cli, "kiborg", "rev-cli-1", b"payload-1")
-    _make_rev(repo_cli, "kiborg", "rev-cli-2", b"payload-2")
+    _make_rev(repo_cli, "kiborg", "c101c101c101c101c101c101c101c101", b"payload-1")
+    _make_rev(repo_cli, "kiborg", "c102c102c102c102c102c102c102c102", b"payload-2")
 
     t_host, t_cli = tmp_path / "t_host.json", tmp_path / "t_cli.json"
     with lan_sync.LanSyncServer(
         repo_host, "Host", bind_host="127.0.0.1", port=0, trusted_path=t_host
     ) as srv:
-        zip_bytes = (repo_cli / "kiborg" / "revs" / "rev-cli-1.zip").read_bytes()
+        zip_bytes = (repo_cli / "kiborg" / "revs" / "c101c101c101c101c101c101c101c101.zip").read_bytes()
         peer_id = _pair(srv, t_cli)
         lan_sync.sync_with_peer(peer_id, tmp_path / "empty", trusted_path=t_cli)
         client_id, context = _credentials(t_cli)
@@ -1329,7 +1361,7 @@ def test_put_returns_507_on_low_disk_or_session_quota(
         # Simulate disk below MIN_FREE_DISK_BYTES
         monkeypatch.setattr(lan_sync, "_free_disk_bytes", lambda _p: lan_sync.MIN_FREE_DISK_BYTES)
         st, *_ = lan_sync._https_request(
-            "127.0.0.1", srv.port, "PUT", "/rev/kiborg/rev-cli-1",
+            "127.0.0.1", srv.port, "PUT", "/rev/kiborg/c101c101c101c101c101c101c101c101",
             context=context, peer_id=client_id, expected_fp=srv.cert_fp, body=zip_bytes,
         )
         assert st == 507
@@ -1345,14 +1377,14 @@ def test_put_returns_507_on_low_disk_or_session_quota(
         assert result.failures == (("kiborg", "quota"),)
         assert srv.activity.state == "completed"
         assert srv.activity.failures == result.failures
-        assert (repo_host / "kiborg" / "revs" / "rev-cli-1.zip").is_file()
-        assert not (repo_host / "kiborg" / "revs" / "rev-cli-2.zip").exists()
+        assert (repo_host / "kiborg" / "revs" / "c101c101c101c101c101c101c101c101.zip").is_file()
+        assert not (repo_host / "kiborg" / "revs" / "c102c102c102c102c102c102c102c102.zip").exists()
 
 
 
 def test_put_body_that_differs_from_declared_sha256_is_rejected(tmp_path: Path) -> None:
     repo_host, repo_client = tmp_path / "host", tmp_path / "client"
-    _make_rev(repo_host, "kiborg", "rev-1", b"ok")
+    _make_rev(repo_host, "kiborg", "11111111111111111111111111111111", b"ok")
     t_host, t_cli = tmp_path / "t_host.json", tmp_path / "t_cli.json"
     with lan_sync.LanSyncServer(repo_host, "Host", bind_host="127.0.0.1", port=0, trusted_path=t_host) as srv:
         peer_id = _pair(srv, t_cli)
@@ -1367,7 +1399,7 @@ def test_put_body_that_differs_from_declared_sha256_is_rejected(tmp_path: Path) 
 
         original, swapped = _zip(b"AAAA"), _zip(b"BBBB")
         assert len(original) == len(swapped) and original != swapped
-        path = "/rev/kiborg/rev-swap"
+        path = "/rev/kiborg/5a005a005a005a005a005a005a005a00"
         declared = hashlib.sha256(original).hexdigest()
         conn = http.client.HTTPSConnection("127.0.0.1", srv.port, context=context, timeout=15)
         try:
@@ -1379,7 +1411,7 @@ def test_put_body_that_differs_from_declared_sha256_is_rejected(tmp_path: Path) 
         finally:
             conn.close()
         assert status == 400
-        assert not (repo_host / "kiborg" / "revs" / "rev-swap.zip").exists()
+        assert not (repo_host / "kiborg" / "revs" / "5a005a005a005a005a005a005a005a00.zip").exists()
 
 
 def test_received_revision_is_flushed_before_and_after_it_appears(
@@ -1387,9 +1419,9 @@ def test_received_revision_is_flushed_before_and_after_it_appears(
 ) -> None:
     from home2play import save_sync_repo
 
-    source = _make_rev(tmp_path / "source", "kiborg", "rev-1", b"save")
+    source = _make_rev(tmp_path / "source", "kiborg", "11111111111111111111111111111111", b"save")
     data = source.read_bytes()
-    target = tmp_path / "dest" / "kiborg" / "revs" / "rev-1.zip"
+    target = tmp_path / "dest" / "kiborg" / "revs" / "11111111111111111111111111111111.zip"
     calls: list[str] = []
 
     def fsync(_fd: int) -> None:
@@ -1419,21 +1451,40 @@ def test_duplicate_revision_manifests_cannot_dodge_the_entry_budget(monkeypatch:
             zf.writestr(save_sync_repo.REV_MANIFEST, b"{}")
     monkeypatch.setattr(lan_sync, "MAX_ZIP_ENTRIES", 10)
     assert _zip_ok(buf.getvalue()) is False
-    one = io.BytesIO()
-    with zipfile.ZipFile(one, "w") as zf:
-        zf.writestr(save_sync_repo.REV_MANIFEST, b"{}")
-        zf.writestr("users/steamuser/Documents/a.sav", b"x")
-    assert _zip_ok(one.getvalue()) is True
+    one = _valid_rev_bytes("1" * 32, {"users/steamuser/Documents/a.sav": b"x"})
+    assert _zip_ok(one) is True
 
 
-def _make_stored_rev(repo: Path, game: str, size: int) -> Path:
-    path = repo / game / "revs" / "rev-1.zip"
+def _make_stored_rev(repo: Path, game: str, size: int, *, game_name: str = "") -> Path:
+    from home2play import save_sync_repo
+
+    rev_id = "1" * 32
+    path = repo / game / "revs" / f"{rev_id}.zip"
     path.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as zf, zf.open("save.dat", "w") as save:
-        while size:
-            count = min(size, 1024 * 1024)
-            save.write(os.urandom(count))
-            size -= count
+    h = hashlib.sha256()
+    if size > 0:
+        h.update(f"save.dat\0{size}\0".encode())
+    remaining = size
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as zf:
+        with zf.open("save/save.dat", "w") as save:
+            while remaining:
+                count = min(remaining, 1024 * 1024)
+                chunk = os.urandom(count)
+                save.write(chunk)
+                h.update(chunk)
+                remaining -= count
+        manifest: dict[str, object] = {
+            "format": save_sync_repo.FORMAT,
+            "rev_id": rev_id,
+            "parents": [],
+            "content_digest": h.hexdigest(),
+            "file_count": 1 if size > 0 else 0,
+            "uncompressed_bytes": size,
+            "created_at": 1700000000.0,
+        }
+        if game_name:
+            manifest["game_name"] = game_name
+        zf.writestr(save_sync_repo.REV_MANIFEST, json.dumps(manifest, ensure_ascii=False))
     return path
 
 
@@ -1470,8 +1521,8 @@ def test_oversize_game_does_not_block_other_games(
     large, small = ("a-large", "z-small") if large_first else ("z-large", "a-small")
     _make_stored_rev(host, f"{large}-host", 4096)
     _make_stored_rev(client, f"{large}-client", 4096)
-    _make_rev(host, f"{small}-host", "rev-1", b"host save")
-    _make_rev(client, f"{small}-client", "rev-1", b"client save")
+    _make_rev(host, f"{small}-host", "11111111111111111111111111111111", b"host save")
+    _make_rev(client, f"{small}-client", "11111111111111111111111111111111", b"client save")
     monkeypatch.setattr(lan_sync, limit, 2048)
 
     with lan_sync.LanSyncServer(
@@ -1503,7 +1554,7 @@ def test_interrupted_put_discards_temporary_revision(tmp_path: Path) -> None:
         peer_id = _pair(srv, client_state)
         lan_sync.sync_with_peer(peer_id, client, trusted_path=client_state)
         client_id, context = _credentials(client_state)
-        path = "/rev/game/rev-1"
+        path = "/rev/game/11111111111111111111111111111111"
         digest = hashlib.sha256(data).hexdigest()
         conn = http.client.HTTPSConnection("127.0.0.1", srv.port, context=context, timeout=5)
         revs_dir = host / "game" / "revs"
@@ -1532,11 +1583,11 @@ def test_failed_get_discards_temporary_revision(
 ) -> None:
     host, client = tmp_path / "host", tmp_path / "client"
     _make_stored_rev(host, "broken", 4 * 1024)
-    _make_rev(host, "working", "rev-1", b"works")
+    _make_rev(host, "working", "11111111111111111111111111111111", b"works")
     send_response = lan_sync._SyncRequestHandler._send
 
     def send(handler, status, body=b"", content_type="", *, revision=None):
-        if handler.path == "/rev/broken/rev-1":
+        if handler.path == "/rev/broken/11111111111111111111111111111111":
             length, digest, source = revision
             data = source.read()
             altered = data[:-1] + bytes([data[-1] ^ 1]) if changed_body else data[:len(data) // 2]
@@ -1554,7 +1605,7 @@ def test_failed_get_discards_temporary_revision(
     assert result.failures == (("broken", "hash_mismatch" if changed_body else "transfer"),)
     assert result.pulled == 1
     assert not list((client / "broken" / "revs").iterdir())
-    assert (client / "working" / "revs" / "rev-1.zip").is_file()
+    assert (client / "working" / "revs" / "11111111111111111111111111111111.zip").is_file()
 
 
 @pytest.mark.parametrize("direction", ["pull", "push"])
@@ -1563,11 +1614,9 @@ def test_low_disk_space_only_fails_affected_game(
 ) -> None:
     host, client = tmp_path / "host", tmp_path / "client"
     sender, receiver = (host, client) if direction == "pull" else (client, host)
-    refused = _make_stored_rev(sender, "a-no-room", 8 * 1024 * 1024)
-    with zipfile.ZipFile(refused, "a") as zf:
-        zf.writestr("deckinstall-revision.json", json.dumps({"game_name": "A Game Without Room"}))
-    _make_rev(sender, "small", "rev-1", b"fits")
-    _make_rev(receiver, "return", "rev-1", b"still sends back")
+    _make_stored_rev(sender, "a-no-room", 8 * 1024 * 1024, game_name="A Game Without Room")
+    _make_rev(sender, "small", "11111111111111111111111111111111", b"fits")
+    _make_rev(receiver, "return", "11111111111111111111111111111111", b"still sends back")
 
     def free_disk(path: Path) -> int:
         if receiver in path.parents and "a-no-room" in path.parts:
@@ -1597,8 +1646,8 @@ def test_pull_session_quota_is_cumulative_and_does_not_block_push(
     host, client = tmp_path / "host", tmp_path / "client"
     _make_stored_rev(host, "a-too-big-for-budget", 4096)
     fits = _make_stored_rev(host, "b-fits", 1024)
-    _make_rev(host, "c-no-budget-left", "rev-1", b"still over quota")
-    _make_rev(client, "uploaded", "rev-1", b"push has a separate receive budget")
+    _make_rev(host, "c-no-budget-left", "11111111111111111111111111111111", b"still over quota")
+    _make_rev(client, "uploaded", "11111111111111111111111111111111", b"push has a separate receive budget")
     monkeypatch.setattr(lan_sync, "MAX_PEER_SESSION_BYTES", fits.stat().st_size)
     with lan_sync.LanSyncServer(
         host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
@@ -1614,7 +1663,7 @@ def test_pull_session_quota_is_cumulative_and_does_not_block_push(
 
 def test_manifest_running_metadata_is_available_before_transfer_and_separate_from_revisions(tmp_path: Path) -> None:
     host, client = tmp_path / "host", tmp_path / "client"
-    _make_rev(host, "playing", "rev-1", b"save")
+    _make_rev(host, "playing", "11111111111111111111111111111111", b"save")
     client_state = tmp_path / "client.json"
     seen: list[tuple[str, ...]] = []
 
@@ -1642,14 +1691,14 @@ def test_manifest_running_metadata_is_available_before_transfer_and_separate_fro
     assert {
         game: revisions for game, revisions in manifest.items()
         if isinstance(game, str) and isinstance(revisions, list)
-    } == {"playing": ["rev-1"]}
+    } == {"playing": ["11111111111111111111111111111111"]}
 
 
 def test_lan_running_linked_game_requires_confirmation_before_pull(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     host = tmp_path / "host"
-    _make_rev(host, "original-game", "rev-1", b"save")
+    _make_rev(host, "original-game", "11111111111111111111111111111111", b"save")
     prefix = tmp_path / "Prefixes" / "uid"
     prefix.mkdir(parents=True)
     save_sync._record_sync_link(prefix, host, None, "Renamed Game", "original-game", "save-id")
@@ -1707,9 +1756,9 @@ def test_lan_startup_removes_only_stale_revision_temps(tmp_path: Path) -> None:
     for root in (host, client):
         revs = root / "game" / "revs"
         revs.mkdir(parents=True)
-        for name in (".lan-aaabbb00.tmp", ".lan-cccddd00.tmp", ".rev-1.aabbccdd.tmp", "unrelated.tmp"):
+        for name in (".lan-aaabbb00.tmp", ".lan-cccddd00.tmp", ".11111111111111111111111111111111.aabbccdd.tmp", "unrelated.tmp"):
             (revs / name).touch()
-        for name in (".lan-aaabbb00.tmp", ".rev-1.aabbccdd.tmp", "unrelated.tmp"):
+        for name in (".lan-aaabbb00.tmp", ".11111111111111111111111111111111.aabbccdd.tmp", "unrelated.tmp"):
             os.utime(revs / name, (0, 0))
     with lan_sync.LanSyncServer(
         host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
@@ -1821,8 +1870,8 @@ def test_revision_work_and_continuous_transfer_can_outlast_control_timeout(
 def test_revision_requests_resume_activity_and_keep_totals_from_all_peers(tmp_path: Path) -> None:
     host, client_a = tmp_path / "host", tmp_path / "client-a"
     host_state, a_state = tmp_path / "host.json", tmp_path / "a.json"
-    _make_rev(host, "host-game", "rev-1", b"from host")
-    upload = _make_rev(tmp_path / "client-b", "client-game", "rev-1", b"from client").read_bytes()
+    _make_rev(host, "host-game", "11111111111111111111111111111111", b"from host")
+    upload = _make_rev(tmp_path / "client-b", "client-game", "11111111111111111111111111111111", b"from client").read_bytes()
 
     with lan_sync.LanSyncServer(host, bind_host="127.0.0.1", port=0, trusted_path=host_state) as srv:
         peer_id = _pair(srv, a_state)
@@ -1834,7 +1883,7 @@ def test_revision_requests_resume_activity_and_keep_totals_from_all_peers(tmp_pa
         client_b_id, b_context = _credentials(b_state)
 
         status, *_ = lan_sync._https_request(
-            "127.0.0.1", srv.port, "GET", "/rev/missing-game/rev-1",
+            "127.0.0.1", srv.port, "GET", "/rev/missing-game/11111111111111111111111111111111",
             context=a_context, peer_id=a_id, expected_fp=srv.cert_fp,
         )
         assert status == 404
@@ -1847,7 +1896,7 @@ def test_revision_requests_resume_activity_and_keep_totals_from_all_peers(tmp_pa
         assert status == 200 and srv.activity.state == "completed"
 
         status, *_ = lan_sync._https_request(
-            "127.0.0.1", srv.port, "PUT", "/rev/client-game/rev-1", body=upload,
+            "127.0.0.1", srv.port, "PUT", "/rev/client-game/11111111111111111111111111111111", body=upload,
             context=b_context, peer_id=client_b_id, expected_fp=srv.cert_fp,
         )
         activity = srv.activity
@@ -1880,14 +1929,10 @@ def test_invalid_revision_manifest_is_rejected(manifests: tuple[bytes, ...]) -> 
 def test_sync_complete_bounds_report_size_and_preserves_local_failures(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from home2play.save_sync_repo import REV_MANIFEST
-
     host, client = tmp_path / "host", tmp_path / "client"
     client_state = tmp_path / "client.json"
     for i in range(205):
-        path = _make_rev(client, f"{i:03d}-" + "x" * 124, "rev-1", b"too large")
-        with zipfile.ZipFile(path, "a") as zf:
-            zf.writestr(REV_MANIFEST, json.dumps({"game_name": "🂡" * 256}, ensure_ascii=False))
+        _make_rev(client, f"{i:03d}-" + "x" * 124, "11111111111111111111111111111111", b"too large", game_name="🂡" * 256)
     monkeypatch.setattr(lan_sync, "MAX_REV_BYTES", 256)
 
     reports: list[bytes] = []
@@ -1934,7 +1979,7 @@ def test_manifest_survives_running_slugs_and_game_name_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     host, client = tmp_path / "host", tmp_path / "client"
-    _make_rev(host, "game", "rev-1", b"save")
+    _make_rev(host, "game", "11111111111111111111111111111111", b"save")
 
     def broken_running() -> list[str]:
         raise RuntimeError("proc scan failed")
@@ -1955,12 +2000,8 @@ def test_manifest_survives_running_slugs_and_game_name_errors(
 def test_game_names_are_cached_per_revision_file_and_bounded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from home2play.save_sync_repo import REV_MANIFEST
-
     def make(name: str) -> None:
-        path = _make_rev(tmp_path, "game", "rev-1", b"save")
-        with zipfile.ZipFile(path, "a") as zf:
-            zf.writestr(REV_MANIFEST, json.dumps({"game_name": name}))
+        _make_rev(tmp_path, "game", "11111111111111111111111111111111", b"save", game_name=name)
 
     reads: list[object] = []
     read_manifest = lan_sync.save_sync_repo._read_manifest
@@ -1971,11 +2012,11 @@ def test_game_names_are_cached_per_revision_file_and_bounded(
 
     monkeypatch.setattr(lan_sync.save_sync_repo, "_read_manifest", counting)
     make("Old Name")
-    revs = {"game": ["rev-1"]}
+    revs = {"game": ["11111111111111111111111111111111"]}
     assert lan_sync._game_names(tmp_path, revs) == {"game": "Old Name"}
     assert lan_sync._game_names(tmp_path, revs) == {"game": "Old Name"}
     assert len(reads) == 1
-    (tmp_path / "game" / "revs" / "rev-1.zip").unlink()
+    (tmp_path / "game" / "revs" / "11111111111111111111111111111111.zip").unlink()
     make("N" * 500)
     assert lan_sync._game_names(tmp_path, revs) == {"game": "N" * 200}
     assert len(reads) == 2
@@ -2001,9 +2042,9 @@ def test_revision_hash_is_cached_until_the_file_changes_and_cache_is_bounded(
 ) -> None:
     host, client = tmp_path / "host", tmp_path / "client"
     client_state = tmp_path / "client.json"
-    rev = _make_rev(host, "game", "rev-1", b"save")
+    rev = _make_rev(host, "game", "11111111111111111111111111111111", b"save")
     for i in range(2, 5):
-        _make_rev(host, f"extra-{i}", "rev-1", b"save %d" % i)
+        _make_rev(host, f"extra-{i}", "11111111111111111111111111111111", b"save %d" % i)
     hashed: list[object] = []
     revision_hash = lan_sync._revision_hash
 
@@ -2024,16 +2065,16 @@ def test_revision_hash_is_cached_until_the_file_changes_and_cache_is_bounded(
         before = len(hashed)
         for _ in range(2):
             status, *_ = lan_sync._https_request(
-                "127.0.0.1", srv.port, "GET", "/rev/extra-4/rev-1",
+                "127.0.0.1", srv.port, "GET", "/rev/extra-4/11111111111111111111111111111111",
                 context=context, peer_id=client_id, expected_fp=srv.cert_fp,
             )
             assert status == 200
         assert len(hashed) == before  # extra-4 was the newest cached entry
 
         rev.unlink()
-        _make_rev(host, "game", "rev-1", b"changed save contents")
+        _make_rev(host, "game", "11111111111111111111111111111111", b"changed save contents")
         status, *_ = lan_sync._https_request(
-            "127.0.0.1", srv.port, "GET", "/rev/game/rev-1",
+            "127.0.0.1", srv.port, "GET", "/rev/game/11111111111111111111111111111111",
             context=context, peer_id=client_id, expected_fp=srv.cert_fp,
         )
         assert status == 200 and len(hashed) == before + 1
@@ -2053,7 +2094,7 @@ def test_upload_total_deadline_aborts_trickling_put_and_releases_quota(
         peer_id = _pair(srv, client_state)
         lan_sync.sync_with_peer(peer_id, client, trusted_path=client_state)
         client_id, context = _credentials(client_state)
-        path = "/rev/game/rev-1"
+        path = "/rev/game/11111111111111111111111111111111"
         digest = hashlib.sha256(data).hexdigest()
 
         def trickle() -> object:
@@ -2092,7 +2133,7 @@ def test_active_requests_count_open_transfers(tmp_path: Path) -> None:
             time.sleep(0.01)
         assert srv.activity.active_requests == 0
         client_id, context = _credentials(client_state)
-        path = "/rev/game/rev-1"
+        path = "/rev/game/11111111111111111111111111111111"
         digest = hashlib.sha256(data).hexdigest()
         conn = http.client.HTTPSConnection("127.0.0.1", srv.port, context=context, timeout=5)
         try:
@@ -2113,7 +2154,7 @@ def test_revision_temp_cleanup_errors_never_block_the_server(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str,
 ) -> None:
     host, client = tmp_path / "host", tmp_path / "client"
-    _make_rev(host, "game", "rev-1", b"save")
+    _make_rev(host, "game", "11111111111111111111111111111111", b"save")
     original = getattr(Path, failing)
 
     def guarded(self: Path, *args: object):
@@ -2147,8 +2188,8 @@ def test_lan_sync_logs_lifecycle_pairing_and_sync_totals(
 ) -> None:
     caplog.set_level(logging.INFO)
     host_repo, client_repo = tmp_path / "host", tmp_path / "client"
-    _make_rev(host_repo, "game-a", "rev-1", b"from-host")
-    _make_rev(client_repo, "game-b", "rev-2", b"from-client")
+    _make_rev(host_repo, "game-a", "11111111111111111111111111111111", b"from-host")
+    _make_rev(client_repo, "game-b", "22222222222222222222222222222222", b"from-client")
     host_trust = tmp_path / "host.json"
     client_trust = tmp_path / "client.json"
     seen_sas: list[str] = []
@@ -2228,8 +2269,8 @@ def test_closing_share_disconnects_live_tls_socket_and_can_reopen_same_port(tmp_
 
 def test_lan_copies_backups_for_games_absent_on_the_other_device(tmp_path: Path) -> None:
     left, right = tmp_path / "deck-replica", tmp_path / "dell-replica"
-    deck_copy = _make_rev(left, "deck-only-game", "rev1", b"Deck backup")
-    dell_copy = _make_rev(right, "dell-only-game", "rev2", b"Dell backup")
+    deck_copy = _make_rev(left, "deck-only-game", "1" * 32, b"Deck backup")
+    dell_copy = _make_rev(right, "dell-only-game", "2" * 32, b"Dell backup")
     with lan_sync.LanSyncServer(right, device_name="Dell", bind_host="127.0.0.1",
                                trusted_path=tmp_path / "dell-trust.json") as dell:
         deck_state = tmp_path / "deck-trust.json"
@@ -2244,11 +2285,11 @@ def test_lan_copies_backups_for_games_absent_on_the_other_device(tmp_path: Path)
 def test_revision_pruned_on_either_side_is_never_brought_back(tmp_path: Path) -> None:
     """A revision one replica's cleanup removed (only its .pruned.json is left) is not sent again."""
     repo_pc, repo_deck = tmp_path / "pc", tmp_path / "deck"
-    _make_rev(repo_pc, "game", "rev-old", b"old-save")  # the PC still has the ZIP
-    _make_rev(repo_pc, "game", "rev-pc-new", b"pc-new")
-    _make_rev(repo_deck, "game", "rev-deck-only", b"deck-zip")
-    (repo_deck / "game" / "revs" / "rev-old.pruned.json").write_text("{}")  # the Deck cleaned it up
-    (repo_pc / "game" / "revs" / "rev-deck-only.pruned.json").write_text("{}")  # and the PC this one
+    _make_rev(repo_pc, "game", "01d001d001d001d001d001d001d001d0", b"old-save")  # the PC still has the ZIP
+    _make_rev(repo_pc, "game", "0c020c020c020c020c020c020c020c02", b"pc-new")
+    _make_rev(repo_deck, "game", "dec0dec0dec0dec0dec0dec0dec0dec0", b"deck-zip")
+    (repo_deck / "game" / "revs" / "01d001d001d001d001d001d001d001d0.pruned.json").write_text("{}")  # the Deck cleaned it up
+    (repo_pc / "game" / "revs" / "dec0dec0dec0dec0dec0dec0dec0dec0.pruned.json").write_text("{}")  # and the PC this one
 
     t_pc, t_deck = tmp_path / "t_pc.json", tmp_path / "t_deck.json"
     for server_repo, client_repo in ((repo_pc, repo_deck), (repo_deck, repo_pc)):  # either side serving
@@ -2258,21 +2299,21 @@ def test_revision_pruned_on_either_side_is_never_brought_back(tmp_path: Path) ->
         t_pc.unlink()
         t_deck.unlink()
 
-    assert not (repo_deck / "game" / "revs" / "rev-old.zip").exists()
-    assert not (repo_pc / "game" / "revs" / "rev-deck-only.zip").exists()
-    assert (repo_deck / "game" / "revs" / "rev-pc-new.zip").is_file()  # the rest still flows
-    assert lan_sync.list_repo_pruned(repo_deck) == {"game": ["rev-old"]}
+    assert not (repo_deck / "game" / "revs" / "01d001d001d001d001d001d001d001d0.zip").exists()
+    assert not (repo_pc / "game" / "revs" / "dec0dec0dec0dec0dec0dec0dec0dec0.zip").exists()
+    assert (repo_deck / "game" / "revs" / "0c020c020c020c020c020c020c020c02.zip").is_file()  # the rest still flows
+    assert lan_sync.list_repo_pruned(repo_deck) == {"game": ["01d001d001d001d001d001d001d001d0"]}
 
 
 def test_receiver_refuses_a_revision_it_pruned(tmp_path: Path) -> None:
     revs = tmp_path / "game" / "revs"
     revs.mkdir(parents=True)
-    (revs / "rev-1.pruned.json").write_text("{}")
+    (revs / "11111111111111111111111111111111.pruned.json").write_text("{}")
     called = []
     assert not lan_sync._receive_revision(
-        revs / "rev-1.zip", 10, "0" * 64, lambda n: called.append(n) or b"x" * n,
+        revs / "11111111111111111111111111111111.zip", 10, "0" * 64, lambda n: called.append(n) or b"x" * n,
     )
-    assert not called and not (revs / "rev-1.zip").exists()
+    assert not called and not (revs / "11111111111111111111111111111111.zip").exists()
 
 
 @pytest.mark.parametrize("failure", ["refuse", "expire", "nonce"])
@@ -2312,3 +2353,49 @@ def test_pair_block_by_offer_ip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     assert handler._pair_reply({"pair_id": pair_id, "nonce": nonce.hex()})[0] == 200
     assert server.confirm_pairing(pair_id, True)
     assert handler._pair_reply({"pair_id": pair_id, "accepted": True})[0] == 200
+
+
+def test_receiver_rejects_missing_manifest_mismatched_id_digest_or_duplicates(tmp_path: Path) -> None:
+    from home2play import save_sync_repo
+
+    rev_id = "1" * 32
+    target = tmp_path / "game" / "revs" / f"{rev_id}.zip"
+
+    # 1) Missing manifest
+    no_manifest = io.BytesIO()
+    with zipfile.ZipFile(no_manifest, "w") as zf:
+        zf.writestr("save/slot.sav", b"data")
+    raw = no_manifest.getvalue()
+    with pytest.raises(lan_sync._RevisionError) as exc:
+        lan_sync._receive_revision(target, len(raw), hashlib.sha256(raw).hexdigest(), io.BytesIO(raw).read)
+    assert exc.value.reason == "invalid_zip" and not target.exists()
+
+    # 2) Manifest rev_id does not match target filename
+    wrong_id = _valid_rev_bytes("2" * 32, {"slot.sav": b"data"})
+    with pytest.raises(lan_sync._RevisionError) as exc:
+        lan_sync._receive_revision(target, len(wrong_id), hashlib.sha256(wrong_id).hexdigest(), io.BytesIO(wrong_id).read)
+    assert exc.value.reason == "invalid_zip" and not target.exists()
+
+    # 3) Payload tampered relative to manifest content_digest
+    valid_bytes = _valid_rev_bytes(rev_id, {"slot.sav": b"good"})
+    with zipfile.ZipFile(io.BytesIO(valid_bytes)) as src:
+        manifest_bytes = src.read(save_sync_repo.REV_MANIFEST)
+    tampered = io.BytesIO()
+    with zipfile.ZipFile(tampered, "w") as zf:
+        zf.writestr(save_sync_repo.REV_MANIFEST, manifest_bytes)
+        zf.writestr("save/slot.sav", b"evil")
+    raw_t = tampered.getvalue()
+    with pytest.raises(lan_sync._RevisionError) as exc:
+        lan_sync._receive_revision(target, len(raw_t), hashlib.sha256(raw_t).hexdigest(), io.BytesIO(raw_t).read)
+    assert exc.value.reason == "invalid_zip" and not target.exists()
+
+    # 4) Case-insensitive duplicate entry names
+    dup = io.BytesIO()
+    with zipfile.ZipFile(dup, "w") as zf:
+        zf.writestr(save_sync_repo.REV_MANIFEST, manifest_bytes)
+        zf.writestr("save/Slot.sav", b"good")
+        zf.writestr("save/slot.sav", b"good")
+    raw_d = dup.getvalue()
+    with pytest.raises(lan_sync._RevisionError) as exc:
+        lan_sync._receive_revision(target, len(raw_d), hashlib.sha256(raw_d).hexdigest(), io.BytesIO(raw_d).read)
+    assert exc.value.reason == "invalid_zip" and not target.exists()

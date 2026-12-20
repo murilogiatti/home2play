@@ -712,7 +712,44 @@ def test_fix_bwrap_userns_confirmed_omits_sysctl_userns_disable(monkeypatch: pyt
     assert cmd[:3] == ["/usr/bin/pkexec", "sh", "-c"]
     script = cmd[3]
     assert "/etc/apparmor.d/bwrap" in script
+    assert "[ -L /etc/apparmor.d/bwrap ]" in script
+    assert "apparmor_parser -p" in script
     assert "sysctl -w kernel.apparmor_restrict_unprivileged_userns=0" not in script
+
+
+def test_reconcile_runtime_publish_restores_backup_after_mid_swap_crash(tmp_path: Path) -> None:
+    from home2play import operations
+
+    rt_parent = tmp_path / "rt"
+    rt_parent.mkdir()
+    target = rt_parent / "optiscaler"
+    target.mkdir()
+    (target / "dxgi.dll").write_bytes(b"old-runtime")
+    backup_id = operations.path_identity(target)
+    backup = rt_parent / ".optiscaler_old_abcd1234"
+    os.replace(target, backup)
+
+    staged = rt_parent / "staged"
+    staged.mkdir()
+    (staged / "dxgi.dll").write_bytes(b"new-runtime")
+    staged_id = operations.path_identity(staged)
+
+    jpath = operations.journal_dir("runtime_publish") / "mid-swap.json"
+    operations.write_journal(jpath, {
+        "type": "runtime_publish",
+        "lock_name": "optiscaler",
+        "target": str(target),
+        "backup": str(backup),
+        "backup_id": backup_id,
+        "staged": str(staged),
+        "staged_id": staged_id,
+    }, "publishing")
+
+    recovered, pending = operations.reconcile_operations()
+    assert recovered == 1 and pending == []
+    assert not jpath.exists()
+    assert not backup.exists()
+    assert (target / "dxgi.dll").read_bytes() == b"old-runtime"
 
 
 def test_verify_release_asset_integrity_requires_checksum_when_flag_set(tmp_path: Path) -> None:

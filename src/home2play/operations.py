@@ -205,11 +205,18 @@ def _recover_extraction(journal: Path) -> bool:
 
 def reconcile_operations() -> tuple[int, list[Path]]:
     from .cleanup import reconcile_cleanup
+    from .runtime_manager import reconcile_runtime_publish
+    from .save_sync import reconcile_save_restore
     from .standalone import reconcile_install
 
     recovered = 0
     pending: list[Path] = []
-    for kind, recover in (("install", reconcile_install), ("cleanup", reconcile_cleanup)):
+    for kind, recover in (
+        ("install", reconcile_install),
+        ("cleanup", reconcile_cleanup),
+        ("save_restore", reconcile_save_restore),
+        ("runtime_publish", reconcile_runtime_publish),
+    ):
         folder = journal_dir(kind)
         if not any(folder.glob("*.json")):
             continue

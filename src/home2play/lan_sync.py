@@ -395,33 +395,21 @@ def is_safe_id(value: str) -> bool:
     return bool(SAFE_ID_RE.fullmatch(value)) and value not in (".", "..") and ".." not in value
 
 
-def _check_revision_zip(source: BinaryIO) -> None:
+def _check_revision_zip(source: BinaryIO, *, expected_rev_id: str | None = None) -> None:
+    expected_path = Path(f"{expected_rev_id}.zip") if expected_rev_id is not None else None
     try:
-        with save_sync_repo._open_revision_zip(source) as zf:
-            for info in zf.infolist():
-                name = info.filename.replace("\\", "/")
-                if name.startswith("/") or ".." in Path(name).parts:
-                    raise _RevisionError("invalid_zip")
-            # Limits and compression methods first: reading the manifest already decompresses.
-            try:
-                save_sync_repo._check_zip_limits(
-                    zf, max_entries=MAX_ZIP_ENTRIES, max_file_bytes=MAX_ZIP_FILE_BYTES,
-                    max_total_bytes=MAX_ZIP_UNCOMPRESSED_BYTES,
-                )
-            except save_sync_repo._ZipLimitExceeded as exc:
-                raise _RevisionError("too_large") from exc
-            except save_sync_repo.RevisionInvalid as exc:
-                raise _RevisionError("invalid_zip") from exc
-            if save_sync_repo.REV_MANIFEST in zf.NameToInfo:
-                save_sync_repo._read_manifest(zf)
-            # Read by ZipInfo so even duplicate filenames get their individual CRC checked.
-            for info in zf.infolist():
-                with zf.open(info) as member:
-                    while member.read(TRANSFER_CHUNK_BYTES):
-                        pass
-    except save_sync_repo._ZipDirectoryTooLarge as exc:
+        save_sync_repo.verify_revision_zip(
+            source,
+            expected_path,
+            max_entries=MAX_ZIP_ENTRIES,
+            max_file_bytes=MAX_ZIP_FILE_BYTES,
+            max_total_bytes=MAX_ZIP_UNCOMPRESSED_BYTES,
+        )
+    except (save_sync_repo._ZipDirectoryTooLarge, save_sync_repo._ZipLimitExceeded) as exc:
         raise _RevisionError("too_large") from exc
-    except (zipfile.BadZipFile, EOFError, ValueError, RuntimeError, zlib.error) as exc:
+    except (
+        save_sync_repo.RevisionInvalid, zipfile.BadZipFile, EOFError, ValueError, RuntimeError, zlib.error
+    ) as exc:
         raise _RevisionError("invalid_zip") from exc
 
 
@@ -578,7 +566,7 @@ def _receive_revision(
             if not hmac.compare_digest(digest.hexdigest(), declared_sha):
                 raise _RevisionError("hash_mismatch")
             stream.flush()
-            _check_revision_zip(stream)
+            _check_revision_zip(stream, expected_rev_id=target.stem)
             os.fsync(stream.fileno())
         if pruned.exists():
             return False  # cleaned up here while it was arriving
@@ -2396,7 +2384,7 @@ def _run_sync_with_peer(
                     length = os.fstat(source.fileno()).st_size
                     if not 0 < length <= MAX_REV_BYTES:
                         raise _RevisionError("too_large")
-                    _check_revision_zip(source)
+                    _check_revision_zip(source, expected_rev_id=rev_id)
                     length, digest = _revision_hash(source)
                     with _https_response(
                         host, port, "PUT", f"/rev/{game}/{rev_id}",

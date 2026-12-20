@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.60.10
+
+- Save sync cleanup now blocks pruning if the revision graph has cycles, missing ancestors or pending revision files, and verifies the full integrity (CRC, manifest and digest) of every kept revision before removing older copies.
+- Direct LAN/VPN save sync now requires a valid revision manifest matching the revision ID, payload digest and entry uniqueness before accepting or sending a revision.
+- Save restoration and runtime directory swaps now use durable, locked recovery journals so an interrupted restore or update can roll back safely on next start.
+- Archive and folder extraction now propagate directory traversal errors instead of silently skipping unreadable subfolders before cleanup.
+- AppArmor profile setup for `bwrap` now rejects symlinks, validates the profile before replacing it and keeps a backup for rollback on parser failure.
+
 ## 0.60.9
 
 - Installers show the process exit code when the log gives no specific unpacking error. Long Proton messages keep the end of the line.

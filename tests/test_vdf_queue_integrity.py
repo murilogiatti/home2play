@@ -235,7 +235,7 @@ def _enqueue_in_child(store: str, n: int) -> None:
 
 def test_two_processes_enqueuing_lose_nothing(tmp_path: Path) -> None:
     store = tmp_path / "vdf_queue.json"
-    ctx = multiprocessing.get_context("fork")
+    ctx = multiprocessing.get_context("spawn")
     procs = [ctx.Process(target=_enqueue_in_child, args=(str(store), 15)) for _ in range(2)]
     for p in procs:
         p.start()

@@ -1333,61 +1333,212 @@ def snapshot_prefix_state(
         )
 
 
+def _restore_lock_path(lock_root: Path) -> Path:
+    from .operations import journal_dir
+
+    anchor = hashlib.sha256(str(lock_root.resolve()).encode("utf-8")).hexdigest()[:16]
+    return journal_dir("save_restore") / f".prefix-{anchor}.lock"
+
+
+def _fsync_dir(directory: Path) -> None:
+    try:
+        fd = os.open(str(directory), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _recover_save_restore_journal(journal: Path, data: dict[str, object]) -> None:
+    """Idempotently finish or roll back an interrupted multi-file save restore."""
+    from .operations import path_identity
+
+    lock_root_raw = data.get("lock_root")
+    entries = data.get("entries")
+    step = data.get("step")
+    if not isinstance(lock_root_raw, str) or not isinstance(entries, list) or step not in ("committing", "committed"):
+        raise ValueError(f"Invalid save_restore journal: {journal}")
+
+    lock_root = Path(lock_root_raw)
+    with file_lock(_restore_lock_path(lock_root)):
+        if not journal.exists():
+            return
+        if step == "committed":
+            for raw in entries:
+                if not isinstance(raw, dict):
+                    continue
+                bak_raw = raw.get("bak")
+                orig_id = raw.get("orig_id")
+                if isinstance(bak_raw, str) and isinstance(orig_id, list):
+                    bak_path = Path(bak_raw)
+                    if not bak_path.is_symlink() and path_identity(bak_path) == orig_id:
+                        bak_path.unlink(missing_ok=True)
+            journal.unlink(missing_ok=True)
+            return
+
+        # Interrupted mid-commit: roll back every file using recorded inode identities.
+        # Preserve both target and backup if target was independently modified after the crash.
+        for raw in reversed(entries):
+            if not isinstance(raw, dict):
+                continue
+            target_raw = raw.get("target")
+            tmp_raw = raw.get("tmp")
+            bak_raw = raw.get("bak")
+            existed = bool(raw.get("existed"))
+            orig_id = raw.get("orig_id")
+            tmp_id = raw.get("tmp_id")
+            bak_placeholder_id = raw.get("bak_placeholder_id")
+            if not isinstance(target_raw, str):
+                continue
+            target = Path(target_raw)
+            target_id = None if target.is_symlink() else path_identity(target)
+            if existed:
+                if isinstance(bak_raw, str):
+                    bak_path = Path(bak_raw)
+                    if not bak_path.is_symlink():
+                        bak_id = path_identity(bak_path)
+                        if isinstance(orig_id, list) and bak_id == orig_id:
+                            if target_id is None or (isinstance(tmp_id, list) and target_id == tmp_id):
+                                os.replace(bak_path, target)
+                            else:
+                                logging.warning(
+                                    "Preserving both modified %s and pre-restore backup %s",
+                                    target, bak_path,
+                                )
+                        elif isinstance(bak_placeholder_id, list) and bak_id == bak_placeholder_id:
+                            bak_path.unlink(missing_ok=True)
+            else:
+                if not target.is_symlink() and isinstance(tmp_id, list) and target_id == tmp_id:
+                    target.unlink(missing_ok=True)
+            if isinstance(tmp_raw, str) and isinstance(tmp_id, list):
+                tmp_path = Path(tmp_raw)
+                if not tmp_path.is_symlink() and path_identity(tmp_path) == tmp_id:
+                    tmp_path.unlink(missing_ok=True)
+        journal.unlink(missing_ok=True)
+
+
+def reconcile_save_restore(journal: Path, data: dict[str, object]) -> None:
+    """Entry point used by operations.reconcile_operations()."""
+    _recover_save_restore_journal(journal, data)
+
+
 def _commit_staged_files(
     staged: list[tuple[Path, Path]],
     *,
     mtime: float | None = None,
     post_commit: Callable[[], None] | None = None,
+    lock_root: Path | None = None,
 ) -> None:
-    """Validate every target and atomically replace them all, rolling back on any failure."""
+    """Validate every target and atomically replace them all, with a durable rollback journal."""
     if not staged and post_commit is None:
         return
-    for _tmp_path, target in staged:
-        if target.is_symlink():
-            raise OSError(f"Refusing to overwrite symlink target: {target}")
-        if target.exists() and target.is_dir():
-            raise IsADirectoryError(f"Target path is a directory: {target}")
+    from .manifest import new_uid
+    from .operations import journal_dir, path_identity, write_journal
 
-    committed: list[tuple[Path, Path | None]] = []
-    remaining_idx = 0
-    try:
-        for idx, (tmp_path, target) in enumerate(staged):
-            remaining_idx = idx
-            bak_path: Path | None = None
-            if target.exists():
-                fd, bak_name = tempfile.mkstemp(
-                    prefix=f".{target.name}.", suffix=".bak.tmp", dir=str(target.parent)
-                )
-                os.close(fd)
-                bak_path = Path(bak_name)
-                os.replace(target, bak_path)
-            committed.append((target, bak_path))
-            os.replace(tmp_path, target)
-            remaining_idx = idx + 1
-        if post_commit is not None:
-            post_commit()
-    except BaseException:
-        for target, bak_path in reversed(committed):
-            try:
-                if bak_path is not None and bak_path.exists():
-                    os.replace(bak_path, target)
-                else:
-                    target.unlink(missing_ok=True)
-            except OSError as rb_exc:
-                logging.warning("Could not roll back save file %s: %s", target, rb_exc)
-        for tmp_path, _target in staged[remaining_idx:]:
-            tmp_path.unlink(missing_ok=True)
-        raise
-
-    for _target, bak_path in committed:
-        if bak_path is not None:
-            bak_path.unlink(missing_ok=True)
-    if mtime is not None:
+    effective_lock_root = lock_root or (staged[0][1].parent if staged else Path("."))
+    with file_lock(_restore_lock_path(effective_lock_root)):
         for _tmp_path, target in staged:
-            try:
-                os.utime(target, (mtime, mtime))
-            except OSError:
-                pass
+            if target.is_symlink():
+                raise OSError(f"Refusing to overwrite symlink target: {target}")
+            if target.exists() and target.is_dir():
+                raise IsADirectoryError(f"Target path is a directory: {target}")
+
+        # Flush staged files and prepare backup placeholders + durable journal before mutating targets.
+        prepared: list[tuple[Path, Path, Path | None, bool, list[int] | None, list[int] | None, list[int] | None]] = []
+        journal_entries: list[dict[str, object]] = []
+        try:
+            for tmp_path, target in staged:
+                with tmp_path.open("rb") as fh:
+                    os.fsync(fh.fileno())
+                tmp_id = path_identity(tmp_path)
+                orig_id = path_identity(target)
+                existed = orig_id is not None
+                bak_path: Path | None = None
+                bak_placeholder_id: list[int] | None = None
+                if existed:
+                    fd, bak_name = tempfile.mkstemp(
+                        prefix=f".{target.name}.", suffix=".bak.tmp", dir=str(target.parent)
+                    )
+                    os.close(fd)
+                    bak_path = Path(bak_name)
+                    bak_placeholder_id = path_identity(bak_path)
+                prepared.append((tmp_path, target, bak_path, existed, orig_id, tmp_id, bak_placeholder_id))
+                journal_entries.append({
+                    "target": str(target),
+                    "tmp": str(tmp_path),
+                    "bak": str(bak_path) if bak_path is not None else None,
+                    "existed": existed,
+                    "orig_id": orig_id,
+                    "tmp_id": tmp_id,
+                    "bak_placeholder_id": bak_placeholder_id,
+                })
+        except BaseException:
+            for _tmp, _target, bak_path, _existed, _orig_id, _tmp_id, _bp_id in prepared:
+                if bak_path is not None:
+                    bak_path.unlink(missing_ok=True)
+            raise
+
+        jpath: Path | None = None
+        journal_data: dict[str, object] = {
+            "type": "save_restore",
+            "lock_root": str(effective_lock_root.resolve()),
+            "entries": journal_entries,
+        }
+        if staged:
+            jpath = journal_dir("save_restore") / f"{new_uid()}.json"
+            write_journal(jpath, journal_data, "committing")
+
+        committed: list[tuple[Path, Path | None, bool, list[int] | None]] = []
+        remaining_idx = 0
+        try:
+            for idx, (tmp_path, target, bak_path, existed, orig_id, _tmp_id, _bp_id) in enumerate(prepared):
+                remaining_idx = idx
+                if existed and bak_path is not None:
+                    os.replace(target, bak_path)
+                committed.append((target, bak_path, existed, orig_id))
+                os.replace(tmp_path, target)
+                remaining_idx = idx + 1
+            if post_commit is not None:
+                post_commit()
+        except BaseException:
+            rollback_ok = True
+            for target, bak_path, existed, orig_id in reversed(committed):
+                try:
+                    if existed and bak_path is not None and path_identity(bak_path) == orig_id:
+                        os.replace(bak_path, target)
+                    elif not existed:
+                        target.unlink(missing_ok=True)
+                except OSError as rb_exc:
+                    rollback_ok = False
+                    logging.warning("Could not roll back save file %s: %s", target, rb_exc)
+            for tmp_path, _target, bak_path, _existed, _orig_id, tmp_id, bp_id in prepared[remaining_idx:]:
+                if path_identity(tmp_path) == tmp_id:
+                    tmp_path.unlink(missing_ok=True)
+                if bak_path is not None and path_identity(bak_path) == bp_id:
+                    bak_path.unlink(missing_ok=True)
+            if jpath is not None and rollback_ok:
+                jpath.unlink(missing_ok=True)
+            raise
+
+        for parent_dir in {target.parent for _tmp_path, target in staged}:
+            _fsync_dir(parent_dir)
+        if jpath is not None:
+            write_journal(jpath, journal_data, "committed")
+        for _target, bak_path, _existed, _orig_id in committed:
+            if bak_path is not None:
+                bak_path.unlink(missing_ok=True)
+        if jpath is not None:
+            jpath.unlink(missing_ok=True)
+        if mtime is not None:
+            for _tmp_path, target in staged:
+                try:
+                    os.utime(target, (mtime, mtime))
+                except OSError:
+                    pass
 
 
 def restore_prefix_state_snapshot(snapshot_zip: Path, prefix_dir: Path) -> tuple[int, int]:
@@ -1477,7 +1628,7 @@ def restore_prefix_state_snapshot(snapshot_zip: Path, prefix_dir: Path) -> tuple
                 staged_by_target[target] = (tmp_path, kind)
 
         staged = [(tmp_path, target) for target, (tmp_path, _kind) in staged_by_target.items()]
-        _commit_staged_files(staged)
+        _commit_staged_files(staged, lock_root=root)
     except BaseException:
         for tmp_path, _kind in staged_by_target.values():
             tmp_path.unlink(missing_ok=True)
@@ -2373,7 +2524,7 @@ def _restore_saves_archive(
             return len(verified_targets) if len(verified_targets) == expected_files else 0
 
         staged = [(tmp_path, target) for target, tmp_path in staged_by_target.items()]
-        _commit_staged_files(staged, mtime=remote_updated_at)
+        _commit_staged_files(staged, mtime=remote_updated_at, lock_root=prefix_dir)
     except BaseException:
         for tmp_path in staged_by_target.values():
             tmp_path.unlink(missing_ok=True)
