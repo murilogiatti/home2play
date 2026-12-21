@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.62.1
+
+- **LAN Discovery with Stateful Firewalls**: `discover_peers()` now reuses the local `LanSyncServer` UDP `28842` socket when available so broadcast replies return to port `28842` instead of a random ephemeral port blocked by `ufw`/firewalls; discovery and displayed addresses stay strictly on LAN interfaces while manual IP entry still supports VPNs.
+- **LAN Game Transfer Controls & Performance**: added **Pause / Resume** from either side during transfers, moved **Install from device…** to the main **Add** choices, increased negotiated block size to 32 MiB (with 4 MiB legacy fallback), enabled `TCP_NODELAY`, increased `_DeadlineReader` read chunks to 512 KiB, and fixed receiver speed/ETA calculation after cancel/resume or pause.
+- **Dynamic Artwork Transfer**: LAN game transfer now sends all available artwork (`capsule`, `header`, `hero`, `logo`) from either standalone covers or Steam's grid folder, saves them under the library's real `standalone:<game_dir>` key, and copies them into Steam's grid folder automatically in `add_installed_game_to_steam()` (both immediate and queued VDF edits).
+- **Clearer LAN Save Sync Flow**: hides the pairing section behind **Pair another device…** when trusted devices already exist, pre-selects the paired peer, shows a clear notice when opened from game transfer, updates the **Saves** tab button to **Sync over LAN…**, and checks the `saves-v4` capability before `/manifest` so an inactive peer reports that Save Sync is not open instead of claiming pairing was revoked.
+
 ## 0.62.0
 
 - **LAN Game Transfer**: send complete managed games (files, portable metadata, cover and notes) directly to another paired device over pinned TLS 1.3 (HTTP/1.1 Keep-Alive, resumable staging, SHA-256 verification, atomic install, Wine prefix recreated cleanly on destination). Available via **Send (LAN)** in the **Games** side panel and **Install from device…** in **Add**.

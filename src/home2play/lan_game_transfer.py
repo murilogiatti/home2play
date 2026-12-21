@@ -12,12 +12,14 @@ import errno
 import hashlib
 import hmac
 import http.client
+import io
 import json
 import logging
 import os
 import re
 import secrets
 import shutil
+import socket
 import ssl
 import stat
 import tempfile
@@ -25,7 +27,7 @@ import threading
 import time
 import urllib.parse
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -44,6 +46,8 @@ MAX_COVER_BYTES = 4 * 1024 * 1024
 MIN_FREE_GAME_BYTES = 1 * 1024 * 1024 * 1024
 MIN_FREE_INTERNAL_BYTES = 512 * 1024 * 1024
 GAME_TRANSFER_IDLE_SECS = 60.0
+LEGACY_PAUSE_BLOCK_BYTES = 4 * 1024 * 1024
+PAUSE_BLOCK_BYTES = 32 * 1024 * 1024
 TRANSFER_CHUNK_BYTES = 1024 * 1024
 ORPHAN_STAGING_AGE_SECS = 24 * 60 * 60
 OFFER_POLL_SECS = 0.5
@@ -55,6 +59,7 @@ STAGING_MARKER = ".home2play-lan-staging"
 SESSION_IDLE_EXPIRE_SECS = 120.0
 EXCLUDED_TOP_FILES = frozenset({".deckinstall.json", "launch.sh", STAGING_MARKER})
 ALLOWED_COVER_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp"})
+ALLOWED_ART_SUFFIXES = frozenset({"p", "", "_hero", "_logo"})
 
 
 class GameTransferError(RuntimeError):
@@ -89,6 +94,7 @@ class GameTransferOffer:
     status: str
     cover_ext: str = ""
     cover_bytes: bytes = b""
+    artwork: dict[str, tuple[str, bytes]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -100,6 +106,7 @@ class GameTransferProgress:
     files_total: int
     current_file: str = ""
     speed_bps: float = 0.0
+    pausable: bool = True
 
 
 @dataclass(frozen=True)
@@ -312,12 +319,26 @@ class _ActiveReceiveSession:
     staging_dir: Path | None = None
     final_dir: Path | None = None
     bytes_received: int = 0
+    bytes_transferred: int = 0
     files_received: int = 0
     current_file: str = ""
     started_at: float = 0.0
+    paused_at: float = 0.0
     last_activity: float = 0.0
     verified_files: dict[str, tuple[int, int, int]] | None = None
     commit_result: dict[str, Any] | None = None
+    pausable: bool = False
+    paused: bool = False
+    writing: bool = False
+    last_block: tuple[str, int, int] | None = None
+    partial: tuple[str, Path, Any, Any] | None = None
+
+    def discard_partial(self) -> None:
+        if self.partial is not None:
+            _, path, out, _ = self.partial
+            self.partial = None
+            out.close()
+            path.unlink(missing_ok=True)
 
 
 class GameReceiveController:
@@ -368,17 +389,32 @@ class GameReceiveController:
             sess.reason = reason
             return True
 
+    def set_paused(self, paused: bool) -> None:
+        with self._lock:
+            sess = self._session
+            if sess is not None and sess.state == "transferring":
+                if paused and not sess.paused:
+                    sess.paused = True
+                    sess.paused_at = time.monotonic()
+                elif not paused and sess.paused:
+                    sess.paused = False
+                    if sess.paused_at > 0.0 and sess.started_at > 0.0:
+                        sess.started_at += time.monotonic() - sess.paused_at
+                    sess.paused_at = 0.0
+
     def cancel_active(self) -> None:
         with self._lock:
             if self._session is not None and self._session.state not in ("committed", "declined"):
                 self._session.state = "cancelled"
                 self._session.reason = "cancelled"
+                self._session.discard_partial()
 
     def _emit_progress(self, sess: _ActiveReceiveSession, phase: str) -> None:
         if self._on_progress is None:
             return
-        elapsed = max(0.001, time.monotonic() - (sess.started_at or time.monotonic()))
-        speed = sess.bytes_received / elapsed if phase == "transferring" else 0.0
+        now = sess.paused_at if (sess.paused and sess.paused_at > 0.0) else time.monotonic()
+        elapsed = max(0.001, now - (sess.started_at or now))
+        speed = sess.bytes_transferred / elapsed if (phase == "transferring" and sess.bytes_transferred > 0) else 0.0
         try:
             self._on_progress(GameTransferProgress(
                 phase=phase,
@@ -388,6 +424,7 @@ class GameReceiveController:
                 files_total=sess.offer.file_count,
                 current_file=sess.current_file,
                 speed_bps=speed,
+                pausable=sess.pausable,
             ))
         except Exception:
             logging.debug("Game receive progress callback failed", exc_info=True)
@@ -456,7 +493,7 @@ class GameReceiveController:
             return sess
 
     def _handle_offer(self, req: Any) -> None:
-        data = self._read_json_body(req, MAX_OFFER_BYTES + MAX_COVER_BYTES * 2)
+        data = self._read_json_body(req, MAX_OFFER_BYTES + MAX_COVER_BYTES * 8)
         if data is None:
             return
         name = str(data.get("name") or "").strip()[:120]
@@ -498,6 +535,27 @@ class GameReceiveController:
         else:
             cover_ext = ""
 
+        artwork: dict[str, tuple[str, bytes]] = {}
+        raw_art = data.get("artwork")
+        if isinstance(raw_art, dict):
+            for suffix, entry in raw_art.items():
+                if suffix not in ALLOWED_ART_SUFFIXES or not isinstance(entry, dict):
+                    continue
+                ext = str(entry.get("ext") or "").lower()
+                b64 = entry.get("b64")
+                if ext not in ALLOWED_COVER_EXTS or not isinstance(b64, str):
+                    continue
+                try:
+                    decoded = base64.b64decode(b64, validate=True)
+                except ValueError:
+                    continue
+                if decoded and len(decoded) <= MAX_COVER_BYTES:
+                    artwork[suffix] = (ext, decoded)
+        if cover_bytes and cover_ext and "p" not in artwork:
+            artwork["p"] = (cover_ext, cover_bytes)
+        elif not cover_bytes and "p" in artwork:
+            cover_ext, cover_bytes = artwork["p"]
+
         offer = GameTransferOffer(
             session_id=secrets.token_hex(16),
             peer_id=getattr(req, "_peer_quota_key", ""),
@@ -513,6 +571,7 @@ class GameReceiveController:
             status=status_val,
             cover_ext=cover_ext,
             cover_bytes=cover_bytes,
+            artwork=artwork,
         )
         with self._lock:
             now = time.monotonic()
@@ -523,6 +582,8 @@ class GameReceiveController:
             ):
                 req._send(409, json.dumps({"error": "busy"}).encode(), "application/json")
                 return
+            if self._session is not None:
+                self._session.discard_partial()
             self._session = _ActiveReceiveSession(offer=offer, last_activity=now)
         if self._on_offer is not None:
             try:
@@ -560,7 +621,10 @@ class GameReceiveController:
             return
         with self._lock:
             sess.last_activity = time.monotonic()
-            payload = json.dumps({"status": sess.state, "reason": sess.reason}).encode()
+            payload = json.dumps({"status": sess.state, "reason": sess.reason, "paused": sess.paused}).encode()
+            remote_pause = sess.state == "transferring" and req.path.endswith("?paused=1")
+        if remote_pause:
+            self._emit_progress(sess, "remote_pause")
         req._send(200, payload, "application/json", keep_alive=True)
 
     def _handle_manifest(self, req: Any, sid: str) -> None:
@@ -662,16 +726,24 @@ class GameReceiveController:
             return
 
         with self._lock:
+            sess.pausable = data.get("blocks") is True
             sess.manifest_sha = manifest_sha
             sess.manifest_files = entries
             sess.verified_files = verified
             sess.staging_dir = staging
             sess.bytes_received = already_bytes
+            sess.bytes_transferred = 0
             sess.files_received = already_files
             sess.started_at = time.monotonic()
+            sess.paused_at = 0.0
             sess.state = "transferring"
         self._emit_progress(sess, "transferring")
-        payload = json.dumps({"missing": missing, "manifest_sha": manifest_sha}).encode()
+        payload = json.dumps({
+            "missing": missing,
+            "manifest_sha": manifest_sha,
+            "blocks": sess.pausable,
+            "block_size": PAUSE_BLOCK_BYTES,
+        }).encode()
         req._send(200, payload, "application/json", keep_alive=True)
 
     def _handle_file(self, req: Any, sid: str, rel_raw: str) -> None:
@@ -695,7 +767,14 @@ class GameReceiveController:
                 return
             entry = sess.manifest_files.get(rel_str)
             staging = sess.staging_dir
-        if entry is None or length != entry.size:
+        try:
+            offset = int(req.headers.get("X-File-Offset", "0"))
+        except ValueError:
+            req.send_error(400)
+            return
+        if entry is None or offset < 0 or offset + length > entry.size or (
+            (offset or length != entry.size) and (not sess.pausable or not length)
+        ):
             req.send_error(400)
             return
 
@@ -710,30 +789,95 @@ class GameReceiveController:
         if isinstance(req.rfile, lan_sync._DeadlineReader):
             req.rfile.set_idle_only(GAME_TRANSFER_IDLE_SECS)
 
-        fd, tmp_name = tempfile.mkstemp(prefix=".part-", suffix=".tmp", dir=dst.parent)
-        tmp_path = Path(tmp_name)
+        # Read a negotiated block before touching the partial file. A broken connection
+        # leaves the last acknowledged offset and hash intact. Legacy PUTs stay streaming.
+        source = req.rfile
+        if sess.pausable:
+            if length > PAUSE_BLOCK_BYTES:
+                req.send_error(400)
+                return
+            block = source.read(length)
+            if len(block) != length:
+                req.send_error(400)
+                return
+            source = io.BytesIO(block)
+        block_id = (rel_str, offset, length)
+        # A single sequential writer owns the open file and rolling hash between blocks.
+        with self._lock:
+            if sess.pausable and sess.state == "transferring" and sess.last_block == block_id:
+                # Response lost after a successful write. Acknowledge without appending again.
+                payload = json.dumps({"ok": True, "paused": sess.paused}).encode()
+                req._send(200, payload, "application/json", keep_alive=True)
+                return
+            partial = sess.partial
+            if self._session is not sess or sess.writing or sess.state != "transferring" or (
+                partial is None and offset != 0
+            ) or (
+                partial is not None and (partial[0] != rel_str or partial[2].tell() != offset)
+            ):
+                req.send_error(409)
+                return
+            sess.writing = True
+            sess.partial = None
+        handed_off = False
+        tmp_path = None
+        out = None
         try:
-            digest = hashlib.sha256()
+            if partial is None:
+                fd, tmp_name = tempfile.mkstemp(prefix=".part-", suffix=".tmp", dir=dst.parent)
+                tmp_path = Path(tmp_name)
+                out = os.fdopen(fd, "wb")
+                digest = hashlib.sha256()
+            else:
+                _, tmp_path, out, digest = partial
             remaining = length
-            with os.fdopen(fd, "wb") as out:
-                while remaining > 0:
-                    with self._lock:
-                        if sess.state != "transferring":
-                            raise GameTransferCancelled("Cancelled")
-                    chunk = req.rfile.read1(min(remaining, TRANSFER_CHUNK_BYTES))
-                    if not chunk:
-                        raise GameTransferError("Unexpected EOF")
-                    out.write(chunk)
-                    digest.update(chunk)
-                    remaining -= len(chunk)
-                out.flush()
+            while remaining > 0:
+                with self._lock:
+                    if sess.state != "transferring":
+                        raise GameTransferCancelled("Cancelled")
+                chunk = source.read1(min(remaining, TRANSFER_CHUNK_BYTES))
+                if not chunk:
+                    raise GameTransferError("Unexpected EOF")
+                out.write(chunk)
+                digest.update(chunk)
+                remaining -= len(chunk)
+            out.flush()
+            if offset + length < entry.size:
+                with self._lock:
+                    if sess.state != "transferring" or self._session is not sess:
+                        raise GameTransferCancelled("Cancelled")
+                    sess.partial = (rel_str, tmp_path, out, digest)
+                    handed_off = True
+                    sess.bytes_received += length
+                    sess.bytes_transferred += length
+                    sess.current_file = rel_str
+                    sess.last_activity = time.monotonic()
+                    sess.last_block = block_id
+                    sess.writing = False
+                self._emit_progress(sess, "transferring")
+                with self._lock:
+                    payload = json.dumps({"paused": sess.paused}).encode()
+                req._send(200, payload, "application/json", keep_alive=True)
+                return
+            out.close()
             if not hmac.compare_digest(digest.hexdigest(), entry.sha256):
                 req._send(400, json.dumps({"error": "hash_mismatch"}).encode(), "application/json")
                 return
-            os.chmod(tmp_path, entry.mode)
-            _ensure_no_symlink_components(staging, rel)
-            os.replace(tmp_path, dst)
-            st_final = dst.lstat()
+            with self._lock:
+                if sess.state != "transferring" or self._session is not sess:
+                    raise GameTransferCancelled("Cancelled")
+                os.chmod(tmp_path, entry.mode)
+                _ensure_no_symlink_components(staging, rel)
+                os.replace(tmp_path, dst)
+                st_final = dst.lstat()
+                if sess.verified_files is not None:
+                    sess.verified_files[rel_str] = (st_final.st_ino, st_final.st_size, st_final.st_mtime_ns)
+                sess.bytes_received += length
+                sess.bytes_transferred += length
+                sess.files_received += 1
+                sess.current_file = rel_str
+                sess.last_activity = time.monotonic()
+                sess.last_block = block_id
         except GameTransferCancelled:
             req._send(409, json.dumps({"error": "cancelled"}).encode(), "application/json")
             return
@@ -745,17 +889,18 @@ class GameReceiveController:
             req.send_error(400)
             return
         finally:
-            tmp_path.unlink(missing_ok=True)
+            if not handed_off:
+                with self._lock:
+                    sess.writing = False
+                if out is not None:
+                    out.close()
+                if tmp_path is not None:
+                    tmp_path.unlink(missing_ok=True)
 
-        with self._lock:
-            if sess.verified_files is not None:
-                sess.verified_files[rel_str] = (st_final.st_ino, st_final.st_size, st_final.st_mtime_ns)
-            sess.bytes_received += entry.size
-            sess.files_received += 1
-            sess.current_file = rel_str
-            sess.last_activity = time.monotonic()
         self._emit_progress(sess, "transferring")
-        req._send(201, b'{"ok":true}', "application/json", keep_alive=True)
+        with self._lock:
+            payload = json.dumps({"ok": True, "paused": sess.paused}).encode()
+        req._send(201, payload, "application/json", keep_alive=True)
 
     def _handle_commit(self, req: Any, sid: str) -> None:
         if not self._drain_optional_empty_body(req):
@@ -771,6 +916,7 @@ class GameReceiveController:
                 return
             if (
                 sess.state != "transferring"
+                or sess.writing or sess.partial is not None
                 or sess.manifest_files is None
                 or sess.staging_dir is None
                 or sess.final_dir is None
@@ -879,6 +1025,8 @@ class GameReceiveController:
             if sess.state != "committed":
                 sess.state = "cancelled"
                 sess.reason = "cancelled"
+                sess.discard_partial()
+        self._emit_progress(sess, "cancelled")
         req._send(200, b'{"ok":true}', "application/json")
 
 
@@ -937,6 +1085,10 @@ class _PinnedKeepAliveClient:
         if not hmac.compare_digest(peer_fp, self.expected_fp):
             conn.close()
             raise GameTransferError(tr("lan_sync.err.tls_fp_mismatch"))
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
         self._conn = conn
         return conn
 
@@ -979,8 +1131,11 @@ class _PinnedKeepAliveClient:
         size: int,
         *,
         cancelled: Callable[[], bool] | None = None,
+        offset: int = 0,
         on_chunk: Callable[[int], None] | None = None,
+        file_obj: Any | None = None,
     ) -> tuple[int, dict[str, Any]]:
+        reported = 0
         for attempt in range(2):
             conn = self._ensure_connected(GAME_TRANSFER_IDLE_SECS)
             try:
@@ -988,11 +1143,22 @@ class _PinnedKeepAliveClient:
                 conn.putheader("X-home2play-Protocol", lan_sync.PROTO_VERSION)
                 conn.putheader("X-Peer-Id", self.peer_id)
                 conn.putheader("Content-Length", str(size))
+                if offset:
+                    conn.putheader("X-File-Offset", str(offset))
                 conn.putheader("Connection", "keep-alive")
                 conn.endheaders()
+                if conn.sock is not None:
+                    conn.sock.settimeout(GAME_TRANSFER_IDLE_SECS)
                 remaining = size
-                fd = os.open(str(file_path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-                with os.fdopen(fd, "rb") as fh:
+                if file_obj is not None:
+                    fh = file_obj
+                    close_fh = False
+                else:
+                    fd = os.open(str(file_path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+                    fh = os.fdopen(fd, "rb")
+                    close_fh = True
+                try:
+                    fh.seek(offset)
                     while remaining > 0:
                         if cancelled is not None and cancelled():
                             self.close()
@@ -1001,12 +1167,14 @@ class _PinnedKeepAliveClient:
                         if not chunk:
                             self.close()
                             raise GameTransferError("File shrank during transfer")
-                        if conn.sock is not None:
-                            conn.sock.settimeout(GAME_TRANSFER_IDLE_SECS)
                         conn.send(chunk)
                         remaining -= len(chunk)
-                        if on_chunk is not None:
-                            on_chunk(len(chunk))
+                        if on_chunk is not None and size - remaining > reported:
+                            on_chunk(size - remaining - reported)
+                            reported = size - remaining
+                finally:
+                    if close_fh:
+                        fh.close()
                 resp = conn.getresponse()
                 raw = resp.read(65536)
                 status = resp.status
@@ -1033,9 +1201,11 @@ def send_game_to_peer(
     note: str = "",
     status_code: str = "",
     cover_file: Path | None = None,
+    artwork_files: dict[str, Path] | None = None,
     trusted_path: Path | None = None,
     cancelled: Callable[[], bool] | None = None,
     on_progress: Callable[[GameTransferProgress], None] | None = None,
+    paused: Callable[[], bool] | None = None,
     address_override: str = "",
 ) -> GameTransferResult:
     """Send a managed game to a paired device listening for game transfers."""
@@ -1080,6 +1250,20 @@ def send_game_to_peer(
             if ext in ALLOWED_COVER_EXTS and cover_file.stat().st_size <= MAX_COVER_BYTES:
                 offer_payload["cover_ext"] = ext
                 offer_payload["cover_b64"] = base64.b64encode(cover_file.read_bytes()).decode("ascii")
+        if artwork_files:
+            art_map: dict[str, dict[str, str]] = {}
+            for suffix, art_path in artwork_files.items():
+                if suffix not in ALLOWED_ART_SUFFIXES or not art_path.is_file() or art_path.is_symlink():
+                    continue
+                ext = art_path.suffix.lower()
+                if ext in ALLOWED_COVER_EXTS and art_path.stat().st_size <= MAX_COVER_BYTES:
+                    b64 = base64.b64encode(art_path.read_bytes()).decode("ascii")
+                    art_map[suffix] = {"ext": ext, "b64": b64}
+                    if suffix == "p" and "cover_b64" not in offer_payload:
+                        offer_payload["cover_ext"] = ext
+                        offer_payload["cover_b64"] = b64
+            if art_map:
+                offer_payload["artwork"] = art_map
 
         st, resp = client.json_request("POST", "/game-transfer/offer", offer_payload, timeout=20.0)
         if st == 409:
@@ -1119,6 +1303,7 @@ def send_game_to_peer(
 
         entries, exact_total = scan_game_files(game, cancelled=cancelled, on_progress=_hash_prog)
         manifest_payload = {
+            "blocks": True,
             "files": [
                 {"path": e.rel_path, "size": e.size, "mode": e.mode, "sha256": e.sha256}
                 for e in entries
@@ -1146,6 +1331,34 @@ def send_game_to_peer(
         started = time.monotonic()
         root = game.game_dir.resolve()
 
+        pausable = m_resp.get("blocks") is True
+        raw_block_size = m_resp.get("block_size")
+        if isinstance(raw_block_size, int) and not isinstance(raw_block_size, bool) and raw_block_size > 0:
+            negotiated_block_size = min(PAUSE_BLOCK_BYTES, raw_block_size)
+        else:
+            negotiated_block_size = min(PAUSE_BLOCK_BYTES, LEGACY_PAUSE_BLOCK_BYTES)
+
+        def wait_if_paused(remote: bool) -> None:
+            nonlocal started
+            if not pausable or (not remote and not (paused and paused())):
+                return
+            pause_start = time.monotonic()
+            next_poll = pause_start
+            if remote and on_progress:
+                on_progress(GameTransferProgress("remote_pause", bytes_done, exact_total, files_done, len(entries)))
+            while remote or (paused and paused()):
+                if cancelled and cancelled():
+                    raise GameTransferCancelled("Transfer cancelled")
+                if time.monotonic() >= next_poll:
+                    query = "?paused=1" if paused and paused() else ""
+                    status, info = client.json_request("GET", f"/game-transfer/{session_id}/status{query}")
+                    if status != 200 or info.get("status") != "transferring":
+                        raise GameTransferCancelled("Transfer cancelled")
+                    remote = bool(info.get("paused"))
+                    next_poll = time.monotonic() + (0.5 if remote else 5.0)
+                time.sleep(0.1)
+            started += time.monotonic() - pause_start
+
         for entry in to_send:
             if cancelled is not None and cancelled():
                 raise GameTransferCancelled("Transfer cancelled")
@@ -1166,15 +1379,26 @@ def send_game_to_peer(
                         len(entries),
                         _rel,
                         bytes_sent / elapsed,
+                        pausable=pausable,
                     ))
 
-            st, f_resp = client.put_file(
-                f"/game-transfer/{session_id}/file?path={enc_path}",
-                fpath,
-                entry.size,
-                cancelled=cancelled,
-                on_chunk=_on_chunk,
-            )
+            block_size = negotiated_block_size if pausable else max(1, entry.size)
+            fd = os.open(str(fpath), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            with os.fdopen(fd, "rb") as fh:
+                for offset in range(0, max(1, entry.size), block_size):
+                    wait_if_paused(False)
+                    st, f_resp = client.put_file(
+                        f"/game-transfer/{session_id}/file?path={enc_path}",
+                        fpath,
+                        min(block_size, entry.size - offset),
+                        offset=offset,
+                        cancelled=cancelled,
+                        on_chunk=_on_chunk,
+                        file_obj=fh,
+                    )
+                    if st not in (200, 201):
+                        break
+                    wait_if_paused(bool(f_resp.get("paused")))
             if st == 507:
                 raise GameTransferError(tr("game_transfer.err_disk_full"))
             if st not in (200, 201):
@@ -1192,6 +1416,7 @@ def send_game_to_peer(
                     len(entries),
                     entry.rel_path,
                     bytes_sent / elapsed,
+                    pausable=pausable,
                 ))
 
         # 5. Atomic idempotent commit on receiver.

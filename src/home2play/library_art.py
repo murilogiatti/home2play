@@ -21,6 +21,8 @@ from . import steamgriddb
 from .app_paths import data_dir
 
 CAPSULE_ONLY = ("capsule",)
+ART_SUFFIXES = ("p", "", "_hero", "_logo")
+ART_EXTS = (".png", ".jpg")
 
 
 def covers_dir() -> Path:
@@ -31,6 +33,59 @@ def covers_dir() -> Path:
 def cover_file_id(key: str) -> int:
     """Stable number naming a Library row's cover file, like a shortcut appid names Steam's."""
     return zlib.crc32(key.encode("utf-8"))
+
+
+def collect_game_artwork(
+    kind: str,
+    game_dir: Path,
+    grid_dir: Path | None,
+    row_key: str = "",
+) -> dict[str, Path]:
+    """Return existing artwork files keyed by Steam grid suffix ('p', '', '_hero', '_logo')."""
+    found: dict[str, Path] = {}
+    search_bases: list[tuple[Path, int]] = []
+    if kind == "steam" and grid_dir is not None and row_key.startswith("steam:"):
+        try:
+            search_bases.append((grid_dir, int(row_key.split(":", 1)[1])))
+        except (IndexError, ValueError):
+            pass
+    sa_key = f"standalone:{game_dir}"
+    search_bases.append((covers_dir(), cover_file_id(sa_key)))
+    if row_key and row_key != sa_key and not row_key.startswith("steam:"):
+        search_bases.append((covers_dir(), cover_file_id(row_key)))
+
+    for base_dir, fid in search_bases:
+        for suffix in ART_SUFFIXES:
+            if suffix in found:
+                continue
+            for ext in ART_EXTS:
+                cand = base_dir / f"{fid}{suffix}{ext}"
+                if cand.is_file() and not cand.is_symlink():
+                    found[suffix] = cand
+                    break
+    return found
+
+
+def copy_standalone_art_to_steam(game_dir: Path, grid_dir: Path, appid_u32: int) -> int:
+    """Copy any saved standalone artwork for *game_dir* into Steam's grid folder for *appid_u32*."""
+    src_dir = covers_dir()
+    if not src_dir.is_dir() or grid_dir.is_symlink():
+        return 0
+    fid = cover_file_id(f"standalone:{game_dir}")
+    copied = 0
+    for suffix in ART_SUFFIXES:
+        if any((grid_dir / f"{appid_u32}{suffix}{ext}").is_file() for ext in ART_EXTS):
+            continue
+        for ext in ART_EXTS:
+            src = src_dir / f"{fid}{suffix}{ext}"
+            if src.is_file() and not src.is_symlink():
+                grid_dir.mkdir(parents=True, exist_ok=True)
+                dst = grid_dir / f"{appid_u32}{suffix}{ext}"
+                if not dst.is_symlink():
+                    dst.write_bytes(src.read_bytes())
+                    copied += 1
+                break
+    return copied
 
 
 @dataclass(frozen=True)

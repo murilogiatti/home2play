@@ -1571,7 +1571,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         ):
             w.setEnabled(lib_idle)
         for w in (self.btn_install, self.btn_adopt_games, self.btn_install_back, self.btn_choice_installer,
-                  self.btn_choice_folder):
+                  self.btn_choice_folder, self.btn_install_from_device):
             w.setEnabled(install_idle)
         for name in ("btn_extract",):
             widget = getattr(self, name, None)

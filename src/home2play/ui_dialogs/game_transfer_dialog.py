@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __app_name__, library_extras
-from ..app_paths import data_dir
 from ..i18n import tr
 from ..lan_game_transfer import (
     GameReceiveController,
@@ -36,6 +35,8 @@ from ..lan_game_transfer import (
 from ..lan_service import LanService, LanServiceLease
 from ..lan_sync import format_address, get_local_ips, list_trusted_peers
 from ..library import Library, discover_libraries, ensure_library, internal_library_root
+from ..library_art import collect_game_artwork, cover_file_id
+from ..library_art import covers_dir as art_covers_dir
 from ..modes import STEAM
 from ..play_monitor import running_game_prefixes
 from ..standalone import StandaloneGame
@@ -46,6 +47,17 @@ from ..vdf_queue import QueuedVdfEdit
 
 if TYPE_CHECKING:
     from ..ui import MainWindow
+
+
+def _pause_button() -> QPushButton:
+    btn_pause = QPushButton(tr("game_transfer.pause"))
+    btn_pause.setAutoDefault(False)
+    btn_pause.setCheckable(True)
+    btn_pause.toggled.connect(
+        lambda checked: btn_pause.setText(tr("game_transfer.resume" if checked else "game_transfer.pause"))
+    )
+    btn_pause.hide()
+    return btn_pause
 
 
 def _fmt_bytes(num: int) -> str:
@@ -123,6 +135,8 @@ def open_send_game_dialog(win: MainWindow, game: StandaloneGame, *, row_key: str
     btn_sync_saves.hide()
     foot.addWidget(btn_sync_saves)
     foot.addStretch(1)
+    btn_pause = _pause_button()
+    foot.addWidget(btn_pause)
     btn_send = QPushButton(tr("game_transfer.btn_send"))
     btn_send.setObjectName("primaryBtn")
     btn_send.setEnabled(False)
@@ -133,6 +147,8 @@ def open_send_game_dialog(win: MainWindow, game: StandaloneGame, *, row_key: str
 
     bridge = _TransferSignalBridge(dlg)
     cancel_ev = threading.Event()
+    pause_ev = threading.Event()
+    btn_pause.toggled.connect(lambda checked: pause_ev.set() if checked else pause_ev.clear())
     state = {"open": True, "sending": False}
 
     def _selected_peer() -> str:
@@ -172,6 +188,10 @@ def open_send_game_dialog(win: MainWindow, game: StandaloneGame, *, row_key: str
 
     def _on_progress(p: GameTransferProgress) -> None:
         if not state["open"]:
+            return
+        btn_pause.setVisible(p.pausable and p.phase in ("transferring", "remote_pause"))
+        if p.phase == "remote_pause":
+            lbl_status.setText(tr("game_transfer.remote_pause"))
             return
         prog_bar.show()
         if p.phase == "waiting_approval":
@@ -220,7 +240,9 @@ def open_send_game_dialog(win: MainWindow, game: StandaloneGame, *, row_key: str
 
         note = library_extras.game_note(win.settings, row_key) if row_key else ""
         status_code = library_extras.game_status(win.settings, row_key) if row_key else ""
-        cpath = cover_path("standalone", game, win.paths, row_key)
+        kind = "steam" if row_key.startswith("steam:") else "standalone"
+        art_files = collect_game_artwork(kind, game.game_dir, win.paths.grid_dir if win.paths else None, row_key)
+        cpath = art_files.get("p") or cover_path(kind, game, win.paths, row_key)
 
         worker = SteamOpWorker(
             lambda: send_game_to_peer(
@@ -229,7 +251,9 @@ def open_send_game_dialog(win: MainWindow, game: StandaloneGame, *, row_key: str
                 note=note,
                 status_code=status_code,
                 cover_file=cpath,
+                artwork_files=art_files,
                 cancelled=cancel_ev.is_set,
+                paused=pause_ev.is_set,
                 on_progress=bridge.progress.emit,
             )
         )
@@ -237,6 +261,8 @@ def open_send_game_dialog(win: MainWindow, game: StandaloneGame, *, row_key: str
 
         def _done(res: object) -> None:
             state["sending"] = False
+            btn_pause.hide()
+            btn_pause.setChecked(False)
             btn_cancel.setText(tr("configure.btn_close"))
             _update_send_btn()
             if not state["open"]:
@@ -257,6 +283,8 @@ def open_send_game_dialog(win: MainWindow, game: StandaloneGame, *, row_key: str
 
         def _fail(err: str) -> None:
             state["sending"] = False
+            btn_pause.hide()
+            btn_pause.setChecked(False)
             btn_cancel.setText(tr("configure.btn_close"))
             _update_send_btn()
             if not state["open"]:
@@ -278,8 +306,9 @@ def open_send_game_dialog(win: MainWindow, game: StandaloneGame, *, row_key: str
     def _open_saves_sync() -> None:
         from .lan_sync_dialog import open_lan_sync_dialog
 
+        peer_id = _selected_peer()
         dlg.accept()
-        open_lan_sync_dialog(win)
+        open_lan_sync_dialog(win, initial_peer_id=peer_id, from_game_transfer=True)
 
     btn_send.clicked.connect(_start_send)
     btn_cancel.clicked.connect(_on_cancel_or_close)
@@ -309,19 +338,24 @@ def open_send_game_dialog(win: MainWindow, game: StandaloneGame, *, row_key: str
 
 
 def _apply_received_extras(win: MainWindow, game: StandaloneGame, offer: GameTransferOffer) -> None:
-    key = f"standalone:{game.uid}" if game.uid else ""
-    if key:
-        if offer.note:
-            library_extras.set_game_note(win.settings, key, offer.note)
-        if offer.status:
-            library_extras.set_game_status(win.settings, key, offer.status)
-    if offer.cover_bytes and offer.cover_ext and game.uid:
+    key = f"standalone:{game.game_dir}"
+    if offer.note:
+        library_extras.set_game_note(win.settings, key, offer.note)
+    if offer.status:
+        library_extras.set_game_status(win.settings, key, offer.status)
+    art_items = dict(offer.artwork)
+    if offer.cover_bytes and offer.cover_ext and "p" not in art_items:
+        art_items["p"] = (offer.cover_ext, offer.cover_bytes)
+    if art_items:
         try:
-            covers_dir = data_dir() / "covers"
-            covers_dir.mkdir(parents=True, exist_ok=True)
-            (covers_dir / f"{game.uid}{offer.cover_ext}").write_bytes(offer.cover_bytes)
+            cdir = art_covers_dir()
+            cdir.mkdir(parents=True, exist_ok=True)
+            fid = cover_file_id(key)
+            for suffix, (raw_ext, payload) in art_items.items():
+                ext = ".jpg" if raw_ext.lower() == ".jpeg" else raw_ext.lower()
+                (cdir / f"{fid}{suffix}{ext}").write_bytes(payload)
         except OSError as exc:
-            logging.debug("Could not write received cover: %s", exc)
+            logging.debug("Could not write received artwork: %s", exc)
 
 
 def open_receive_game_dialog(win: MainWindow) -> None:
@@ -396,6 +430,8 @@ def open_receive_game_dialog(win: MainWindow) -> None:
     btn_sync_saves.hide()
     foot.addWidget(btn_sync_saves)
     foot.addStretch(1)
+    btn_pause = _pause_button()
+    foot.addWidget(btn_pause)
     btn_close = QPushButton(tr("configure.btn_close"))
     btn_close.setDefault(True)
     foot.addWidget(btn_close)
@@ -451,9 +487,13 @@ def open_receive_game_dialog(win: MainWindow) -> None:
         on_committed=bridge.committed.emit,
     )
 
+    btn_pause.toggled.connect(controller.set_paused)
+
     def _on_offer(offer: GameTransferOffer) -> None:
         if not state["open"]:
             return
+        btn_pause.setChecked(False)
+        btn_pause.hide()
         current_offer[0] = offer
         _populate_libraries()
         lbl_offer.setText(
@@ -472,7 +512,18 @@ def open_receive_game_dialog(win: MainWindow) -> None:
     def _on_progress(p: GameTransferProgress) -> None:
         if not state["open"]:
             return
+        btn_pause.setVisible(p.pausable and p.phase in ("transferring", "remote_pause"))
+        if p.phase == "remote_pause":
+            lbl_status.setText(tr("game_transfer.remote_pause"))
+            return
         prog_bar.show()
+        if p.phase == "cancelled":
+            current_offer[0] = None
+            btn_pause.setChecked(False)
+            prog_bar.hide()
+            lbl_status.clear()
+            lbl_waiting.show()
+            return
         if p.phase == "transferring":
             prog_bar.setRange(0, 1000)
             pct = int(1000 * p.bytes_done / max(1, p.bytes_total)) if p.bytes_total else 1000
@@ -549,8 +600,10 @@ def open_receive_game_dialog(win: MainWindow) -> None:
     def _open_saves_sync() -> None:
         from .lan_sync_dialog import open_lan_sync_dialog
 
+        offer = current_offer[0]
+        peer_id = offer.peer_id if offer is not None else ""
         dlg.accept()
-        open_lan_sync_dialog(win)
+        open_lan_sync_dialog(win, initial_peer_id=peer_id, from_game_transfer=True)
 
     btn_accept.clicked.connect(_accept)
     btn_decline.clicked.connect(_decline)

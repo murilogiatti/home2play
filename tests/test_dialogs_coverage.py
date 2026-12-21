@@ -616,6 +616,7 @@ def test_lan_edit_and_forget_saved_peer(
     def done(dialog: QDialog) -> bool:
         assert lan_sync.list_trusted_peers() == {}
         assert not _button(dialog, "lan_sync.btn_forget").isEnabled()
+        server.open_pairing.assert_called_once_with()
         return _escape(dialog)
 
     _modal(lambda: lan_sync_dialog.open_lan_sync_dialog(window), [
@@ -1232,3 +1233,83 @@ def test_configure_hero_chips_and_collapsibles(
         return _escape(dialog)
 
     _modal(lambda: configure_game_dialog.open_configure_game_dialog(window), [check])
+
+
+def test_lan_send_pause_button(window: ui.MainWindow, game: StandaloneGame, monkeypatch: pytest.MonkeyPatch) -> None:
+    from home2play.lan_game_transfer import GameTransferProgress, GameTransferResult
+    from home2play.ui_dialogs import game_transfer_dialog as dialog
+
+    monkeypatch.setattr(dialog, "running_game_prefixes", lambda _: set())
+    monkeypatch.setattr(dialog, "cover_path", lambda *_: None)
+    monkeypatch.setattr(dialog, "list_trusted_peers", lambda: {"id": {"device": "Deck", "address": "192.168.1.2"}})
+    monkeypatch.setattr(dialog, "quick_game_size", lambda _: (1, 100))
+    observed = Event()
+
+    def send(_peer, _game, *, on_progress, paused, cancelled, **kwargs):
+        on_progress(GameTransferProgress("transferring", 50, 100, 0, 1))
+        deadline = monotonic() + 4
+        while not cancelled() and monotonic() < deadline:
+            if paused():
+                observed.set()
+            elif observed.is_set():
+                return GameTransferResult("Game", 1, 0, 100, 100)
+            QTest.qSleep(5)
+        raise AssertionError("Pause/resume timed out")
+
+    monkeypatch.setattr(dialog, "send_game_to_peer", send)
+
+    def start(dlg: QDialog) -> bool:
+        assert _button(dlg, "game_transfer.pause").isHidden()
+        _button(dlg, "game_transfer.btn_send").click()
+        return True
+
+    def pause(dlg: QDialog) -> bool:
+        button = _button(dlg, "game_transfer.pause")
+        if not button.isVisible():
+            return False
+        button.click()
+        return True
+
+    def resume(dlg: QDialog) -> bool:
+        if not observed.is_set():
+            return False
+        _button(dlg, "game_transfer.resume").click()
+        return True
+
+    def finish(dlg: QDialog) -> bool:
+        if not _button(dlg, "game_transfer.btn_sync_saves").isVisible():
+            return False
+        assert _button(dlg, "game_transfer.pause").isHidden()
+        return _escape(dlg)
+
+    _modal(lambda: dialog.open_send_game_dialog(window, game), [start, pause, resume, finish])
+
+
+def test_devices_filters_tunnel_and_reopens_pairing(window: ui.MainWindow, monkeypatch: pytest.MonkeyPatch) -> None:
+    from home2play.ui_dialogs import devices_dialog as dialog
+
+    server = Mock(activity=lan_sync.LanSyncActivity(), port=1234)
+    server.open_pairing.side_effect = lambda: setattr(server, "activity", lan_sync.LanSyncActivity(pairing_open=True))
+    monkeypatch.setattr(window.lan_service, "acquire", lambda *_: Mock(server=server))
+    monkeypatch.setattr(dialog, "list_network_interfaces", lambda: [
+        lan_sync.NetworkInterface("tailscale0", "100.70.1.2", 32, None, True),
+        lan_sync.NetworkInterface("radio", "192.168.1.2", 24, "192.168.1.255", False),
+    ])
+    monkeypatch.setattr(dialog, "discover_peers", lambda **_: [])
+    peers = {"peer": {"device": "Deck", "address": "192.168.1.3"}}
+    monkeypatch.setattr(dialog, "list_trusted_peers", lambda: peers.copy())
+    monkeypatch.setattr(dialog, "forget_trusted_peer", lambda key: bool(peers.pop(key)))
+    monkeypatch.setattr(dialog, "ask_yes_no", lambda *_: True)
+
+    def forget(dlg: QDialog) -> bool:
+        if not any(label.text() == "192.168.1.2:1234" for label in dlg.findChildren(QLabel)):
+            return False
+        server.open_pairing.assert_not_called()
+        dlg.findChild(QListWidget, "devices_saved_peers").setCurrentRow(0)
+        _button(dlg, "lan_sync.btn_forget").click()
+        server.open_pairing.assert_called_once_with()
+        assert _button(dlg, "lan_sync.btn_close_pair_mode").isVisible()
+        assert not peers
+        return _escape(dlg)
+
+    _modal(lambda: dialog.open_devices_dialog(window), [forget])

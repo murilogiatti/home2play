@@ -139,7 +139,8 @@ def test_discovery_reply_requires_open_pairing_lan_source_and_padding() -> None:
     query = _discovery_query()
     assert lan_sync._discovery_reply(query, "8.8.8.8", httpd) is None
     assert lan_sync._discovery_reply(query.rstrip(), "127.0.0.1", httpd) is None
-    reply = lan_sync._discovery_reply(query, "100.64.1.2", httpd)
+    assert lan_sync._discovery_reply(query, "100.64.1.2", httpd) is None
+    reply = lan_sync._discovery_reply(query, "192.168.1.2", httpd)
     assert reply is not None and len(reply) <= len(query)
     assert 1 <= len(json.loads(reply)["device"]) <= 64
     httpd.device_name = " " * 64 + "Deck"
@@ -237,7 +238,7 @@ def test_discovery_bind_is_exclusive_and_repeated_start_reuses_listener(
         tcp.assert_called_once()
         udp_socket.assert_called_once()
         udp.bind.assert_called_once_with(("127.0.0.1", 0))
-        udp.setsockopt.assert_not_called()
+        udp.setsockopt.assert_called_once_with(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         tcp_thread.start.assert_called_once()
         udp_thread.start.assert_called_once()
     httpd.shutdown.assert_called_once()
@@ -343,7 +344,7 @@ def test_network_interfaces_use_live_link_flags_and_prefixes(monkeypatch: pytest
         lan_sync.NetworkInterface("short31", "192.168.7.10", 31, None, True),
         lan_sync.NetworkInterface("short32", "192.168.7.12", 32, None, True),
     ]
-    assert lan_sync.get_local_ips() == ["172.20.4.5", "192.168.5.10", "100.70.1.2", "192.168.7.10", "192.168.7.12"]
+    assert lan_sync.get_local_ips() == ["172.20.4.5", "192.168.5.10"]
     assert lan_sync.get_local_ips() == ["192.168.6.18"]
     assert lan_sync.get_local_ips() == []
     assert [entry.args[0] for entry in capture.call_args_list] == [["ip", "-j", "-4", "addr", "show", "up"]] * 4
@@ -454,6 +455,31 @@ def test_discovery_port_in_use_keeps_tcp_pairing_available(tmp_path: Path, caplo
             assert server.discovery_port is None
             assert "Could not listen for LAN discovery" in caplog.text
             assert _pair(server, tmp_path / "client.json") == server.device_id
+
+
+def test_discover_peers_reuses_local_server_discovery_socket(tmp_path: Path) -> None:
+    client_trusted = tmp_path / "client.json"
+    host_trusted = tmp_path / "host.json"
+    with lan_sync.LanSyncServer(
+        tmp_path / "client_repo", device_name="LocalPC", bind_host="127.0.0.1", discovery_port=0,
+        trusted_path=client_trusted, enabled_services=("pairing",),
+    ) as client_srv:
+        assert client_srv.discovery_port is not None
+        shared_port = client_srv.discovery_port
+        client_srv.open_pairing()
+        with lan_sync.LanSyncServer(
+            tmp_path / "host_repo", device_name="RemoteDeck", bind_host="127.0.0.2", discovery_port=shared_port,
+            trusted_path=host_trusted, enabled_services=("pairing",),
+        ) as host_srv:
+            assert host_srv.discovery_port == shared_port
+            host_srv.open_pairing()
+            peers = lan_sync.discover_peers(
+                0.5, port=shared_port, targets=["127.0.0.1", "127.0.0.2"], trusted_path=client_trusted,
+            )
+            assert peers == [
+                lan_sync.DiscoveredPeer("RemoteDeck", host_srv.device_id, "127.0.0.2", host_srv.port),
+            ]
+    assert lan_sync._get_discovery_hub(shared_port, client_srv.device_id) is None
 
 
 def test_pairing_code_uses_fixed_roles_and_fresh_nonces() -> None:
@@ -2357,3 +2383,16 @@ def test_receiver_rejects_missing_manifest_mismatched_id_digest_or_duplicates(tm
     with pytest.raises(lan_sync._RevisionError) as exc:
         lan_sync._receive_revision(target, len(raw_d), hashlib.sha256(raw_d).hexdigest(), io.BytesIO(raw_d).read)
     assert exc.value.reason == "invalid_zip" and not target.exists()
+
+
+def test_sync_with_peer_reports_when_peer_saves_service_is_closed(tmp_path: Path) -> None:
+    host_trusted = tmp_path / "host.json"
+    client_trusted = tmp_path / "client.json"
+    with lan_sync.LanSyncServer(
+        tmp_path / "host_repo", device_name="SteamDeck", bind_host="127.0.0.1",
+        discovery_port=None, trusted_path=host_trusted, enabled_services=("pairing",),
+    ) as server:
+        peer_id = _pair(server, client_trusted)
+        with pytest.raises(lan_sync.LanSyncError) as exc:
+            lan_sync.sync_with_peer(peer_id, tmp_path / "client_repo", trusted_path=client_trusted)
+        assert str(exc.value) == tr("lan_sync.err.peer_not_syncing", device="SteamDeck")

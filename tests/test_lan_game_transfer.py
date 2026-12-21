@@ -161,3 +161,255 @@ def test_peer_without_game_receive_capability_fails_clearly(tmp_path: Path) -> N
         peer_id = _pair_devices(lease.server, client_trusted)
         with pytest.raises(lgt.GameTransferError):
             lgt.send_game_to_peer(peer_id, src_game, trusted_path=client_trusted)
+
+
+@pytest.mark.parametrize("side", ["sender", "receiver", "cancel"])
+def test_pause_inside_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, side: str) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(lgt, "PAUSE_BLOCK_BYTES", 8192)
+    game = _make_source_game(tmp_path / "src")
+    dest = ensure_library(tmp_path / "dest", internal=True)
+    host, client = tmp_path / "host.json", tmp_path / "client.json"
+    pause, stopped, cancel = Event(), Event(), Event()
+    progress = []
+    committed = []
+
+    def received(p: lgt.GameTransferProgress) -> None:
+        if p.phase == "transferring":
+            progress.append(p.bytes_done)
+            if p.current_file == "data.pak" and not stopped.is_set():
+                if side == "receiver":
+                    controller.set_paused(True)
+                else:
+                    pause.set()
+        elif p.phase == "remote_pause":
+            stopped.set()
+
+    def sent(p: lgt.GameTransferProgress) -> None:
+        if p.phase == "remote_pause":
+            stopped.set()
+
+    controller = lgt.GameReceiveController(
+        on_offer=lambda offer: controller.accept_offer(offer.session_id, dest),
+        on_progress=received, on_committed=lambda g, *_: committed.append(g),
+    )
+    svc = LanService(bind_host="127.0.0.1", port=0, discovery_port=None, trusted_path=host)
+    with svc.acquire("game_receive", "pairing", game_transfer_handler=controller) as lease:
+        peer = _pair_devices(lease.server, client)
+        assert lan_sync.forget_trusted_peer(lan_sync.get_self_device_id(client), host)
+        assert _pair_devices(lease.server, client) == peer
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            job = pool.submit(
+                lgt.send_game_to_peer, peer, game, trusted_path=client, paused=pause.is_set,
+                on_progress=sent, cancelled=cancel.is_set,
+            )
+            try:
+                assert stopped.wait(5)
+                before = progress.copy()
+                assert 0 < before[-1] < 70000
+                with pytest.raises(TimeoutError):
+                    job.result(timeout=0.3)
+                assert progress == before
+                if side == "cancel":
+                    cancel.set()
+                    with pytest.raises(lgt.GameTransferCancelled):
+                        job.result(timeout=5)
+                    assert not committed and not list(dest.games_dir.rglob(".part-*"))
+                    return
+                pause.clear()
+                controller.set_paused(False)
+                result = job.result(timeout=5)
+                assert result.bytes_sent == result.bytes_total == 74098
+                assert progress == sorted(set(progress))
+                assert (committed[0].game_dir / "data.pak").read_bytes() == b"PAKDATA" * 10000
+            finally:
+                cancel.set()
+
+
+def test_lost_block_response_is_idempotent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(lgt, "PAUSE_BLOCK_BYTES", 8192)
+    game = _make_source_game(tmp_path / "src")
+    dest = ensure_library(tmp_path / "dest", internal=True)
+    host, client = tmp_path / "host.json", tmp_path / "client.json"
+    original_send = lan_sync._SyncRequestHandler._send
+    dropped = set()
+
+    def send(handler, status, *args, **kwargs):
+        if handler.command == "PUT" and handler.headers.get("X-File-Offset") and status not in dropped:
+            dropped.add(status)
+            handler.close_connection = True
+            return
+        return original_send(handler, status, *args, **kwargs)
+
+    monkeypatch.setattr(lan_sync._SyncRequestHandler, "_send", send)
+    controller = lgt.GameReceiveController(on_offer=lambda offer: controller.accept_offer(offer.session_id, dest))
+    svc = LanService(bind_host="127.0.0.1", port=0, discovery_port=None, trusted_path=host)
+    with svc.acquire("game_receive", "pairing", game_transfer_handler=controller) as lease:
+        peer = _pair_devices(lease.server, client)
+        assert lan_sync.forget_trusted_peer(peer, client)
+        assert _pair_devices(lease.server, client) == peer
+        result = lgt.send_game_to_peer(peer, game, trusted_path=client)
+        assert dropped == {200, 201}
+        assert result.bytes_sent == result.bytes_total == 74098
+        assert controller._session is not None
+        assert controller._session.bytes_received == result.bytes_sent
+        assert (Path(result.installed_dir) / "data.pak").read_bytes() == b"PAKDATA" * 10000
+
+
+def test_apply_received_extras_writes_library_cover_and_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtCore import QSettings
+
+    from home2play import library_extras
+    from home2play.library_art import cover_file_id, covers_dir
+    from home2play.ui_dialogs.game_transfer_dialog import _apply_received_extras
+    from home2play.ui_library_grid import cover_path
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(tmp_path / "config"))
+    settings = QSettings(str(tmp_path / "config" / "test.ini"), QSettings.Format.IniFormat)
+    game = _make_source_game(tmp_path / "recv")
+    png_bytes = b"\x89PNG\r\n\x1a\ncover"
+    offer = lgt.GameTransferOffer(
+        session_id="a" * 32,
+        peer_id="b" * 32,
+        peer_device="Desktop",
+        peer_fp="c" * 64,
+        name=game.name,
+        exe_rel="bin/game.exe",
+        total_bytes=100,
+        file_count=1,
+        steam_appid=None,
+        winedlloverrides="",
+        note="Jogando no Deck",
+        status="playing",
+        cover_ext=".jpeg",
+        cover_bytes=png_bytes,
+    )
+
+    class _FakeWin:
+        def __init__(self, s: QSettings) -> None:
+            self.settings = s
+
+    _apply_received_extras(_FakeWin(settings), game, offer)  # type: ignore[arg-type]
+    key = f"standalone:{game.game_dir}"
+    assert library_extras.game_note(settings, key) == "Jogando no Deck"
+    assert library_extras.game_status(settings, key) == "playing"
+    expected_cover = covers_dir() / f"{cover_file_id(key)}p.jpg"
+    assert expected_cover.is_file()
+    assert expected_cover.read_bytes() == png_bytes
+    assert cover_path("standalone", game, None, key) == expected_cover
+
+
+def test_dynamic_artwork_transfer_and_steam_grid_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtCore import QSettings
+
+    from home2play.library_art import collect_game_artwork, copy_standalone_art_to_steam, cover_file_id, covers_dir
+    from home2play.ui_dialogs.game_transfer_dialog import _apply_received_extras
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(tmp_path / "config"))
+    settings = QSettings(str(tmp_path / "config" / "test.ini"), QSettings.Format.IniFormat)
+
+    game = _make_source_game(tmp_path / "src")
+    src_grid = tmp_path / "src_grid"
+    src_grid.mkdir()
+    src_appid = 123456789
+    payloads = {
+        "p": (".png", b"\x89PNG\r\n\x1a\ncapsule"),
+        "": (".jpg", b"\xff\xd8\xffheader"),
+        "_hero": (".png", b"\x89PNG\r\n\x1a\nhero"),
+        "_logo": (".png", b"\x89PNG\r\n\x1a\nlogo"),
+    }
+    for suffix, (ext, data) in payloads.items():
+        (src_grid / f"{src_appid}{suffix}{ext}").write_bytes(data)
+
+    art_files = collect_game_artwork("steam", game.game_dir, src_grid, f"steam:{src_appid}")
+    assert set(art_files) == {"p", "", "_hero", "_logo"}
+
+    dest = ensure_library(tmp_path / "dest", internal=True)
+    host, client = tmp_path / "host.json", tmp_path / "client.json"
+    received: list[tuple[StandaloneGame, lgt.GameTransferOffer]] = []
+    controller = lgt.GameReceiveController(
+        on_offer=lambda offer: controller.accept_offer(offer.session_id, dest),
+        on_committed=lambda g, offer, _mode: received.append((g, offer)),
+    )
+    svc = LanService(bind_host="127.0.0.1", port=0, discovery_port=None, trusted_path=host)
+    with svc.acquire("game_receive", "pairing", game_transfer_handler=controller) as lease:
+        peer = _pair_devices(lease.server, client)
+        lgt.send_game_to_peer(peer, game, artwork_files=art_files, trusted_path=client)
+
+    assert len(received) == 1
+    recv_game, recv_offer = received[0]
+    assert set(recv_offer.artwork) == {"p", "", "_hero", "_logo"}
+
+    class _FakeWin:
+        def __init__(self, s: QSettings) -> None:
+            self.settings = s
+
+    _apply_received_extras(_FakeWin(settings), recv_game, recv_offer)  # type: ignore[arg-type]
+    fid = cover_file_id(f"standalone:{recv_game.game_dir}")
+    for suffix, (ext, data) in payloads.items():
+        assert (covers_dir() / f"{fid}{suffix}{ext}").read_bytes() == data
+
+    dst_grid = tmp_path / "dst_grid"
+    dst_appid = 987654321
+    assert copy_standalone_art_to_steam(recv_game.game_dir, dst_grid, dst_appid) == 4
+    for suffix, (ext, data) in payloads.items():
+        assert (dst_grid / f"{dst_appid}{suffix}{ext}").read_bytes() == data
+
+
+def test_receiver_speed_excludes_resumed_bytes_after_cancel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    game = _make_source_game(tmp_path / "src")
+    dest = ensure_library(tmp_path / "dest", internal=True)
+    host, client = tmp_path / "host.json", tmp_path / "client.json"
+
+    import threading
+
+    # First attempt: cancel right after data.pak (70,000 bytes) is written so it stays in staging.
+    cancel_first = threading.Event()
+    first_events: list[lgt.GameTransferProgress] = []
+
+    def on_prog_first(p: lgt.GameTransferProgress) -> None:
+        first_events.append(p)
+        if p.phase == "transferring" and p.files_done >= 1:
+            cancel_first.set()
+
+    controller = lgt.GameReceiveController(
+        on_offer=lambda offer: controller.accept_offer(offer.session_id, dest),
+        on_progress=on_prog_first,
+    )
+    svc = LanService(bind_host="127.0.0.1", port=0, discovery_port=None, trusted_path=host)
+    with svc.acquire("game_receive", "pairing", game_transfer_handler=controller) as lease:
+        peer = _pair_devices(lease.server, client)
+        with pytest.raises(lgt.GameTransferCancelled):
+            lgt.send_game_to_peer(peer, game, trusted_path=client, cancelled=cancel_first.is_set)
+
+        # Second attempt (resume): manifest already has >=1 file in staging; initial speed must be 0.0,
+        # and transferred bytes must only count the newly sent bytes, not already_bytes.
+        resume_events: list[lgt.GameTransferProgress] = []
+        controller._on_progress = resume_events.append
+        result = lgt.send_game_to_peer(peer, game, trusted_path=client)
+        assert result.files_skipped >= 1
+        assert result.bytes_sent < result.bytes_total
+        first_transfer_event = next(e for e in resume_events if e.phase == "transferring")
+        assert first_transfer_event.bytes_done > 0
+        assert first_transfer_event.speed_bps == 0.0
+        assert controller._session is not None
+        assert controller._session.bytes_transferred == result.bytes_sent
+        assert controller._session.bytes_received == result.bytes_total

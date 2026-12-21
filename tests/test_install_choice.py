@@ -1,4 +1,4 @@
-"""Install tab: three intent cards, two steps, drops routed by classify_source, wrong-step warning."""
+"""Install tab: four intent cards, two steps, drops routed by classify_source, wrong-step warning."""
 
 from __future__ import annotations
 
@@ -71,11 +71,12 @@ def _samples(root: Path) -> tuple[Path, Path, Path, Path]:
     return setup, game_dir, game_exe, zip_file
 
 
-def test_install_tab_starts_on_three_big_cards() -> None:
+def test_install_tab_starts_on_four_big_cards() -> None:
     with _window() as (_app, win, _root):
         assert win._install_stage == STAGE_CHOICE
         assert win.install_stack.currentIndex() == 0
-        for card in (win.btn_choice_installer, win.btn_choice_folder, win.btn_adopt_games):
+        for card in (win.btn_choice_installer, win.btn_choice_folder, win.btn_adopt_games, win.btn_install_from_device):
+            assert win.install_choice_page.isAncestorOf(card)
             assert card.minimumHeight() >= 48
             assert card.accessibleName() and card.accessibleDescription()
         assert win.btn_choice_installer.accessibleName() == tr("install.choice_installer_title")
@@ -196,7 +197,8 @@ def test_back_and_cards_are_locked_while_an_install_runs() -> None:
         win._set_install_stage(STAGE_INSTALLER)
         win._begin_busy("install")
         try:
-            for button in (win.btn_install_back, win.btn_choice_installer, win.btn_choice_folder, win.btn_adopt_games):
+            for button in (win.btn_install_back, win.btn_choice_installer, win.btn_choice_folder, win.btn_adopt_games,
+                           win.btn_install_from_device):
                 assert not button.isEnabled()
             win._set_install_stage(STAGE_CHOICE)  # nothing, not even in code, may hide Cancel and the log
             win._set_install_stage(STAGE_FOLDER)

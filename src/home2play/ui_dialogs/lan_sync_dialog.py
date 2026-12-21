@@ -41,6 +41,7 @@ from ..lan_sync import (
     forget_trusted_peer,
     format_address,
     get_local_ips,
+    lan_interfaces,
     list_network_interfaces,
     list_trusted_peers,
     pair_with_peer,
@@ -213,7 +214,9 @@ class _ClientPairPrompt(_PairPrompt):
         self._finish_request(False)
 
 
-def open_lan_sync_dialog(win: MainWindow) -> None:
+def open_lan_sync_dialog(
+    win: MainWindow, *, initial_peer_id: str = "", from_game_transfer: bool = False,
+) -> None:
     """Open the on-demand LAN P2P Save Sync dialog."""
     from .save_sync_dialog import collect_save_targets, open_save_sync_dialog
 
@@ -300,6 +303,10 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     intro_lbl.setWordWrap(True)
     layout.addWidget(intro_lbl)
 
+    lbl_transfer_notice = note_label(tr("lan_sync.transfer_sync_notice"), kind="WarningText")
+    lbl_transfer_notice.setVisible(from_game_transfer)
+    layout.addWidget(lbl_transfer_notice)
+
     share_card, s_lay, s_top = section_card(tr("lan_sync.card_this_device"))
     btn_pair_mode = QPushButton(tr("lan_sync.btn_pair_mode"))
     btn_pair_mode.setEnabled(False)
@@ -350,6 +357,17 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     peers_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     c_lay.addWidget(peers_list)
 
+    btn_toggle_pair = QPushButton(tr("lan_sync.btn_pair_another"))
+    btn_toggle_pair.setAutoDefault(False)
+    btn_toggle_pair.setCheckable(True)
+    btn_toggle_pair.hide()
+    c_lay.addWidget(btn_toggle_pair, 0, Qt.AlignmentFlag.AlignLeft)
+
+    pair_section = QWidget()
+    pair_section_lay = QVBoxLayout(pair_section)
+    pair_section_lay.setContentsMargins(0, 0, 0, 0)
+    pair_section_lay.setSpacing(6)
+
     discovery_panel = QWidget()
     discovery_layout = QVBoxLayout(discovery_panel)
     discovery_layout.setContentsMargins(0, 0, 0, 0)
@@ -365,7 +383,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     discovery_layout.addWidget(discovery_list)
     discovery_hint = note_label(tr("lan_sync.discovered_empty"))
     discovery_layout.addWidget(discovery_hint)
-    c_lay.addWidget(discovery_panel)
+    pair_section_lay.addWidget(discovery_panel)
 
     pair_row = QHBoxLayout()
     inp_addr = QLineEdit()
@@ -376,7 +394,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     btn_pair = QPushButton(tr("lan_sync.btn_pair"))
     btn_pair.setAutoDefault(False)
     pair_row.addWidget(btn_pair)
-    c_lay.addLayout(pair_row)
+    pair_section_lay.addLayout(pair_row)
+    c_lay.addWidget(pair_section)
 
     lbl_connect_status = note_label("")
     lbl_connect_status.setTextFormat(Qt.TextFormat.PlainText)
@@ -404,13 +423,33 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             btn_close.setDefault(True)
         QTimer.singleShot(0, dlg, _fit_height)
 
+    def _sync_pair_section_visibility() -> None:
+        has_peers = bool(list_trusted_peers())
+        btn_toggle_pair.setVisible(has_peers)
+        show_pair = (not has_peers) or btn_toggle_pair.isChecked()
+        pair_section.setVisible(show_pair)
+        btn_toggle_pair.setText(
+            tr("lan_sync.btn_hide_pair" if btn_toggle_pair.isChecked() else "lan_sync.btn_pair_another")
+        )
+
+    def _on_toggle_pair(checked: bool) -> None:
+        _sync_pair_section_visibility()
+        if checked:
+            _refresh_discovery()
+        QTimer.singleShot(0, dlg, _fit_height)
+
+    btn_toggle_pair.toggled.connect(_on_toggle_pair)
+
     def _client_prompt_visible(shown: bool) -> None:
         if not state["open"]:
             return
         share_card.setVisible(not shown)
         peers_list.setVisible(not shown)
-        discovery_panel.setVisible(not shown)
-        if not shown:
+        if shown:
+            btn_toggle_pair.hide()
+            pair_section.hide()
+        else:
+            _sync_pair_section_visibility()
             btn_close.setDefault(True)
         lbl_connect_status.setVisible(not shown)
         connect_failures.setVisible(not shown and connect_failures.count() > 0)
@@ -697,7 +736,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     def _load_peers(selected_id: str = "") -> None:
         selected_id = selected_id or _selected_peer_id()
         peers_list.clear()
-        for peer_id, peer in list_trusted_peers().items():
+        trusted = list_trusted_peers()
+        for peer_id, peer in trusted.items():
             item = QListWidgetItem(f"{peer['device']}  ({peer['address']})")
             item.setData(Qt.ItemDataRole.UserRole, peer_id)
             peers_list.addItem(item)
@@ -707,6 +747,10 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             item = QListWidgetItem(tr("lan_sync.peers_empty_item"))
             item.setFlags(Qt.ItemFlag.NoItemFlags)
             peers_list.addItem(item)
+        elif peers_list.currentItem() is None and len(trusted) == 1:
+            peers_list.setCurrentRow(0)
+        if not client_prompt.isVisible():
+            _sync_pair_section_visibility()
         _on_peer_selected()
 
     def _edit_selected() -> None:
@@ -732,6 +776,10 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             try:
                 if forget_trusted_peer(peer_id):
                     _load_peers()
+                    if (server := server_box[0]) is not None:
+                        if not server.activity.pending_pair_id:
+                            server.open_pairing()
+                            _update_stats()
                     lbl_connect_status.setText(tr("lan_sync.forgotten", device=peer["device"]))
             except (RuntimeError, OSError) as exc:
                 lbl_connect_status.setText(str(exc))
@@ -838,7 +886,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
         def _read_addresses() -> tuple[list[NetworkInterface], list[str]]:
             try:
-                interfaces = list_network_interfaces()
+                interfaces = lan_interfaces(list_network_interfaces())
             except Exception as exc:
                 logging.debug("Could not read LAN sync addresses: %s", exc)
                 interfaces = []
@@ -846,14 +894,18 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             return interfaces, ips
 
         def _addresses_ready(result: tuple[list[NetworkInterface], list[str]]) -> None:
-            nonlocal local_ips
+            nonlocal local_ips, discovering
             if not state["open"] or win._closing_pending:
+                discovering = False
                 return
             interfaces, ips = result
             if ips != local_ips:
                 local_ips = ips
                 _show_local_addresses()
                 _fit_height()
+            if not pair_section.isVisible():
+                discovering = False
+                return
             worker = SteamOpWorker(lambda: discover_peers(interfaces=interfaces))
             win._track_worker(worker)
             worker.finished_ok.connect(_show_discovered)
@@ -988,7 +1040,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
     dlg.finished.connect(_on_finished)
     QTimer.singleShot(0, _start_share)
-    _load_peers()
+    _load_peers(initial_peer_id)
     _refresh_discovery()
     discovery_timer.start()
     dlg.exec()

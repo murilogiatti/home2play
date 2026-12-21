@@ -146,7 +146,11 @@ def build_extract_page(win: MainWindow) -> QWidget:
         tr("install.choice_adopt_title"), tr("install.choice_adopt_desc"), tr("adopt.btn_open_tip")
     )
     win.btn_adopt_games.clicked.connect(win._open_adopt_wizard)
-    for card in (win.btn_choice_installer, win.btn_choice_folder, win.btn_adopt_games):
+    win.btn_install_from_device = _intent_card(
+        tr("game_transfer.btn_install_from_device"), tr("game_transfer.btn_install_from_device_desc")
+    )
+    win.btn_install_from_device.clicked.connect(win._open_receive_game_dialog)
+    for card in (win.btn_choice_installer, win.btn_choice_folder, win.btn_adopt_games, win.btn_install_from_device):
         cards_row.addWidget(card, 1)
     choice_lay.addLayout(cards_row)
 
@@ -308,10 +312,6 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.btn_pick_folder.setAccessibleName(tr("install.pick_folder"))
     win.btn_pick_folder.setAccessibleDescription(tr("install.pick_folder_desc"))
     win.btn_pick_folder.clicked.connect(win._pick_game_folder)
-    win.btn_install_from_device = QPushButton(tr("game_transfer.btn_install_from_device"))
-    win.btn_install_from_device.setAccessibleName(tr("game_transfer.btn_install_from_device"))
-    win.btn_install_from_device.setAccessibleDescription(tr("game_transfer.btn_install_from_device_desc"))
-    win.btn_install_from_device.clicked.connect(win._open_receive_game_dialog)
     scan_row.addWidget(lbl_det)
     scan_row.addWidget(win.lbl_scan_folders_count)
     # The buttons wrap onto a second line on a narrow window instead of widening the page.
@@ -320,7 +320,6 @@ def build_add_page(win: MainWindow) -> QWidget:
     scan_buttons_lay.addWidget(win.btn_scan_folders)
     scan_buttons_lay.addWidget(win.btn_pick_folder)
     scan_buttons_lay.addWidget(btn_browse_exe)
-    scan_buttons_lay.addWidget(win.btn_install_from_device)
     scan_buttons.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
     scan_row.addWidget(scan_buttons, 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
     # The folder step's list (header, table, decisions) sits in one box so the installer step can hide it.

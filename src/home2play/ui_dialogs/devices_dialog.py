@@ -31,6 +31,7 @@ from ..lan_sync import (
     forget_trusted_peer,
     format_address,
     get_local_ips,
+    lan_interfaces,
     list_network_interfaces,
     list_trusted_peers,
     pair_with_peer,
@@ -287,6 +288,11 @@ def open_devices_dialog(win: MainWindow, *, parent: QWidget | None = None) -> No
             try:
                 if forget_trusted_peer(peer_id):
                     _load_peers()
+                    if (active := lease_box[0]) is not None:
+                        server = active.server
+                        if not server.activity.pending_pair_id:
+                            server.open_pairing()
+                            _poll()
                     lbl_status.setText(tr("lan_sync.forgotten", device=peer["device"]))
             except (RuntimeError, OSError) as exc:
                 lbl_status.setText(str(exc))
@@ -381,7 +387,7 @@ def open_devices_dialog(win: MainWindow, *, parent: QWidget | None = None) -> No
 
         def _read_addrs():
             try:
-                interfaces = list_network_interfaces()
+                interfaces = lan_interfaces(list_network_interfaces())
             except Exception as exc:
                 logging.debug("Could not read local addresses: %s", exc)
                 interfaces = []

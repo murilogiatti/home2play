@@ -788,9 +788,17 @@ def list_network_interfaces() -> list[NetworkInterface]:
         return []
 
 
+def lan_interfaces(interfaces: Sequence[NetworkInterface]) -> list[NetworkInterface]:
+    """Keep LAN links only, including when the hostname fallback lacks link flags."""
+    return [
+        link for link in interfaces
+        if not link.point_to_point and not (link.name or "").startswith("tailscale")
+        and ipaddress.IPv4Address(link.ip) not in _DISCOVERY_CGNAT
+    ]
+
+
 def get_local_ips() -> list[str]:
-    """Return current non-loopback IPv4 addresses for display to the user."""
-    return list(dict.fromkeys(interface.ip for interface in list_network_interfaces()))
+    return list(dict.fromkeys(link.ip for link in lan_interfaces(list_network_interfaces())))
 
 
 @dataclass(frozen=True)
@@ -808,7 +816,7 @@ def _discovery_source_allowed(host: str) -> bool:
         return False
     return (
         not ip.is_unspecified and not ip.is_multicast and ip != ipaddress.IPv4Address("255.255.255.255")
-        and (ip.is_private or ip.is_link_local or ip.is_loopback or ip in _DISCOVERY_CGNAT)
+        and (ip.is_private or ip.is_link_local or ip.is_loopback)
     )
 
 
@@ -837,6 +845,110 @@ def _discovery_name_char(char: str) -> bool:
     return unicodedata.category(char) not in {"Cc", "Cf", "Cs"}
 
 
+def _parse_discovered_peer(msg: dict[str, Any], host: str, nonce: str) -> DiscoveredPeer | None:
+    if msg.get("type") != "here" or msg.get("nonce") != nonce or not _discovery_source_allowed(host):
+        return None
+    peer_id = _pair_field(msg, "device_id", PEER_ID_RE)
+    name, tcp_port = msg.get("device"), msg.get("port")
+    if (
+        peer_id
+        and isinstance(name, str) and 1 <= len(name) <= 64 and all(map(_discovery_name_char, name))
+        and type(tcp_port) is int and 1 <= tcp_port <= 65535
+    ):
+        return DiscoveredPeer(name, peer_id, host, tcp_port)
+    return None
+
+
+_DISCOVERY_MAX_PEERS_PER_SEARCH = 64
+
+
+class _DiscoveryHub:
+    """Share the server's UDP discovery socket with outgoing searches so replies return to port 28842."""
+
+    def __init__(self, udp: socket.socket, device_id: str) -> None:
+        self._udp = udp
+        self.device_id = device_id
+        self._lock = threading.Lock()
+        self._waiters: dict[str, tuple[threading.Event, dict[str, DiscoveredPeer]]] = {}
+        self._closed = False
+
+    def deliver(self, data: bytes, host: str) -> bool:
+        with self._lock:
+            if not self._waiters:
+                return False
+        if len(data) > _DISCOVERY_MAX_BYTES or not _discovery_source_allowed(host):
+            return False
+        msg = _discovery_json(data)
+        if msg.get("type") != "here":
+            return False
+        nonce = msg.get("nonce")
+        if not isinstance(nonce, str):
+            return True
+        peer = _parse_discovered_peer(msg, host, nonce)
+        if peer is not None:
+            with self._lock:
+                waiter = self._waiters.get(nonce)
+                if waiter is not None:
+                    _event, peers = waiter
+                    if peer.device_id not in peers and len(peers) < _DISCOVERY_MAX_PEERS_PER_SEARCH:
+                        peers[peer.device_id] = peer
+        return True
+
+    def discover(
+        self, query: bytes, nonce: str, targets: Sequence[str], port: int, timeout: float,
+    ) -> dict[str, DiscoveredPeer] | None:
+        event = threading.Event()
+        peers: dict[str, DiscoveredPeer] = {}
+        with self._lock:
+            if self._closed:
+                return None
+            self._waiters[nonce] = (event, peers)
+        try:
+            sent = False
+            for host in targets:
+                try:
+                    self._udp.sendto(query, (host, port))
+                    sent = True
+                except OSError as exc:
+                    logging.debug("Could not send LAN discovery query to %s: %s", host, exc)
+            if not sent:
+                return {}
+            event.wait(max(0.0, timeout))
+            with self._lock:
+                return dict(peers)
+        finally:
+            with self._lock:
+                self._waiters.pop(nonce, None)
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            waiters = list(self._waiters.values())
+            self._waiters.clear()
+        for event, _peers in waiters:
+            event.set()
+
+
+_DISCOVERY_HUBS_LOCK = threading.Lock()
+_DISCOVERY_HUBS: dict[tuple[int, str], _DiscoveryHub] = {}
+
+
+def _register_discovery_hub(port: int, hub: _DiscoveryHub) -> None:
+    with _DISCOVERY_HUBS_LOCK:
+        _DISCOVERY_HUBS[(port, hub.device_id)] = hub
+
+
+def _unregister_discovery_hub(port: int, hub: _DiscoveryHub) -> None:
+    with _DISCOVERY_HUBS_LOCK:
+        if _DISCOVERY_HUBS.get((port, hub.device_id)) is hub:
+            del _DISCOVERY_HUBS[(port, hub.device_id)]
+
+
+def _get_discovery_hub(port: int, device_id: str) -> _DiscoveryHub | None:
+    with _DISCOVERY_HUBS_LOCK:
+        return _DISCOVERY_HUBS.get((port, device_id))
+
+
 def discover_peers(
     timeout: float = 1.5, *, port: int = DISCOVERY_PORT, targets: Sequence[str] | None = None,
     trusted_path: Path | None = None, interfaces: Sequence[NetworkInterface] | None = None,
@@ -846,16 +958,31 @@ def discover_peers(
     # JSON permits trailing whitespace, so padding leaves the request schema unchanged.
     query = _discovery_packet({"proto": PROTO_VERSION, "type": "discover", "nonce": nonce})
     query = query.ljust(_DISCOVERY_MAX_BYTES)
+    if targets is None:
+        if interfaces is None:
+            interfaces = list_network_interfaces()
+        broadcasts = [
+            interface.broadcast for interface in lan_interfaces(interfaces) if interface.broadcast is not None
+        ]
+        targets = list(dict.fromkeys(["255.255.255.255", *broadcasts]))
+
+    self_id: str | None = None
+    with _DISCOVERY_HUBS_LOCK:
+        has_hubs = bool(_DISCOVERY_HUBS)
+    if has_hubs:
+        self_id = _load_trusted_state(trusted_path)["self_id"]
+        hub = _get_discovery_hub(port, self_id)
+        if hub is not None:
+            shared_peers = hub.discover(query, nonce, targets, port, timeout)
+            if shared_peers is not None:
+                shared_peers.pop(self_id, None)
+                return list(shared_peers.values())
+
     peers: dict[str, DiscoveredPeer] = {}
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
             udp.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
             udp.bind(("0.0.0.0", 0))
-            if targets is None:
-                if interfaces is None:
-                    interfaces = list_network_interfaces()
-                broadcasts = [interface.broadcast for interface in interfaces if interface.broadcast is not None]
-                targets = list(dict.fromkeys(["255.255.255.255", *broadcasts]))
             sent = False
             for host in targets:
                 try:
@@ -872,22 +999,16 @@ def discover_peers(
                     data, (host, _) = udp.recvfrom(_DISCOVERY_RECV_BYTES)
                 except TimeoutError:
                     break
-                msg = _discovery_json(data)
-                if msg.get("type") != "here" or msg.get("nonce") != nonce or not _discovery_source_allowed(host):
-                    continue
-                peer_id = _pair_field(msg, "device_id", PEER_ID_RE)
-                name, tcp_port = msg.get("device"), msg.get("port")
-                if (
-                    peer_id and peer_id not in peers
-                    and isinstance(name, str) and 1 <= len(name) <= 64 and all(map(_discovery_name_char, name))
-                    and type(tcp_port) is int and 1 <= tcp_port <= 65535
-                ):
-                    peers[peer_id] = DiscoveredPeer(name, peer_id, host, tcp_port)
+                peer = _parse_discovered_peer(_discovery_json(data), host, nonce)
+                if peer is not None and peer.device_id not in peers and len(peers) < _DISCOVERY_MAX_PEERS_PER_SEARCH:
+                    peers[peer.device_id] = peer
     except OSError as exc:
         logging.debug("LAN discovery failed: %s", exc)
         return []
     if peers:
-        peers.pop(_load_trusted_state(trusted_path)["self_id"], None)
+        if self_id is None:
+            self_id = _load_trusted_state(trusted_path)["self_id"]
+        peers.pop(self_id, None)
     return list(peers.values())
 
 
@@ -917,37 +1038,51 @@ def _discovery_reply(data: bytes, host: str, httpd: _SyncHTTPServer) -> bytes | 
     return packet if len(packet) <= min(len(data), _DISCOVERY_MAX_BYTES) else None
 
 
-def _serve_discovery(udp: socket.socket, httpd: _SyncHTTPServer, stopping: threading.Event) -> None:
+def _serve_discovery(
+    udp: socket.socket,
+    httpd: _SyncHTTPServer,
+    stopping: threading.Event,
+    hub: _DiscoveryHub | None = None,
+    bound_port: int | None = None,
+) -> None:
     queries: deque[float] = deque()
     recent: deque[tuple[float, str]] = deque()
-    with udp:
-        while not stopping.is_set():
-            try:
-                data, origin = udp.recvfrom(_DISCOVERY_RECV_BYTES)
-            except TimeoutError:
-                continue
-            except OSError as exc:
-                logging.debug("LAN discovery socket failed: %s", exc)
-                return
-            now = time.monotonic()
-            while queries and now - queries[0] >= 1:
-                queries.popleft()
-            if len(queries) >= _DISCOVERY_QUERIES_PER_SECOND:
-                continue
-            queries.append(now)  # All datagrams count, including malformed and oversized queries.
-            while recent and now - recent[0][0] >= 1:
-                recent.popleft()
-            if len(recent) >= _DISCOVERY_RESPONSES_PER_SECOND or any(
-                host == origin[0] and now - sent < 0.5 for sent, host in recent
-            ):
-                continue
-            reply = _discovery_reply(data, origin[0], httpd)
-            if reply is not None:
+    try:
+        with udp:
+            while not stopping.is_set():
                 try:
-                    udp.sendto(reply, origin)
-                    recent.append((time.monotonic(), origin[0]))
+                    data, origin = udp.recvfrom(_DISCOVERY_RECV_BYTES)
+                except TimeoutError:
+                    continue
                 except OSError as exc:
-                    logging.debug("Could not send LAN discovery reply: %s", exc)
+                    logging.debug("LAN discovery socket failed: %s", exc)
+                    return
+                if hub is not None and hub.deliver(data, origin[0]):
+                    continue
+                now = time.monotonic()
+                while queries and now - queries[0] >= 1:
+                    queries.popleft()
+                if len(queries) >= _DISCOVERY_QUERIES_PER_SECOND:
+                    continue
+                queries.append(now)  # All datagrams count, including malformed and oversized queries.
+                while recent and now - recent[0][0] >= 1:
+                    recent.popleft()
+                if len(recent) >= _DISCOVERY_RESPONSES_PER_SECOND or any(
+                    host == origin[0] and now - sent < 0.5 for sent, host in recent
+                ):
+                    continue
+                reply = _discovery_reply(data, origin[0], httpd)
+                if reply is not None:
+                    try:
+                        udp.sendto(reply, origin)
+                        recent.append((time.monotonic(), origin[0]))
+                    except OSError as exc:
+                        logging.debug("Could not send LAN discovery reply: %s", exc)
+    finally:
+        if hub is not None:
+            if bound_port is not None:
+                _unregister_discovery_hub(bound_port, hub)
+            hub.close()
 
 
 class _SyncHTTPServer(http.server.ThreadingHTTPServer):
@@ -1155,6 +1290,10 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
                     self.active_ip_conns[client_ip] = cur_ip + 1
                     ip_counted = True
                 request.settimeout(10.0)
+                try:
+                    request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                except OSError:
+                    pass
                 tls_sock = self._ssl_context().wrap_socket(request, server_side=True, do_handshake_on_connect=False)
                 with self.lock:
                     if self.stopped:
@@ -1242,13 +1381,13 @@ class _DeadlineReader:
     def set_idle_only(self, idle_seconds: float) -> None:
         self._io_timeout = idle_seconds
         self._deadline = float("inf")
+        try:
+            self._sock.settimeout(max(0.01, idle_seconds))
+        except OSError:
+            pass
 
     def _fill_chunk(self, need: int) -> bytes:
         if self._deadline == float("inf"):
-            try:
-                self._sock.settimeout(max(0.01, self._io_timeout))
-            except OSError:
-                pass
             return bytes(self._rfile.read1(need))
         remaining = self._deadline - time.monotonic()
         if remaining <= 0:
@@ -1285,7 +1424,7 @@ class _DeadlineReader:
         if size == 0:
             return b""
         while size < 0 or len(self._buf) < size:
-            need = 65536 if size < 0 else min(65536, size - len(self._buf))
+            need = 524288 if size < 0 else min(524288, size - len(self._buf))
             chunk = self._fill_chunk(need)
             if not chunk:
                 break
@@ -1319,6 +1458,8 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
         self._sync_request = False
         try:
             super().handle_one_request()
+        except (BrokenPipeError, ConnectionResetError, TimeoutError, ssl.SSLError):
+            self.close_connection = True
         finally:
             if self._request_counted:
                 self.server.request_finished(self._sync_request)
@@ -1840,6 +1981,7 @@ class LanSyncServer:
         self._lifecycle_lock = threading.Lock()
         self._discovery_stop = threading.Event()
         self._discovery_thread: threading.Thread | None = None
+        self._discovery_hub: _DiscoveryHub | None = None
         self.discovery_port: int | None = None
         self._httpd: _SyncHTTPServer | None = None
         self.cert_fp = ""
@@ -2014,28 +2156,45 @@ class LanSyncServer:
 
     def _start_discovery(self, httpd: _SyncHTTPServer, port: int) -> None:
         udp = None
+        hub: _DiscoveryHub | None = None
+        bound_port: int | None = None
         try:
             udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                udp.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            except OSError as exc:
+                logging.debug("Could not enable SO_BROADCAST on LAN discovery socket: %s", exc)
             # The UDP port is exclusive. If occupied, TCP stays available without discovery.
             udp.bind((self._bind_host, port))
             udp.settimeout(0.1)
             bound_port = udp.getsockname()[1]
+            hub = _DiscoveryHub(udp, self.device_id)
+            _register_discovery_hub(bound_port, hub)
             self._discovery_stop.clear()
             thread = threading.Thread(
-                target=_serve_discovery, args=(udp, httpd, self._discovery_stop),
+                target=_serve_discovery, args=(udp, httpd, self._discovery_stop, hub, bound_port),
                 name="lan-sync-discovery", daemon=True,
             )
             thread.start()
         except (OSError, RuntimeError) as exc:
+            if hub is not None and bound_port is not None:
+                _unregister_discovery_hub(bound_port, hub)
+                hub.close()
             if udp is not None:
                 udp.close()
             logging.warning("Could not listen for LAN discovery on UDP port %s: %s", port, exc)
             return
         self.discovery_port = bound_port
+        self._discovery_hub = hub
         self._discovery_thread = thread
 
     def stop(self) -> None:
         with self._lifecycle_lock:
+            if (hub := self._discovery_hub) is not None:
+                if self.discovery_port is not None:
+                    _unregister_discovery_hub(self.discovery_port, hub)
+                hub.close()
+                self._discovery_hub = None
             if (httpd := self._httpd) is not None:
                 with httpd.lock:
                     httpd.stopped = True
@@ -2395,6 +2554,9 @@ def _run_sync_with_peer(
     info, _ = _peer_info(host, port, timeout=timeout, expected_fp=pinned_fp, context=context, peer_id=self_id)
     if info.get("device_id") != peer_id:
         raise LanSyncError(tr("lan_sync.err.peer_identity"))
+    caps = info.get("capabilities")
+    if isinstance(caps, list) and "saves-v4" not in caps:
+        raise LanSyncError(tr("lan_sync.err.peer_not_syncing", device=trusted["device"]))
     status, body, tls_ver, _ = _https_request(
         host, port, "GET", "/manifest",
         context=context, peer_id=self_id, expected_fp=pinned_fp, timeout=max(timeout, MANIFEST_TIMEOUT_S),

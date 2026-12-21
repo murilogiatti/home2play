@@ -2735,6 +2735,12 @@ def add_installed_game_to_steam(paths: SteamPaths, game_dir: Path, uid: str) -> 
                     if game.meta.get("steam") != steam_meta:
                         game.meta["steam"] = steam_meta
                         _write_manifest(game)
+            try:
+                from .library_art import copy_standalone_art_to_steam
+
+                copy_standalone_art_to_steam(game.game_dir, paths.grid_dir, appid)
+            except OSError as exc:
+                logging.debug("Could not copy standalone artwork to Steam grid: %s", exc)
             return appid
         appid, _ = compute_shortcut_appid(f'"{game.exe_path}"', game.name)
         if any(entry.appid_u32 == appid for entry in entries):
@@ -2753,7 +2759,7 @@ def add_installed_game_to_steam(paths: SteamPaths, game_dir: Path, uid: str) -> 
 
         before = {path: path.read_bytes() if path.is_file() else None for path in tracked}
         try:
-            return import_standalone_to_steam(paths, game, match_existing_name=False)
+            appid = import_standalone_to_steam(paths, game, match_existing_name=False)
         except Exception:
             for path, original in before.items():
                 if original is None:
@@ -2765,3 +2771,10 @@ def add_installed_game_to_steam(paths: SteamPaths, game_dir: Path, uid: str) -> 
             if not had_pfx and symlink_points_to(pfx_link, game.prefix_dir):
                 pfx_link.unlink()
             raise
+        try:
+            from .library_art import copy_standalone_art_to_steam
+
+            copy_standalone_art_to_steam(game.game_dir, paths.grid_dir, appid)
+        except OSError as exc:
+            logging.debug("Could not copy standalone artwork to Steam grid: %s", exc)
+        return appid
