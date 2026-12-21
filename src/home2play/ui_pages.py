@@ -728,7 +728,7 @@ def _build_library_no_results_state(win: MainWindow) -> QWidget:
     return box
 
 
-_LIBRARY_MIN_WIDTHS = (220, 130, 150, 100, 120, 95, 220)
+_LIBRARY_MIN_WIDTHS = (220, 130, 150, 100, 120, 95, 220, 105, 110, 115)
 _LIBRARY_HIDDEN_COLS = (3, 4, 6)  # Graphics, Engine, Executable: kept searchable + in row tooltips
 
 
@@ -835,6 +835,29 @@ def build_library_page(win: MainWindow) -> QWidget:
         )
         win._lib_filter_group.addButton(pill)
         source_row.addWidget(pill)
+    win.library_status_filter = QComboBox()
+    win.library_status_filter.setAccessibleName(tr("library.status_filter_label"))
+    for key, label in (
+        ("all", tr("library.status_all")),
+        ("playing", tr("library.status_playing")),
+        ("completed", tr("library.status_completed")),
+        ("backlog", tr("library.status_backlog")),
+        ("paused", tr("library.status_paused")),
+    ):
+        win.library_status_filter.addItem(label, key)
+    win.library_status_filter.currentIndexChanged.connect(lambda _idx=0: win._filter_library_list())
+    win.library_sort_combo = QComboBox()
+    win.library_sort_combo.setAccessibleName(tr("library.sort_label"))
+    for key, label in (
+        ("name", tr("library.sort_name")),
+        ("last_played", tr("library.sort_last_played")),
+        ("size", tr("library.sort_size")),
+        ("protondb", tr("library.sort_protondb")),
+    ):
+        win.library_sort_combo.addItem(label, key)
+    win.library_sort_combo.currentIndexChanged.connect(lambda _idx=0: win._on_library_sort_changed())
+    source_row.addWidget(win.library_status_filter)
+    source_row.addWidget(win.library_sort_combo)
     lib_layout.addLayout(source_row)
 
     filter_row = QHBoxLayout()
@@ -876,7 +899,7 @@ def build_library_page(win: MainWindow) -> QWidget:
         filter_row.addWidget(btn)
     lib_layout.addLayout(filter_row)
 
-    win.shortcuts_list = QTableWidget(0, 7)
+    win.shortcuts_list = QTableWidget(0, 10)
     win.shortcuts_list.setHorizontalHeaderLabels(
         [
             tr("table.name"),
@@ -886,6 +909,9 @@ def build_library_page(win: MainWindow) -> QWidget:
             tr("table.engine"),
             tr("table.size"),
             tr("table.executable"),
+            tr("table.status"),
+            tr("table.protondb"),
+            tr("table.last_played"),
         ]
     )
     win.shortcuts_list.verticalHeader().setVisible(False)
@@ -1023,15 +1049,31 @@ def build_library_page(win: MainWindow) -> QWidget:
     win.game_detail._shrink_cover = ui_kit.ShrinkCover(win.game_detail, win.lbl_game_cover, rest=300)  # type: ignore[attr-defined]
     win.lbl_game_name = kit_label("", "H2", wrap=True)
     pv.addWidget(win.lbl_game_name)
-    chips = QHBoxLayout()
-    chips.setSpacing(6)
+    chips = FlowLayout(spacing=6)
     win.chip_game_source = chip("", "info")
     win.chip_game_size = chip("")
+    win.chip_game_status = chip("", "info")
+    win.chip_game_status.hide()
+    win.chip_game_protondb = chip("", "")
+    win.chip_game_protondb.hide()
     chips.addWidget(win.chip_game_source)
     chips.addWidget(win.chip_game_size)
-    chips.addStretch(1)
+    chips.addWidget(win.chip_game_status)
+    chips.addWidget(win.chip_game_protondb)
     pv.addLayout(chips)
+    win.lbl_game_problem = QLabel()
+    win.lbl_game_problem.setTextFormat(Qt.TextFormat.PlainText)
+    win.lbl_game_problem.setObjectName("UnavailableBanner")
+    win.lbl_game_problem.setWordWrap(True)
+    win.lbl_game_problem.setVisible(False)
+    pv.addWidget(win.lbl_game_problem)
     pv.addWidget(win.lbl_library_details)
+    win.lbl_game_note = QLabel()
+    win.lbl_game_note.setTextFormat(Qt.TextFormat.PlainText)
+    win.lbl_game_note.setObjectName("MutedText")
+    win.lbl_game_note.setWordWrap(True)
+    win.lbl_game_note.setVisible(False)
+    pv.addWidget(win.lbl_game_note)
     pv.addWidget(win.launch_status_row)
     pv.addSpacing(8)  # the buttons sit right under the details, so a taller page never pushes them off screen
     pv.addWidget(win.btn_play_game)
@@ -1046,8 +1088,15 @@ def build_library_page(win: MainWindow) -> QWidget:
     win.btn_more_actions.setAccessibleDescription(tr("library.btn_more_desc"))
     win.btn_more_actions.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
     more_menu = QMenu(win.btn_more_actions)
+    more_menu.addAction(win.act_favorite)
+    win.menu_game_status = more_menu.addMenu(tr("library.menu_status"))
+    win.act_game_note = QAction(tr("library.btn_edit_note"), win)
+    win.act_game_note.triggered.connect(win._edit_selected_game_note)
+    more_menu.addAction(win.act_game_note)
+    win.menu_open_in = more_menu.addMenu(tr("library.menu_open_in"))
+    more_menu.addSeparator()
     for action in (
-        win.act_favorite, win.act_game_art, win.act_move_game, win.act_ext_to_steam, win.act_ext_import_saves,
+        win.act_game_art, win.act_move_game, win.act_ext_to_steam, win.act_ext_import_saves,
     ):
         action.setToolTip(action_descs_for(win, action))
         more_menu.addAction(action)

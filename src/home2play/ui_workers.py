@@ -142,7 +142,17 @@ class ExtractWorker(QThread):
                         index += 1
             on_progress = lambda p, msg: self.progress.emit(p, msg)  # noqa: E731
             if info.kind == classify.ARCHIVE:
-                raise RuntimeError(tr("install.archive_extract_first"))
+                from .extractor import extract_game_archive, is_supported_game_archive
+
+                if not is_supported_game_archive(self.source):
+                    raise RuntimeError(tr("install.archive_extract_first"))
+                out = extract_game_archive(
+                    self.source,
+                    self.dest_root,
+                    self.folder_name,
+                    on_progress=on_progress,
+                    cancel_flag=self._is_cancelled,
+                )
             elif info.kind == classify.GOG_SETUP and info.installer is not None:
                 try:
                     out = extract_gog_installer(

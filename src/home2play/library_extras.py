@@ -13,7 +13,12 @@ from typing import Any, Protocol
 
 FAVORITES_KEY = "library/favorites"
 PLAYTIME_KEY = "library/playtime"
+STATUS_KEY = "library/status"
+NOTES_KEY = "library/notes"
 MIN_SESSION_SECONDS = 10  # shorter runs are failed starts, not play
+GAME_STATUSES: tuple[str, ...] = ("", "playing", "completed", "backlog", "paused")
+_VALID_STATUSES = frozenset(GAME_STATUSES)
+MAX_NOTE_CHARS = 2000
 
 
 class _Settings(Protocol):
@@ -26,6 +31,16 @@ def _string_list(raw: object) -> list[str]:
     if isinstance(raw, (list, tuple)):
         return [str(x) for x in raw if x]
     return [str(raw)] if raw else []
+
+
+def _json_str_dict(settings: _Settings, key: str) -> dict[str, str]:
+    try:
+        data = json.loads(str(settings.value(key, "") or "{}"))
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(k): str(v) for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
 
 
 def favorites(settings: _Settings) -> set[str]:
@@ -42,6 +57,54 @@ def toggle_favorite(settings: _Settings, key: str) -> bool:
         favs.discard(key)
     settings.setValue(FAVORITES_KEY, sorted(favs))
     return now_favorite
+
+
+def status_table(settings: _Settings) -> dict[str, str]:
+    """Every game's status ("playing", "completed", "backlog", "paused")."""
+    return {k: v for k, v in _json_str_dict(settings, STATUS_KEY).items() if v in _VALID_STATUSES and v}
+
+
+def game_status(
+    settings: _Settings, key: str, table: dict[str, str] | None = None,
+) -> str:
+    return (status_table(settings) if table is None else table).get(key, "")
+
+
+def set_game_status(settings: _Settings, key: str, status: str) -> str:
+    """Persist status for key ("" clears it). Returns the normalized status."""
+    norm = status.strip().lower()
+    if norm not in _VALID_STATUSES:
+        raise ValueError(f"Unknown game status: {status!r}")
+    table = status_table(settings)
+    if norm:
+        table[key] = norm
+    else:
+        table.pop(key, None)
+    settings.setValue(STATUS_KEY, json.dumps(table, separators=(",", ":")))
+    return norm
+
+
+def notes_table(settings: _Settings) -> dict[str, str]:
+    """Every game's personal note, kept in app settings rather than the game folder."""
+    return {k: v[:MAX_NOTE_CHARS] for k, v in _json_str_dict(settings, NOTES_KEY).items() if v.strip()}
+
+
+def game_note(
+    settings: _Settings, key: str, table: dict[str, str] | None = None,
+) -> str:
+    return (notes_table(settings) if table is None else table).get(key, "")
+
+
+def set_game_note(settings: _Settings, key: str, note: str) -> str:
+    """Persist a personal note for key (blank clears it). Returns the stored text."""
+    cleaned = note.strip()[:MAX_NOTE_CHARS]
+    table = notes_table(settings)
+    if cleaned:
+        table[key] = cleaned
+    else:
+        table.pop(key, None)
+    settings.setValue(NOTES_KEY, json.dumps(table, ensure_ascii=False, separators=(",", ":")))
+    return cleaned
 
 
 def playtime_table(settings: _Settings) -> dict[str, list[float]]:

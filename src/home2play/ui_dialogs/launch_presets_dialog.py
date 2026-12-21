@@ -28,6 +28,7 @@ from ..hardware import hardware
 from ..i18n import tr
 from ..launch_options import merge_winedlloverride, remove_winedlloverride
 from ..launch_presets import (
+    DLL_OVERRIDE_MODES,
     HIDE,
     OFF,
     OK,
@@ -35,6 +36,8 @@ from ..launch_presets import (
     apply_presets,
     availability,
     parse_presets,
+    parse_winedlloverrides,
+    proton_supports_wayland,
 )
 from ..launcher_scan import ExternalLauncherGame
 from ..modes import feature_note, mode_of_kind
@@ -210,16 +213,69 @@ def build_launch_options(
         "hide_nvidia_gpu": (tr("opt.hide_nvidia_gpu"), tr("opt.hide_nvidia_gpu_hint")),
         "vendor_amd": (tr("opt.vendor_amd"), tr("opt.vendor_amd_hint")),
         "descriptor_heap": (tr("opt.descriptor_heap"), tr("opt.descriptor_heap_hint")),
+        "hdr": (tr("opt.hdr"), tr("opt.hdr_hint")),
         "no_ntsync": (tr("opt.no_ntsync"), tr("opt.no_ntsync_hint")),
+        "wayland": (tr("opt.wayland"), tr("opt.wayland_hint")),
     }
     toggle_checks: dict[str, QCheckBox] = {}
     for toggle in TOGGLES:
         chk = WrapCheckBox(toggle_texts[toggle.key][0])
         chk.setChecked(bool(st_all.get(toggle.key)))
         toggle_checks[toggle.key] = chk
+    # UMU-Proton 11 ignores PROTON_ENABLE_WAYLAND; disable unless compatible (or already set so user can turn off).
+    proton_hint = ""
+    if kind == "standalone":
+        proton_hint = str(getattr(game_obj, "proton_dir", "") or "umu-proton")
+    if not proton_supports_wayland(proton_hint) and not toggle_checks["wayland"].isChecked():
+        toggle_checks["wayland"].setEnabled(False)
+        toggle_checks["wayland"].setToolTip(tr("opt.wayland_umu_unsupported"))
 
     winedll_lbl = QLabel(tr("launch.winedlloverrides_label"))
     winedll_edit = QLineEdit(winedll_now)
+
+    dll_name_input = QLineEdit()
+    dll_name_input.setPlaceholderText(tr("launch.dll_add_placeholder"))
+    dll_mode_labels = {
+        "n,b": tr("launch.dll_mode_n_b"),
+        "b,n": tr("launch.dll_mode_b_n"),
+        "n": tr("launch.dll_mode_n"),
+        "b": tr("launch.dll_mode_b"),
+    }
+    dll_mode_combo = QComboBox()
+    for mode in DLL_OVERRIDE_MODES:
+        dll_mode_combo.addItem(dll_mode_labels[mode], mode)
+    btn_dll_add = QPushButton(tr("launch.dll_btn_add"))
+    btn_dll_remove = QPushButton(tr("launch.dll_btn_remove"))
+
+    def _add_dll_entry() -> None:
+        raw_name = dll_name_input.text().strip().removesuffix(".dll").removesuffix(".DLL")
+        if not raw_name or any(ch in raw_name for ch in ("=", ";", " ", "\t")):
+            return
+        mode = str(dll_mode_combo.currentData() or "n,b")
+        winedll_edit.setText(merge_winedlloverride(winedll_edit.text(), raw_name, mode))
+        dll_name_input.clear()
+
+    def _remove_dll_entry() -> None:
+        raw_name = dll_name_input.text().strip().removesuffix(".dll").removesuffix(".DLL")
+        if raw_name:
+            winedll_edit.setText(remove_winedlloverride(winedll_edit.text(), raw_name))
+            dll_name_input.clear()
+            return
+        entries = parse_winedlloverrides(winedll_edit.text())
+        if entries:
+            winedll_edit.setText(remove_winedlloverride(winedll_edit.text(), entries[-1][0]))
+
+    btn_dll_add.clicked.connect(_add_dll_entry)
+    btn_dll_remove.clicked.connect(_remove_dll_entry)
+    dll_name_input.returnPressed.connect(_add_dll_entry)
+    dll_editor_widget = QWidget()
+    dll_editor_row = QHBoxLayout(dll_editor_widget)
+    dll_editor_row.setContentsMargins(0, 0, 0, 0)
+    dll_editor_row.setSpacing(6)
+    dll_editor_row.addWidget(dll_name_input, 1)
+    dll_editor_row.addWidget(dll_mode_combo)
+    dll_editor_row.addWidget(btn_dll_add)
+    dll_editor_row.addWidget(btn_dll_remove)
 
     wined3d_warn = note_label(tr("launch.wined3d_vulkan_warn"), "UnavailableBanner")
     wined3d_warn.setVisible(False)
@@ -513,6 +569,7 @@ def build_launch_options(
     _add(_muted_hint(tr("opt.debug_log_hint")))
     _add(winedll_lbl)
     _add(winedll_edit)
+    _add(dll_editor_widget)
     _add(_muted_hint(tr("launch.dll_hint")))
     if kind == "standalone":
         _add(note_label(tr("launch.winedll_standalone_note")))

@@ -124,8 +124,9 @@ def test_presets_are_judged_for_the_game_gpu() -> None:
     assert availability("hide_nvidia_gpu", rtx, laptop) == (OK, "")
     assert availability("hide_nvidia_gpu", vega, laptop)[0] == HIDE
     from home2play.launch_presets import FLAGS
-    for gone in ("nvapi", "no_esync", "hdr", "dlss_upgrade", "fsr4_upgrade", "wayland", "prefer_sdl"):
-        assert gone not in FLAGS  # GE-Proton's and obsolete switches are gone for good
+    for gone in ("nvapi", "no_esync", "dlss_upgrade", "fsr4_upgrade", "prefer_sdl"):
+        assert gone not in FLAGS  # obsolete switches are gone for good
+    assert "hdr" in FLAGS and "wayland" in FLAGS
     deck = HardwareProfile("amd", "AMD Custom APU 0932", "Steam Deck", (vega,), "gamescope")
     assert availability("vendor_amd", vega, deck)[0] == HIDE
     assert availability("descriptor_heap", None, None) == (OK, "")  # unknown hardware never blocks

@@ -616,12 +616,27 @@ class InstallFlow:
                 PlainMessageBox.information(_dialog_parent(cast("MainWindow", self)), __app_name__, msg)
                 return
             if info.kind == classify.ARCHIVE:
-                self.extract_src.clear()
-                self.extract_details_box.setVisible(False)
-                self.btn_use_extracted.setEnabled(False)
-                msg = tr("install.archive_extract_first")
-                self.status_label.setText(msg)
-                self.notify(msg, "info")
+                from .extractor import is_supported_game_archive
+
+                if not is_supported_game_archive(path):
+                    self.extract_src.clear()
+                    self.extract_details_box.setVisible(False)
+                    self.btn_use_extracted.setEnabled(False)
+                    msg = tr("install.archive_extract_first")
+                    self.status_label.setText(msg)
+                    self.notify(msg, "info")
+                    return
+                if self._install_stage == STAGE_CHOICE:
+                    self._set_install_stage(STAGE_INSTALLER)
+                elif self._install_stage != STAGE_INSTALLER:
+                    self._show_install_mismatch(path, STAGE_INSTALLER)
+                    return
+                self.install_mismatch_box.setVisible(False)
+                self._extract_src_ok = str(path)
+                self.extract_src.setText(str(path))
+                self.add_name.setText(classify.suggest_install_name(info))
+                self.extract_details_box.setVisible(True)
+                self.status_label.setText(tr("install.archive_ready", name=path.name))
                 return
             is_installer = info.needs_install and info.installer is not None
             target = STAGE_INSTALLER if is_installer else STAGE_FOLDER

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
+import shutil
+import subprocess
 import time
 import zipfile
 from collections import Counter
@@ -939,6 +942,28 @@ def _start_after_play(win: MainWindow, targets: list[SaveTarget]) -> None:
     drain_after_play(win)
 
 
+def _send_desktop_notification(title: str, body: str, *, urgency: str = "normal") -> None:
+    """Fire-and-forget desktop notification via notify-send; silently skipped headless or when absent."""
+    if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+        return
+    notify_bin = shutil.which("notify-send")
+    if not notify_bin:
+        return
+    try:
+        from ..fsutil import clean_child_env
+
+        subprocess.Popen(
+            [notify_bin, "-a", __app_name__, "-u", urgency, "--", title, body],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            env=clean_child_env(),
+        )
+    except OSError:
+        pass
+
+
 def drain_after_play(win: MainWindow) -> None:
     if not win._pending_after_play or win._after_play_running or win._steam_busy or win._closing_pending:
         return
@@ -950,6 +975,7 @@ def drain_after_play(win: MainWindow) -> None:
 
     def _job() -> object:
         made = 0
+        saved_names: list[str] = []
         failures: list[str] = []
         for t in targets:
             if running_game_prefixes([t.prefix_dir]):  # per game: a long batch can outlive a game launch
@@ -965,10 +991,11 @@ def drain_after_play(win: MainWindow) -> None:
                     )
                 if snap is not None:
                     made += 1
+                    saved_names.append(t.name)
             except Exception as exc:  # one bad prefix must not stop the others
                 failures.append(t.name)
                 logging.getLogger(__name__).warning("After-play snapshot of %s failed: %s", t.name, exc)
-        return made, failures
+        return made, saved_names, failures
 
     worker = SteamOpWorker(_job)
     win._track_worker(worker)
@@ -978,11 +1005,26 @@ def drain_after_play(win: MainWindow) -> None:
         win._after_play_running = False
         if win._closing_pending:
             return
-        made, failures = result if isinstance(result, tuple) else (0, [t.name for t in targets])
+        if isinstance(result, tuple) and len(result) == 3:
+            made, saved_names, failures = result
+        else:
+            made, saved_names, failures = 0, [], [t.name for t in targets]
         if made and hasattr(win, "saves_list") and win.saves_list.isVisible():
             refresh_saves_page(win, after_play=False, scan_sources=False)
         if failures:
-            win.status_label.setText(tr("saves.after_play_failed", games=", ".join(failures)))
+            msg = tr("saves.after_play_failed", games=", ".join(failures))
+            win.status_label.setText(msg)
+            win.notify(msg, "warning")
+            _send_desktop_notification(__app_name__, msg, urgency="critical")
+        elif made:
+            msg = (
+                tr("saves.after_play_done_one", game=saved_names[0])
+                if len(saved_names) == 1
+                else tr("saves.after_play_done_many", count=made)
+            )
+            win.status_label.setText(msg)
+            win.notify(msg, "success")
+            _send_desktop_notification(__app_name__, msg)
         drain_after_play(win)
 
     worker.finished_ok.connect(_done)

@@ -83,7 +83,11 @@ if TYPE_CHECKING:
 
 
 def run_exe_in_prefix_dialog(
-    win: MainWindow, kind: str | None = None, obj: object | None = None
+    win: MainWindow,
+    kind: str | None = None,
+    obj: object | None = None,
+    *,
+    offer_patch_backup: bool = False,
 ) -> None:
     """Prompt for an .exe/.msi and run it inside the selected game's Wine prefix."""
     if kind is None or obj is None:
@@ -185,40 +189,94 @@ def run_exe_in_prefix_dialog(
             )
             if ans != QMessageBox.StandardButton.Yes:
                 return
-        worker = RunExeInPrefixWorker(
-            prefix_dir, exe_path, proton_dir=proton_dir, steam_target=steam_target, capture_details=True,
-        )
-        win._track_worker(worker)
-        worker.status.connect(win.status_label.setText)
 
-        def _ok() -> None:
-            msg = tr("run_exe.done", exe=exe_path.name)
-            if verify_gog_setup:
-                msg = (tr("run_exe.gog_registered") if gog_registration(prefix_dir, game_exe) == "registered"
-                       else tr("run_exe.gog_not_verified"))
-            win.status_label.setText(msg)
-            if not win._closing_pending:
-                if refresh_version or verify_gog_setup:
-                    win._refresh_shortcuts(refresh_libraries=False)
-                PlainMessageBox.information(_dialog_parent(win), __app_name__, msg)
+        def _start_worker() -> None:
+            worker = RunExeInPrefixWorker(
+                prefix_dir, exe_path, proton_dir=proton_dir, steam_target=steam_target, capture_details=True,
+            )
+            win._track_worker(worker)
+            worker.status.connect(win.status_label.setText)
 
-        def _err(err: str) -> None:
-            if win._closing_pending:
+            def _ok() -> None:
+                msg = tr("run_exe.done", exe=exe_path.name)
+                if verify_gog_setup:
+                    msg = (tr("run_exe.gog_registered") if gog_registration(prefix_dir, game_exe) == "registered"
+                           else tr("run_exe.gog_not_verified"))
+                win.status_label.setText(msg)
+                if not win._closing_pending:
+                    if refresh_version or verify_gog_setup:
+                        win._refresh_shortcuts(refresh_libraries=False)
+                    PlainMessageBox.information(_dialog_parent(win), __app_name__, msg)
+
+            def _err(err: str) -> None:
+                if win._closing_pending:
+                    return
+                dlg = QMessageBox(_dialog_parent(win))
+                dlg.setIcon(QMessageBox.Icon.Critical)
+                dlg.setWindowTitle(__app_name__)
+                dlg.setTextFormat(Qt.TextFormat.PlainText)
+                dlg.setText(tr("run_exe.error", err=err))
+                if worker.exited_nonzero:
+                    dlg.setInformativeText(tr("run_exe.installer_hint"))
+                if worker.diagnostic_output:
+                    dlg.setDetailedText(worker.diagnostic_output)
+                dlg.exec()
+
+            worker.finished_ok.connect(_ok)
+            worker.failed.connect(_err)
+            worker.start()
+
+        # Offer an automatic save + prefix state snapshot before running a patch/update/installer.
+        if offer_patch_backup and prefix_dir.is_dir():
+            game_name = (
+                obj.app_name
+                if isinstance(obj, ShortcutEntry)
+                else str(getattr(obj, "name", "") or exe_path.stem)
+            )
+            game_dir = obj.game_dir if isinstance(obj, StandaloneGame) else (game_exe.parent if game_exe else None)
+            steam_appid = getattr(obj, "steam_appid", None)
+            ask = QMessageBox(_dialog_parent(win))
+            ask.setTextFormat(Qt.TextFormat.PlainText)
+            ask.setIcon(QMessageBox.Icon.Question)
+            ask.setWindowTitle(__app_name__)
+            ask.setText(tr("run_exe.patch_backup_prompt", exe=exe_path.name, game=game_name))
+            btn_backup = ask.addButton(tr("run_exe.patch_backup_yes"), QMessageBox.ButtonRole.AcceptRole)
+            btn_skip = ask.addButton(tr("run_exe.patch_backup_skip"), QMessageBox.ButtonRole.DestructiveRole)
+            ask.addButton(QMessageBox.StandardButton.Cancel)
+            ask.setDefaultButton(btn_backup)
+            ask.exec()
+            clicked = ask.clickedButton()
+            if clicked is btn_backup:
+                from ..save_sync import auto_snapshot, snapshot_prefix_state
+                from ..ui_workers import SteamOpWorker
+
+                def _backup_before_patch() -> object:
+                    auto_snapshot(
+                        prefix_dir, game_name, "before-patch",
+                        game_dir=game_dir, steam_appid=steam_appid, manual=True,
+                    )
+                    snap = snapshot_prefix_state(prefix_dir, game_name, reason="before-patch")
+                    if snap is None:
+                        raise RuntimeError("Prefix state snapshot could not be created")
+                    return True
+
+                win.status_label.setText(tr("run_exe.patch_backup_running", game=game_name))
+                b_worker = SteamOpWorker(_backup_before_patch)
+                win._track_worker(b_worker)
+                b_worker.finished_ok.connect(lambda _r: _start_worker() if not win._closing_pending else None)
+                def _backup_err(err: str) -> None:
+                    if not win._closing_pending:
+                        PlainMessageBox.critical(
+                            _dialog_parent(win), __app_name__, tr("run_exe.patch_backup_failed", err=err)
+                        )
+
+                b_worker.failed.connect(_backup_err)
+                b_worker.start()
                 return
-            dlg = QMessageBox(_dialog_parent(win))
-            dlg.setIcon(QMessageBox.Icon.Critical)
-            dlg.setWindowTitle(__app_name__)
-            dlg.setTextFormat(Qt.TextFormat.PlainText)
-            dlg.setText(tr("run_exe.error", err=err))
-            if worker.exited_nonzero:
-                dlg.setInformativeText(tr("run_exe.installer_hint"))
-            if worker.diagnostic_output:
-                dlg.setDetailedText(worker.diagnostic_output)
-            dlg.exec()
+            if clicked is not btn_skip:
+                return
 
-        worker.finished_ok.connect(_ok)
-        worker.failed.connect(_err)
-        worker.start()
+        _start_worker()
 
     _pick_file_async(
         _dialog_parent(win),
@@ -227,6 +285,13 @@ def run_exe_in_prefix_dialog(
         tr("run_exe.filter"),
         _on_picked,
     )
+
+
+def apply_game_patch_dialog(
+    win: MainWindow, kind: str | None = None, obj: object | None = None
+) -> None:
+    """Apply a patch/update/DLC installer inside the game's prefix, offering backup + snapshot first."""
+    run_exe_in_prefix_dialog(win, kind, obj, offer_patch_backup=True)
 
 
 def open_winetricks_dialog(

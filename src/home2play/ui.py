@@ -226,6 +226,15 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     lbl_shortcuts_note: QLabel
     lbl_vdf_queue: QLabel
     lbl_library_details: QLabel
+    lbl_game_problem: QLabel
+    lbl_game_note: QLabel
+    chip_game_status: QLabel
+    chip_game_protondb: QLabel
+    library_status_filter: QComboBox
+    library_sort_combo: QComboBox
+    act_game_note: QAction
+    menu_game_status: Any
+    menu_open_in: Any
     lbl_what_found: QLabel
     library_card: QWidget
     library_loading_state: QWidget

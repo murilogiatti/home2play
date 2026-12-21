@@ -910,9 +910,17 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     btn_run_exe = QPushButton(tr("library.btn_run_exe_in_prefix"))
     btn_run_exe.setEnabled((is_steam and bool(win.paths)) or is_standalone)
     btn_run_exe.clicked.connect(lambda: win._run_exe_in_prefix_dialog(kind, obj))
+    btn_apply_patch = QPushButton(tr("configure.btn_apply_patch"))
+    btn_apply_patch.setEnabled((is_steam and bool(win.paths)) or is_standalone)
+    btn_apply_patch.clicked.connect(
+        lambda: __import__(
+            "home2play.ui_dialogs.prefix_tools_dialogs", fromlist=["apply_game_patch_dialog"]
+        ).apply_game_patch_dialog(win, kind, obj)
+    )
     tools_grid = action_grid()
     action_row(tools_grid, 0, btn_wt, tr("configure.winetricks_hint"))
     action_row(tools_grid, 1, btn_run_exe, tr("configure.run_exe_hint"))
+    action_row(tools_grid, 2, btn_apply_patch, tr("configure.apply_patch_hint"))
     tools_lay.addLayout(tools_grid)
     tools_lay.addLayout(launch_grid)  # commands around the game and its last log
 

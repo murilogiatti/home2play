@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPushButton,
     QStackedWidget,
@@ -25,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import __app_name__, library_extras
+from . import __app_name__, game_links, library_extras, protondb
 from .external_actions import (
     build_steam_shortcut_payload,
     create_steam_shortcut_from_external,
@@ -322,6 +323,7 @@ class LibraryFlow:
             if not _inside_any(ext.exe_path, standalone_dirs)  # adopted: the home2play row is the game
         )
         favs = library_extras.favorites(self.settings)
+        statuses = library_extras.status_table(self.settings)
         loading_txt = tr("library.size_loading")
         loading_tip = tr("library.size_hint")
         table = self.shortcuts_list
@@ -359,6 +361,17 @@ class LibraryFlow:
                 exe_item = QTableWidgetItem(executable)
                 exe_item.setToolTip(executable)
                 table.setItem(row, 6, exe_item)
+                st_code = statuses.get(key, "")
+                st_item = QTableWidgetItem(self._status_label(st_code) if st_code else "-")
+                st_item.setData(Qt.ItemDataRole.UserRole, st_code)
+                table.setItem(row, 7, st_item)
+                appid = self._steam_appid_for_item(*data)
+                pdb = protondb.get_cached_summary(appid) if appid else None
+                pdb_txt = protondb.tier_label(pdb.tier) if pdb else "-"
+                table.setItem(row, 8, _SortableTableItem(pdb_txt, self._protondb_sort_rank(pdb.tier if pdb else "")))
+                _total_s, last_ts = library_extras.playtime(self.settings, key, played)
+                last_txt = QDateTime.fromSecsSinceEpoch(int(last_ts)).toString("yyyy-MM-dd") if last_ts > 0 else "-"
+                table.setItem(row, 9, _SortableTableItem(last_txt, int(last_ts) if last_ts > 0 else -1))
             table.setSortingEnabled(True)
         finally:
             table.blockSignals(False)
@@ -521,7 +534,10 @@ class LibraryFlow:
     def _filter_library_list(self, *, skip_grid: bool = False) -> None:
         """Filter Steam, Standalone, and External library items live and update the count label."""
         source_filter = getattr(self, "_library_source_filter", "all")
+        status_combo = getattr(self, "library_status_filter", None)
+        status_filter = str(status_combo.currentData() or "all") if status_combo is not None else "all"
         favs = library_extras.favorites(self.settings) if source_filter == "favorites" else set()
+        statuses = library_extras.status_table(self.settings) if status_filter != "all" else {}
         query = self.library_search_input.text().strip().lower()
         total = 0
         shown = 0
@@ -535,17 +551,19 @@ class LibraryFlow:
                     continue
                 total += 1
                 data = item.data(Qt.ItemDataRole.UserRole)
+                row_key = str(item.data(Qt.ItemDataRole.UserRole + 1) or "")
                 kind = data[0] if isinstance(data, tuple) and len(data) == 2 else ""
                 if source_filter == "favorites":
-                    source_ok = item.data(Qt.ItemDataRole.UserRole + 1) in favs
+                    source_ok = row_key in favs
                 else:
                     source_ok = source_filter == "all" or kind == source_filter
+                status_ok = status_filter == "all" or statuses.get(row_key, "") == status_filter
                 query_ok = not query or any(
                     query in cell.text().lower()
                     for column in range(col_count)
                     if (cell := table.item(i, column)) is not None
                 )
-                visible = source_ok and query_ok
+                visible = source_ok and status_ok and query_ok
                 table.setRowHidden(i, not visible)
                 if visible:
                     shown += 1
@@ -575,10 +593,174 @@ class LibraryFlow:
         self.library_search_input.blockSignals(False)
         self._library_search_timer.stop()
         self._library_source_filter = "all"
+        status_combo = getattr(self, "library_status_filter", None)
+        if status_combo is not None:
+            status_combo.blockSignals(True)
+            status_combo.setCurrentIndex(0)
+            status_combo.blockSignals(False)
         buttons = self._lib_filter_group.buttons()
         if buttons:
             buttons[0].setChecked(True)
         self._filter_library_list()
+
+    def _on_library_sort_changed(self) -> None:
+        combo = getattr(self, "library_sort_combo", None)
+        if combo is None:
+            return
+        mode = str(combo.currentData() or "name")
+        col, order = {
+            "name": (0, Qt.SortOrder.AscendingOrder),
+            "last_played": (9, Qt.SortOrder.DescendingOrder),
+            "size": (5, Qt.SortOrder.DescendingOrder),
+            "protondb": (8, Qt.SortOrder.DescendingOrder),
+        }.get(mode, (0, Qt.SortOrder.AscendingOrder))
+        self.shortcuts_list.sortItems(col, order)
+        self._filter_library_list()
+
+    @staticmethod
+    def _status_label(code: str) -> str:
+        return {
+            "playing": tr("library.status_playing"),
+            "completed": tr("library.status_completed"),
+            "backlog": tr("library.status_backlog"),
+            "paused": tr("library.status_paused"),
+        }.get(code, "")
+
+    @staticmethod
+    def _status_chip_kind(code: str) -> str:
+        return {
+            "playing": "info",
+            "completed": "ok",
+            "backlog": "",
+            "paused": "warn",
+        }.get(code, "")
+
+    @staticmethod
+    def _protondb_sort_rank(tier: str) -> int:
+        return {
+            "native": 6,
+            "platinum": 5,
+            "gold": 4,
+            "silver": 3,
+            "bronze": 2,
+            "pending": 1,
+            "borked": 0,
+        }.get(tier.lower(), -1)
+
+    def _steam_appid_for_item(self, kind: str, obj: object) -> int | None:
+        managed = self._managed_library_game(obj)
+        if managed is not None and managed.steam_appid and managed.steam_appid > 0:
+            return int(managed.steam_appid)
+        return None
+
+    def _set_selected_game_status(self, status: str) -> None:
+        row_key = self._selected_row_key()
+        row = self.shortcuts_list.currentRow()
+        if not row_key or row < 0:
+            return
+        norm = library_extras.set_game_status(self.settings, row_key, status)
+        st_item = self.shortcuts_list.item(row, 7)
+        if st_item is not None:
+            st_item.setText(self._status_label(norm) if norm else "-")
+            st_item.setData(Qt.ItemDataRole.UserRole, norm)
+        self._filter_library_list()
+        self._update_library_action_states()
+
+    def _edit_selected_game_note(self) -> None:
+        row_key = self._selected_row_key()
+        sel = self._selected_library_item()
+        if not row_key or sel is None:
+            return
+        current = library_extras.game_note(self.settings, row_key)
+        text, ok = QInputDialog.getMultiLineText(
+            _dialog_parent(cast("MainWindow", self)),
+            tr("library.note_dialog_title"),
+            tr("library.note_dialog_prompt"),
+            current,
+        )
+        if not ok:
+            return
+        library_extras.set_game_note(self.settings, row_key, text)
+        self._update_game_panel(sel)
+
+    def _rebuild_dynamic_game_menus(self, sel: tuple[str, object] | None, row_key: str | None) -> None:
+        status_menu: QMenu | None = getattr(self, "menu_game_status", None)
+        if status_menu is not None:
+            status_menu.clear()
+            status_menu.setEnabled(bool(row_key) and not self._steam_busy)
+            if row_key:
+                cur = library_extras.game_status(self.settings, row_key)
+                for code, label in (
+                    ("", tr("library.status_none")),
+                    ("playing", tr("library.status_playing")),
+                    ("completed", tr("library.status_completed")),
+                    ("backlog", tr("library.status_backlog")),
+                    ("paused", tr("library.status_paused")),
+                ):
+                    act = status_menu.addAction(label)
+                    act.setCheckable(True)
+                    act.setChecked(cur == code)
+                    act.triggered.connect(lambda _c=False, s=code: self._set_selected_game_status(s))
+
+        note_act = getattr(self, "act_game_note", None)
+        if note_act is not None:
+            note_act.setEnabled(bool(row_key) and not self._steam_busy)
+
+        open_menu: QMenu | None = getattr(self, "menu_open_in", None)
+        if open_menu is not None:
+            open_menu.clear()
+            if sel is None:
+                open_menu.setEnabled(False)
+                return
+            kind, obj = sel
+            row = self.shortcuts_list.currentRow()
+            name_item = self.shortcuts_list.item(row, 0) if row >= 0 else None
+            name = name_item.text().removeprefix("★ ").strip() if name_item is not None else ""
+            appid = self._steam_appid_for_item(kind, obj)
+            links = game_links.build_game_links(name, appid)
+            open_menu.setEnabled(bool(links))
+            for link in links:
+                act = open_menu.addAction(link.label)
+                act.triggered.connect(
+                    lambda _c=False, u=link.url: QDesktopServices.openUrl(QUrl(u))
+                )
+
+    def _maybe_fetch_protondb(self, appid: int) -> None:
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            return
+        if not protondb.needs_fetch(appid):
+            return
+        in_flight: set[int] = getattr(self, "_protondb_in_flight", set())
+        self._protondb_in_flight = in_flight
+        if appid in in_flight or len(in_flight) >= 2 or self._closing_pending or self._closed:
+            return
+        in_flight.add(appid)
+        worker = SteamOpWorker(lambda: protondb.fetch_protondb_summary(appid))
+        worker.read_only = True  # type: ignore[attr-defined]
+        self._track_worker(worker)
+
+        def _done(res: object) -> None:
+            in_flight.discard(appid)
+            if self._closing_pending or self._closed or not isinstance(res, protondb.ProtonDbSummary):
+                return
+            table = self.shortcuts_list
+            tier_txt = protondb.tier_label(res.tier)
+            rank = self._protondb_sort_rank(res.tier)
+            for r in range(table.rowCount()):
+                it = table.item(r, 0)
+                if it is None:
+                    continue
+                d = it.data(Qt.ItemDataRole.UserRole)
+                if isinstance(d, tuple) and len(d) == 2 and self._steam_appid_for_item(d[0], d[1]) == appid:
+                    table.setItem(r, 8, _SortableTableItem(tier_txt, rank))
+            self._update_game_panel()
+
+        def _err(_msg: str) -> None:
+            in_flight.discard(appid)
+
+        worker.finished_ok.connect(_done)
+        worker.failed.connect(_err)
+        worker.start()
 
     def _selected_library_item(
         self,
@@ -633,11 +815,12 @@ class LibraryFlow:
         self.act_ext_import_saves.setEnabled(idle and has_ext_prefix)
         self.act_remove_game.setEnabled((is_steam and can_write_vdf) or (idle and is_standalone))
         self.act_remove_game.setVisible(not is_external)
+        self._rebuild_dynamic_game_menus(sel, row_key)
         self._update_library_details(sel)
         self._update_game_panel(sel)
 
     def _update_game_panel(self, sel: tuple[str, object] | None = None) -> None:
-        """The detail panel beside the games: cover, name, where it runs from and its size."""
+        """The detail panel beside the games: cover, name, chips, structured metadata and note."""
         from .ui_kit import rounded, set_chip
         from .ui_library_grid import _initials_tile, cover_path
 
@@ -648,16 +831,27 @@ class LibraryFlow:
             sel = self._selected_library_item()
         row = self.shortcuts_list.currentRow()
         name_item = self.shortcuts_list.item(row, 0) if sel is not None and row >= 0 else None
+        chip_status = getattr(self, "chip_game_status", None)
+        chip_pdb = getattr(self, "chip_game_protondb", None)
+        lbl_note = getattr(self, "lbl_game_note", None)
         if sel is None or name_item is None:
             self.lbl_game_name.setText(tr("library.panel_empty"))
             self.lbl_game_cover.clear()
             self.chip_game_source.hide()
             self.chip_game_size.hide()
+            if chip_status is not None:
+                chip_status.hide()
+            if chip_pdb is not None:
+                chip_pdb.hide()
+            if lbl_note is not None:
+                lbl_note.clear()
+                lbl_note.hide()
             return
         kind, obj = sel
         name = name_item.text()
         self.lbl_game_name.setText(name)
-        path = cover_path(kind, obj, self.paths, self._selected_row_key() or "")
+        row_key = self._selected_row_key() or ""
+        path = cover_path(kind, obj, self.paths, row_key)
         pix = QPixmap(str(path)) if path is not None else QPixmap()
         if pix.isNull():
             pix = _initials_tile(name)
@@ -673,6 +867,33 @@ class LibraryFlow:
         size = size_item.text().strip() if size_item is not None else ""
         set_chip(self.chip_game_size, size, "")
         self.chip_game_size.setVisible(bool(size) and size != "-")
+        if chip_status is not None:
+            st_code = library_extras.game_status(self.settings, row_key) if row_key else ""
+            st_txt = self._status_label(st_code)
+            set_chip(chip_status, st_txt, self._status_chip_kind(st_code))
+            chip_status.setVisible(bool(st_txt))
+        if chip_pdb is not None:
+            appid = self._steam_appid_for_item(kind, obj)
+            pdb = protondb.get_cached_summary(appid) if appid else None
+            if pdb is not None:
+                set_chip(
+                    chip_pdb,
+                    f"ProtonDB: {protondb.tier_label(pdb.tier)}",
+                    protondb.tier_badge_kind(pdb.tier),
+                )
+                chip_pdb.setVisible(True)
+            else:
+                chip_pdb.hide()
+                if appid:
+                    self._maybe_fetch_protondb(appid)
+        if lbl_note is not None:
+            note = library_extras.game_note(self.settings, row_key) if row_key else ""
+            if note:
+                lbl_note.setText(tr("library.note_prefix", note=note))
+                lbl_note.setVisible(True)
+            else:
+                lbl_note.clear()
+                lbl_note.hide()
 
     def _on_app_state_changed(self, state: Qt.ApplicationState) -> None:
         """Coming back to the window reloads the Library (there is no Refresh button), at most every 30 s."""
@@ -706,10 +927,11 @@ class LibraryFlow:
                 break
 
     def _update_library_details(self, sel: tuple[str, object] | None = None) -> None:
-        """Show selected game's graphics API, engine, executable and playtime below the list/grid."""
+        """Show selected game's structured metadata lines in the side panel (problem banner separate)."""
         from .ui import _PROBLEM_ROLE
 
         lbl = getattr(self, "lbl_library_details", None)
+        lbl_problem = getattr(self, "lbl_game_problem", None)
         if lbl is None:
             return
         if sel is None:
@@ -718,25 +940,43 @@ class LibraryFlow:
         if sel is None or row < 0:
             lbl.clear()
             lbl.setVisible(False)
+            lbl.setToolTip("")
+            if lbl_problem is not None:
+                lbl_problem.clear()
+                lbl_problem.setVisible(False)
             return
-        parts: list[str] = []
         name_item = self.shortcuts_list.item(row, 0)
-        if name_item is not None and (problem := name_item.data(_PROBLEM_ROLE)):
-            parts.append("⚠ " + self._problem_text(problem))
+        problem = name_item.data(_PROBLEM_ROLE) if name_item is not None else ""
+        if lbl_problem is not None:
+            if problem:
+                lbl_problem.setText("⚠ " + self._problem_text(problem))
+                lbl_problem.setVisible(True)
+            else:
+                lbl_problem.clear()
+                lbl_problem.setVisible(False)
+
+        lines: list[str] = []
+        if problem and lbl_problem is None:
+            lines.append("⚠ " + self._problem_text(problem))
         play_txt = self._playtime_tooltip(*sel)
         if play_txt:
-            parts.append(play_txt)
-        for col in (3, 4):  # Graphics and Engine (hidden columns): name each value, "Other" alone means nothing
+            lines.append(play_txt)
+        tech_parts: list[str] = []
+        for col in (3, 4):  # Graphics and Engine (hidden columns)
             it = self.shortcuts_list.item(row, col)
             txt = it.text().strip() if it is not None else ""
             if txt and txt != "-":
                 head = self.shortcuts_list.horizontalHeaderItem(col)
-                parts.append(f"{head.text()}: {txt}" if head is not None and head.text() else txt)
+                tech_parts.append(f"{head.text()}: {txt}" if head is not None and head.text() else txt)
+        if tech_parts:
+            lines.append(" · ".join(tech_parts))
         exe_item = self.shortcuts_list.item(row, 6)
-        if exe_item is not None and (exe_txt := exe_item.text().strip().strip('"')):
-            parts.append(exe_txt)
-        if parts:
-            lbl.setText(" · ".join(parts))
+        exe_full = exe_item.text().strip().strip('"') if exe_item is not None else ""
+        if exe_full:
+            lines.append(f"{tr('table.executable')}: {exe_full}")
+        lbl.setToolTip(exe_full)
+        if lines:
+            lbl.setText("\n".join(lines))
             lbl.setVisible(True)
         else:
             lbl.clear()

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.61.0
+
+- **Add** now accepts `.zip` and `.7z` game archives directly, checking disk space and extraction limits before unpacking into a clean folder.
+- **Games** adds a redesigned side detail panel with ProtonDB compatibility badges (cached locally from the public summary endpoint), game status (*Playing*, *Completed*, *Backlog*, *Paused*), personal notes saved in app settings, new sortable columns (*Status*, *ProtonDB*, *Last played*), a status filter and a sort selector.
+- The **More** menu adds **Open in…** links to ProtonDB, SteamDB, ShareDeck (when a Steam AppID is known), PCGamingWiki, HowLongToBeat, AreWeAntiCheatYet, SteamDeckHQ and Nexus Mods.
+- **Configure Game** adds **Apply patch / update / DLC**, which offers a forced save backup and Wine prefix snapshot before running the patch installer.
+- Automatic after-play save backups now show a discreet desktop notification when they finish or fail.
+- **Launch options** adds a structured DLL overrides editor (`WINEDLLOVERRIDES`) plus conditional **HDR** and **Wine Wayland** toggles.
+
 ## 0.60.10
 
 - Save sync cleanup now blocks pruning if the revision graph has cycles, missing ancestors or pending revision files, and verifies the full integrity (CRC, manifest and digest) of every kept revision before removing older copies.

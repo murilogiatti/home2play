@@ -10,10 +10,12 @@ and describe them; the single presets dialog and every caller go through here.
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from .launch_options import apply_launch_presets
@@ -53,10 +55,14 @@ TOGGLES: tuple[Toggle, ...] = (
     Toggle("hide_nvidia_gpu", ("PROTON_HIDE_NVIDIA_GPU=1",), "gpu"),
     Toggle("vendor_amd", (), "gpu", dxvk="dxgi.customVendorId=1002"),
     Toggle("descriptor_heap", ("VKD3D_CONFIG=descriptor_heap",), "gpu"),
+    Toggle("hdr", ("PROTON_ENABLE_HDR=1", "DXVK_HDR=1"), "gpu"),
     # Compatibility
     Toggle("no_ntsync", ("PROTON_NO_NTSYNC=1",), "compat"),
+    Toggle("wayland", ("PROTON_ENABLE_WAYLAND=1",), "compat"),
 )
-TOGGLE_TOKENS = frozenset(tok for toggle in TOGGLES for tok in (*toggle.tokens, *toggle.off_tokens))
+TOGGLE_TOKENS = frozenset(
+    tok for toggle in TOGGLES for tok in (*toggle.tokens, *toggle.off_tokens)
+) | frozenset({"ENABLE_HDR_WSI=1"})
 # The GPU is always automatic (DXVK and VKD3D-Proton pick the dedicated GPU of a hybrid laptop):
 # the removed "dedicated GPU" option's variables are cut out of saved lines, nothing else is touched.
 _PRIME_RE = re.compile(
@@ -67,6 +73,61 @@ _DXVK_MANAGED = frozenset(t.dxvk.split("=", 1)[0] for t in TOGGLES if t.dxvk)
 _MANAGED_KEYS = ("DXVK_CONFIG",)
 FLAGS = FLAGS + tuple(toggle.key for toggle in TOGGLES)
 _DEFAULT_ON = frozenset(toggle.key for toggle in TOGGLES if toggle.off_tokens)
+
+
+DLL_OVERRIDE_MODES: tuple[str, ...] = ("n,b", "b,n", "n", "b")
+_VULKAN_LAYER_DIRS: tuple[Path, ...] = (
+    Path("/usr/share/vulkan/implicit_layer.d"),
+    Path("/usr/share/vulkan/explicit_layer.d"),
+)
+
+
+def has_hdr_wsi_layer() -> bool:
+    """Return True when the vk-hdr-layer Vulkan WSI manifest is installed on the system."""
+    xdg_data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    dirs = (
+        *_VULKAN_LAYER_DIRS,
+        xdg_data / "vulkan/implicit_layer.d",
+        xdg_data / "vulkan/explicit_layer.d",
+    )
+    for folder in dirs:
+        try:
+            for entry in folder.iterdir():
+                low = entry.name.lower()
+                if low.endswith(".json") and ("hdr_wsi" in low or "vk_hdr_layer" in low):
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def proton_supports_wayland(proton_name: str) -> bool:
+    """UMU-Proton 11 ignores PROTON_ENABLE_WAYLAND; GE/CachyOS/EM/Steam Proton 10+ support it."""
+    low = proton_name.strip().lower()
+    if not low:
+        return True
+    if "umu-proton" in low or "umu_proton" in low:
+        return False
+    return True
+
+
+def parse_winedlloverrides(raw: str) -> list[tuple[str, str]]:
+    """Parse a WINEDLLOVERRIDES string into [(dll_name, mode), ...]."""
+    out: list[tuple[str, str]] = []
+    for part in raw.split(";"):
+        chunk = part.strip()
+        if not chunk:
+            continue
+        if "=" in chunk:
+            names_part, mode = chunk.split("=", 1)
+            mode = mode.strip()
+            for dll in names_part.split(","):
+                name = dll.strip()
+                if name:
+                    out.append((name, mode))
+        else:
+            out.append((chunk, "n,b"))
+    return out
 
 
 def _dxvk_entries(tokens: list[str]) -> list[str]:
@@ -217,6 +278,8 @@ def apply_presets(
         return toggle.tokens if merged.get(toggle.key, True) else toggle.off_tokens
 
     extra = [tok for toggle in TOGGLES for tok in toggle_tokens(toggle)]
+    if flag("hdr") and has_hdr_wsi_layer():
+        extra.append("ENABLE_HDR_WSI=1")
     # One DXVK_CONFIG: the user's own entries (always from `opts`), then managed DXVK toggles.
     dxvk = list(parse_presets(opts)["dxvk_custom"])
     dxvk += [toggle.dxvk for toggle in TOGGLES if toggle.dxvk and flag(toggle.key)]

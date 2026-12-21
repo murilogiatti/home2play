@@ -140,7 +140,14 @@ def test_dropping_on_the_cards_opens_the_step_that_fits() -> None:
 
         win._set_install_stage(STAGE_CHOICE)
         _drop(app, win, zip_file, win.install_choice_page)
-        assert win._install_stage == STAGE_CHOICE  # not opened here: extract it first
+        assert win._install_stage == STAGE_INSTALLER
+        assert win.extract_src.text() == str(zip_file)
+
+        rar_file = root / "game.rar"
+        rar_file.write_bytes(b"Rar!")
+        win._set_install_stage(STAGE_CHOICE)
+        _drop(app, win, rar_file, win.install_choice_page)
+        assert win._install_stage == STAGE_CHOICE  # .rar is not opened here: extract it first
         assert win.message_bar.text() == tr("install.archive_extract_first")
 
 

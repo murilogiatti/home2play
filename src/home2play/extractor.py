@@ -414,6 +414,69 @@ def _merge_staging_dir(stage_dir: Path, dest_dir: Path) -> None:
             _move_file_replace(src_f, dst_f)
 
 
+_SUPPORTED_GAME_ARCHIVE_EXTS = (".zip", ".7z")
+_ARCHIVE_FREE_MARGIN_BYTES = 256 * 1024 * 1024
+
+
+def is_supported_game_archive(path: Path) -> bool:
+    """Return True for single-file .zip and .7z archives supported directly in Add."""
+    if not path.is_file() or path.is_symlink():
+        return False
+    low = path.name.lower()
+    return low.endswith(_SUPPORTED_GAME_ARCHIVE_EXTS)
+
+
+def _estimate_archive_uncompressed_bytes(archive: Path) -> int:
+    low = archive.name.lower()
+    if low.endswith(".zip"):
+        with zipfile.ZipFile(archive, "r") as zf:
+            return sum(max(0, info.file_size) for info in zf.infolist())
+    if low.endswith(".7z"):
+        seven_z = _find_7z_bin()
+        if not seven_z:
+            raise RuntimeError(
+                "No 7-Zip extraction tool found (tried 7z, 7zz, 7za). Install 7zip/p7zip to extract .7z archives."
+            )
+        return _precheck_7z_archive(seven_z, archive)
+    raise RuntimeError(f"Unsupported archive: {archive.name}")
+
+
+def extract_game_archive(
+    archive: Path,
+    dest_root: Path,
+    folder_name: str,
+    *,
+    on_progress: Callable[[int, str], None] | None = None,
+    cancel_flag: Callable[[], bool] | None = None,
+) -> Path:
+    """Safely extract a .zip or .7z game archive into dest_root/<folder_name> with disk-space checks."""
+    if not is_supported_game_archive(archive):
+        raise RuntimeError(tr("install.archive_extract_first"))
+    if cancel_flag is not None and cancel_flag():
+        raise RuntimeError(tr("install.cancelled"))
+    dest_root.mkdir(parents=True, exist_ok=True)
+    needed = _estimate_archive_uncompressed_bytes(archive)
+    free = shutil.disk_usage(dest_root).free
+    if free < needed + _ARCHIVE_FREE_MARGIN_BYTES:
+        raise RuntimeError(tr("install.archive_no_space", name=archive.name))
+    target_dir = dest_root / sanitize_folder_name(folder_name or archive.stem)
+    if target_dir.is_symlink():
+        raise RuntimeError(f"Destination folder cannot be a symlink: {target_dir}")
+    if on_progress is not None:
+        on_progress(15, tr("install.archive_extracting", name=archive.name))
+    with tempfile.TemporaryDirectory(prefix=".deckinstall_stage_", dir=str(dest_root)) as tmp_str:
+        stage_dir = Path(tmp_str)
+        extract_archive_to_dir(archive, stage_dir)
+        if cancel_flag is not None and cancel_flag():
+            raise RuntimeError(tr("install.cancelled"))
+        if on_progress is not None:
+            on_progress(85, tr("install.archive_finalizing"))
+        _unwrap_single_folder(stage_dir, target_dir)
+    if on_progress is not None:
+        on_progress(100, tr("install.installer_done", out=target_dir))
+    return target_dir
+
+
 def extract_archive_to_dir(archive: Path, dest_dir: Path) -> None:
     """Extract a downloaded runtime archive safely into dest_dir: .zip and .tar.* in Python, .7z
     (OptiScaler's only format) with the system's 7-Zip after a listing check, through a staging folder."""

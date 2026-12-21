@@ -394,7 +394,7 @@ class LibraryColumnsFilterAndLogsTests(unittest.TestCase):
             ):
                 win = ui.MainWindow(app)
                 try:
-                    self.assertEqual(win.shortcuts_list.columnCount(), 7)
+                    self.assertEqual(win.shortcuts_list.columnCount(), 10)
                     self.assertEqual(win.saves_list.columnCount(), 7)
                     self.assertEqual(win.saves_list.rowCount(), 1)
 
@@ -594,8 +594,10 @@ class UiUxSimplificationTests(unittest.TestCase):
                     self.assertEqual(win.add_name.text(), "CoolGameSetup")
                     self.assertFalse(win.extract_details_box.isHidden())
 
+                    rar_file = root / "archive.rar"
+                    rar_file.write_bytes(b"Rar!")
                     with mock.patch.object(PlainMessageBox, "information") as info_box:
-                        win._set_extract_source(str(zip_file))
+                        win._set_extract_source(str(rar_file))
                         for worker in list(win._active_workers):
                             self.assertTrue(worker.wait(5000))
                         app.processEvents()
