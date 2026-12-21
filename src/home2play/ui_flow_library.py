@@ -382,9 +382,18 @@ class LibraryFlow:
 
         self._filter_library_list()
         self._update_library_action_states()
+        self._library_generation = getattr(self, "_library_generation", 0) + 1
         self._sizes_pending = bool(rows)
         if rows and not self._play.busy():
             self._library_size_timer.start()
+        if rows:
+            missing_appids = [
+                aid
+                for _n, _s, _r, _e, d, _k in rows
+                if (aid := self._steam_appid_for_item(*d)) is not None and protondb.needs_fetch(aid)
+            ]
+            if missing_appids:
+                self._queue_protondb_fetch(missing_appids)
         if self._initial_scan_pending:
             self._maybe_start_initial_scan()
 
@@ -725,42 +734,99 @@ class LibraryFlow:
                     lambda _c=False, u=link.url: QDesktopServices.openUrl(QUrl(u))
                 )
 
+    _protondb_worker: SteamOpWorker | None = None
+
     def _maybe_fetch_protondb(self, appid: int) -> None:
+        self._queue_protondb_fetch([appid])
+
+    def _queue_protondb_fetch(self, appids: list[int]) -> None:
         if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
             return
-        if not protondb.needs_fetch(appid):
+        if self._closing_pending or self._closed:
             return
+        queue: list[int] = getattr(self, "_protondb_queue", [])
+        self._protondb_queue = queue
         in_flight: set[int] = getattr(self, "_protondb_in_flight", set())
         self._protondb_in_flight = in_flight
-        if appid in in_flight or len(in_flight) >= 2 or self._closing_pending or self._closed:
+        queued_set = set(queue)
+        for aid in appids:
+            if aid and aid not in in_flight and aid not in queued_set and protondb.needs_fetch(aid):
+                queue.append(aid)
+                queued_set.add(aid)
+        if not queue or self._protondb_worker is not None:
             return
-        in_flight.add(appid)
-        worker = SteamOpWorker(lambda: protondb.fetch_protondb_summary(appid))
+        self._start_next_protondb_batch()
+
+    def _start_next_protondb_batch(self) -> None:
+        if self._closing_pending or self._closed:
+            return
+        queue: list[int] = getattr(self, "_protondb_queue", [])
+        if not queue:
+            return
+        batch = list(queue)
+        queue.clear()
+        in_flight: set[int] = getattr(self, "_protondb_in_flight", set())
+        self._protondb_in_flight = in_flight
+        in_flight.update(batch)
+
+        worker = SteamOpWorker(
+            lambda: protondb.fetch_protondb_batch(
+                batch, cancelled=lambda: self._closing_pending or self._closed or worker.isInterruptionRequested(),
+            )
+        )
         worker.read_only = True  # type: ignore[attr-defined]
+        self._protondb_worker = worker
         self._track_worker(worker)
 
-        def _done(res: object) -> None:
-            in_flight.discard(appid)
-            if self._closing_pending or self._closed or not isinstance(res, protondb.ProtonDbSummary):
-                return
-            table = self.shortcuts_list
-            tier_txt = protondb.tier_label(res.tier)
-            rank = self._protondb_sort_rank(res.tier)
-            for r in range(table.rowCount()):
-                it = table.item(r, 0)
-                if it is None:
-                    continue
-                d = it.data(Qt.ItemDataRole.UserRole)
-                if isinstance(d, tuple) and len(d) == 2 and self._steam_appid_for_item(d[0], d[1]) == appid:
-                    table.setItem(r, 8, _SortableTableItem(tier_txt, rank))
-            self._update_game_panel()
+        def _finish(res: object) -> None:
+            for aid in batch:
+                in_flight.discard(aid)
+            if self._protondb_worker is worker:
+                self._protondb_worker = None
+            if not self._closing_pending and not self._closed and isinstance(res, dict) and res:
+                self._apply_protondb_results(res)
+            if not self._closing_pending and not self._closed and getattr(self, "_protondb_queue", []):
+                self._start_next_protondb_batch()
 
         def _err(_msg: str) -> None:
-            in_flight.discard(appid)
+            for aid in batch:
+                in_flight.discard(aid)
+            if self._protondb_worker is worker:
+                self._protondb_worker = None
 
-        worker.finished_ok.connect(_done)
+        worker.finished_ok.connect(_finish)
         worker.failed.connect(_err)
         worker.start()
+
+    def _apply_protondb_results(
+        self, results: dict[int, protondb.ProtonDbSummary],
+    ) -> None:
+        table = self.shortcuts_list
+        # Build appid -> rows index once per batch (avoids quadratic scans and survives sorting).
+        by_appid: dict[int, list[int]] = {}
+        for r in range(table.rowCount()):
+            it = table.item(r, 0)
+            if it is None:
+                continue
+            d = it.data(Qt.ItemDataRole.UserRole)
+            if isinstance(d, tuple) and len(d) == 2:
+                aid = self._steam_appid_for_item(d[0], d[1])
+                if aid in results:
+                    by_appid.setdefault(aid, []).append(r)
+        if not by_appid:
+            return
+        was_sorting = table.isSortingEnabled()
+        table.setSortingEnabled(False)
+        try:
+            for aid, rows in by_appid.items():
+                summary = results[aid]
+                tier_txt = protondb.tier_label(summary.tier)
+                rank = self._protondb_sort_rank(summary.tier)
+                for r in rows:
+                    table.setItem(r, 8, _SortableTableItem(tier_txt, rank))
+        finally:
+            table.setSortingEnabled(was_sorting)
+        self._update_game_panel()
 
     def _selected_library_item(
         self,
@@ -800,6 +866,9 @@ class LibraryFlow:
         self.act_favorite.setChecked(bool(row_key) and row_key in library_extras.favorites(self.settings))
         managed = self._managed_library_game(sel[1]) if sel is not None else None
         self.act_move_game.setEnabled(managed is not None and not self._steam_busy)
+        btn_send = getattr(self, "btn_send_game", None)
+        if btn_send is not None:
+            btn_send.setEnabled(managed is not None and not self._steam_busy)
 
         # Hide mutually exclusive per-game actions instead of merely disabling them
         self.act_ext_to_steam.setVisible(is_external)
@@ -910,6 +979,15 @@ class LibraryFlow:
             return
         self._refresh_shortcuts()
 
+    def _send_selected_game(self) -> None:
+        sel = self._selected_library_item()
+        managed = self._managed_library_game(sel[1]) if sel is not None else None
+        if managed is None:
+            return
+        from .ui_dialogs.game_transfer_dialog import open_send_game_dialog
+
+        open_send_game_dialog(cast("MainWindow", self), managed, row_key=self._selected_row_key() or "")
+
     def _show_saves_of_selected_game(self) -> None:
         """Jump to the Saves page with this game's row selected (when it is listed there)."""
         from .ui import NAV_PAGES, PAGE_SAVES
@@ -961,20 +1039,7 @@ class LibraryFlow:
         play_txt = self._playtime_tooltip(*sel)
         if play_txt:
             lines.append(play_txt)
-        tech_parts: list[str] = []
-        for col in (3, 4):  # Graphics and Engine (hidden columns)
-            it = self.shortcuts_list.item(row, col)
-            txt = it.text().strip() if it is not None else ""
-            if txt and txt != "-":
-                head = self.shortcuts_list.horizontalHeaderItem(col)
-                tech_parts.append(f"{head.text()}: {txt}" if head is not None and head.text() else txt)
-        if tech_parts:
-            lines.append(" · ".join(tech_parts))
-        exe_item = self.shortcuts_list.item(row, 6)
-        exe_full = exe_item.text().strip().strip('"') if exe_item is not None else ""
-        if exe_full:
-            lines.append(f"{tr('table.executable')}: {exe_full}")
-        lbl.setToolTip(exe_full)
+        lbl.setToolTip("")
         if lines:
             lbl.setText("\n".join(lines))
             lbl.setVisible(True)

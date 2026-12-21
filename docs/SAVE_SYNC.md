@@ -43,7 +43,7 @@ Use direct sync when two devices can reach each other on a local network or thro
 
 At home, connect both devices to the same network by Wi-Fi or Ethernet. You can skip the VPN.
 
-If the devices are on different networks, use a VPN that lets them reach each other by IP. Examples include Tailscale, ZeroTier, WireGuard and [Cloudflare Mesh](https://developers.cloudflare.com/mesh/). A VPN that only routes internet traffic won’t connect your devices. If the other device doesn’t appear in step 3, enter its VPN IP from your VPN app.
+If the devices are on different networks, use a VPN that lets them reach each other by IP and enter the other device’s IP address manually. A VPN that only routes internet traffic won’t connect your devices.
 
 Both devices need the same version of home2play. Close your games first. In this example, a **SteamOS** device syncs with a PC named **Living-room PC**. The same steps work for two PCs. The screenshots use fictional devices on one computer. Use the addresses, ports and pairing code shown on your own screens. You can start **Sync** on either device. Each device shares a copy of its current saves so you can review the changes before applying them.
 
@@ -64,7 +64,7 @@ If the list is empty, copy the full address from **This device** on the SteamOS 
 <details>
 <summary>Network details if pairing fails</summary>
 
-Local discovery uses UDP port `28842`. home2play also checks online Tailscale peers when both devices have the `tailscale` command installed. Pairing and sync use the TCP port shown on the receiving device. If you leave out the port, home2play uses `28842`.
+Local discovery uses UDP port `28842` on the local network. Pairing and sync use the TCP port shown on the receiving device. If you leave out the port, home2play uses `28842`.
 
 </details>
 

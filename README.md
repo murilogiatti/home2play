@@ -76,7 +76,7 @@ If you enable after-play backups, leave home2play open while you play in Standal
 
 **Before uninstalling**, leave the backup option selected. Copy any saves in the game folder or elsewhere outside the Wine prefix separately. See [Coverage and limits](docs/SAVE_SYNC.md).
 
-To sync between devices, use a shared folder (Syncthing, rclone, rsync or SFTP), a shared microSD card, or a direct connection over your local network or a VPN. Direct sync uses a 6-digit pairing code and TLS 1.3. Away from home, you can use Tailscale, ZeroTier, WireGuard, Cloudflare Mesh or another VPN that lets your devices connect to each other. Review conflicts before syncing. If you’re unsure which save to keep, leave *Skip* selected.
+To sync between devices, use a shared folder (Syncthing, rclone, rsync or SFTP), a shared microSD card, or a direct connection over your local network (or by entering a manual IP address if you use a VPN). Direct sync uses a 6-digit pairing code and TLS 1.3. Review conflicts before syncing. If you’re unsure which save to keep, leave *Skip* selected.
 
 ### Updates and diagnostics
 

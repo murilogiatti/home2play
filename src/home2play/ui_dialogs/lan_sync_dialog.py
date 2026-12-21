@@ -1,4 +1,4 @@
-"""On-demand LAN and Tailscale save sync for saved devices."""
+"""On-demand LAN save sync for saved devices."""
 
 from __future__ import annotations
 
@@ -27,9 +27,9 @@ from PySide6.QtWidgets import (
 
 from ..app_paths import saves_dir
 from ..i18n import tr
+from ..lan_service import LanService, LanServiceLease
 from ..lan_sync import (
     DEFAULT_PORT,
-    DISCOVERY_PORT,
     PAIR_TIMEOUT_SECS,
     DiscoveredPeer,
     LanSyncActivity,
@@ -214,7 +214,7 @@ class _ClientPairPrompt(_PairPrompt):
 
 
 def open_lan_sync_dialog(win: MainWindow) -> None:
-    """Open the on-demand LAN / Tailscale P2P Save Sync dialog."""
+    """Open the on-demand LAN P2P Save Sync dialog."""
     from .save_sync_dialog import collect_save_targets, open_save_sync_dialog
 
     replica_dir = saves_dir() / "lan_sync_replica"
@@ -431,6 +431,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     foot.addWidget(btn_close)
     layout.addLayout(foot)
 
+    lan_service: LanService = getattr(win, "lan_service", None) or LanService()
+    lease_box: list[LanServiceLease | None] = [None]
     server_box: list[LanSyncServer | None] = [None]
     local_ips: list[str] | None = None
     displayed_pair = ("", "", False)
@@ -457,10 +459,11 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         displayed_pair = ("", "", False)
         host_prompt.hide()
         stats_timer.stop()
-        srv = server_box[0]
-        if srv is not None:
-            server_box[0] = None
-            srv.stop()
+        server_box[0] = None
+        lease = lease_box[0]
+        if lease is not None:
+            lease_box[0] = None
+            lease.release()
 
     def _open_received_review() -> None:
         if not state["open"] or state["review_open"] or state["preparing"] or win._closing_pending or _receiving_sync():
@@ -634,15 +637,20 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             share_game_names = _target_names(targets)
             _show_failures(share_failures, share_prep_failures, share_game_names)
             try:
-                srv = LanSyncServer(
-                    replica_dir, port=DEFAULT_PORT, discovery_port=DISCOVERY_PORT,
+                lease = lan_service.acquire(
+                    "saves", "pairing",
+                    repo_root=replica_dir,
                     running_slugs=lambda: _running_target_slugs(targets, replica_dir),
                     refresh_replica=lambda: _refresh_replica(targets, session),
+                    server_cls=LanSyncServer,
                 )
-                srv.start()
+                srv = lease.server
+                if hasattr(srv, "reset_saves_activity"):
+                    srv.reset_saves_activity()
             except Exception as exc:
                 lbl_share_stats.setText(str(exc))
                 return
+            lease_box[0] = lease
             server_box[0] = srv
             btn_pair_mode.setEnabled(True)
             if not list_trusted_peers():

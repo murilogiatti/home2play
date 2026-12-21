@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.62.0
+
+- **LAN Game Transfer**: send complete managed games (files, portable metadata, cover and notes) directly to another paired device over pinned TLS 1.3 (HTTP/1.1 Keep-Alive, resumable staging, SHA-256 verification, atomic install, Wine prefix recreated cleanly on destination). Available via **Send (LAN)** in the **Games** side panel and **Install from device…** in **Add**.
+- **Unified Paired Devices**: centralized on-demand LAN service with per-service isolation (`pairing`, `saves`, `game_receive`) and a shared **Paired devices** dialog under **Settings** (also reachable from Save Sync and LAN Game Transfer).
+- **Simplified LAN Discovery**: removed vendor-specific Tailscale discovery; local UDP broadcast remains automatic while manual IP/hostname entry stays open for any VPN or custom network.
+- **Games Side Panel & Configure**: moved technical details (Graphics API, Engine, executable path) into **Configure Game**, moved **Favorite** to a compact toggle next to the game title, and reorganized the **More** menu.
+- **ProtonDB Startup Prefetch**: automatically fetches missing ProtonDB compatibility badges in a single cancelable background batch on initial library load, with batched cache writes and HTTP 429 `Retry-After` handling.
+
 ## 0.61.0
 
 - **Add** now accepts `.zip` and `.7z` game archives directly, checking disk space and extraction limits before unpacking into a clean folder.

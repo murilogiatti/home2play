@@ -308,14 +308,19 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.btn_pick_folder.setAccessibleName(tr("install.pick_folder"))
     win.btn_pick_folder.setAccessibleDescription(tr("install.pick_folder_desc"))
     win.btn_pick_folder.clicked.connect(win._pick_game_folder)
+    win.btn_install_from_device = QPushButton(tr("game_transfer.btn_install_from_device"))
+    win.btn_install_from_device.setAccessibleName(tr("game_transfer.btn_install_from_device"))
+    win.btn_install_from_device.setAccessibleDescription(tr("game_transfer.btn_install_from_device_desc"))
+    win.btn_install_from_device.clicked.connect(win._open_receive_game_dialog)
     scan_row.addWidget(lbl_det)
     scan_row.addWidget(win.lbl_scan_folders_count)
-    # The three buttons wrap onto a second line on a narrow window instead of widening the page.
+    # The buttons wrap onto a second line on a narrow window instead of widening the page.
     scan_buttons = QWidget()
     scan_buttons_lay = FlowLayout(scan_buttons, spacing=8)
     scan_buttons_lay.addWidget(win.btn_scan_folders)
     scan_buttons_lay.addWidget(win.btn_pick_folder)
     scan_buttons_lay.addWidget(btn_browse_exe)
+    scan_buttons_lay.addWidget(win.btn_install_from_device)
     scan_buttons.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
     scan_row.addWidget(scan_buttons, 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
     # The folder step's list (header, table, decisions) sits in one box so the installer step can hide it.
@@ -1041,14 +1046,40 @@ def build_library_page(win: MainWindow) -> QWidget:
     win.game_detail = QFrame()
     win.game_detail.setObjectName("GameDetail")
     pv = QVBoxLayout(win.game_detail)
-    pv.setContentsMargins(16, 16, 16, 16)
-    pv.setSpacing(8)
+    pv.setContentsMargins(16, 12, 16, 12)
+    pv.setSpacing(6)
     win.lbl_game_cover = QLabel()
     win.lbl_game_cover.setFixedSize(112, 168)
     pv.addWidget(win.lbl_game_cover, 0, Qt.AlignmentFlag.AlignHCenter)
     win.game_detail._shrink_cover = ui_kit.ShrinkCover(win.game_detail, win.lbl_game_cover, rest=300)  # type: ignore[attr-defined]
+    title_row = QHBoxLayout()
+    title_row.setContentsMargins(0, 0, 0, 0)
+    title_row.setSpacing(6)
     win.lbl_game_name = kit_label("", "H2", wrap=True)
-    pv.addWidget(win.lbl_game_name)
+    win.btn_favorite = QToolButton()
+    win.btn_favorite.setObjectName("FavoriteToggle")
+    win.btn_favorite.setCheckable(True)
+    win.btn_favorite.setAutoRaise(True)
+    win.btn_favorite.setStyleSheet("padding: 2px; min-height: 0px; font-size: 15px;")
+    win.btn_favorite.setFixedSize(28, 28)
+    win.btn_favorite.setText("☆")
+    win.btn_favorite.setAccessibleName(tr("library.btn_favorite"))
+    win.btn_favorite.setAccessibleDescription(tr("library.btn_favorite_desc"))
+    win.btn_favorite.setToolTip(tr("library.btn_favorite_desc"))
+
+    def _sync_fav_button() -> None:
+        checked = win.act_favorite.isChecked()
+        win.btn_favorite.setChecked(checked)
+        win.btn_favorite.setEnabled(win.act_favorite.isEnabled())
+        win.btn_favorite.setText("★" if checked else "☆")
+
+    win.btn_favorite.clicked.connect(win.act_favorite.trigger)
+    win.act_favorite.changed.connect(_sync_fav_button)
+    win.act_favorite.toggled.connect(lambda _c: _sync_fav_button())
+    _sync_fav_button()
+    title_row.addWidget(win.lbl_game_name, 1)
+    title_row.addWidget(win.btn_favorite, 0, Qt.AlignmentFlag.AlignTop)
+    pv.addLayout(title_row)
     chips = FlowLayout(spacing=6)
     win.chip_game_source = chip("", "info")
     win.chip_game_size = chip("")
@@ -1075,7 +1106,7 @@ def build_library_page(win: MainWindow) -> QWidget:
     win.lbl_game_note.setVisible(False)
     pv.addWidget(win.lbl_game_note)
     pv.addWidget(win.launch_status_row)
-    pv.addSpacing(8)  # the buttons sit right under the details, so a taller page never pushes them off screen
+    pv.addSpacing(4)  # the buttons sit right under the details, so a taller page never pushes them off screen
     pv.addWidget(win.btn_play_game)
     win.btn_game_saves = QPushButton(tr("library.btn_game_saves"))
     win.btn_game_saves.setAccessibleName(tr("library.btn_game_saves"))
@@ -1088,26 +1119,33 @@ def build_library_page(win: MainWindow) -> QWidget:
     win.btn_more_actions.setAccessibleDescription(tr("library.btn_more_desc"))
     win.btn_more_actions.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
     more_menu = QMenu(win.btn_more_actions)
-    more_menu.addAction(win.act_favorite)
     win.menu_game_status = more_menu.addMenu(tr("library.menu_status"))
     win.act_game_note = QAction(tr("library.btn_edit_note"), win)
     win.act_game_note.triggered.connect(win._edit_selected_game_note)
     more_menu.addAction(win.act_game_note)
-    win.menu_open_in = more_menu.addMenu(tr("library.menu_open_in"))
+    win.act_game_art.setToolTip(action_descs_for(win, win.act_game_art))
+    more_menu.addAction(win.act_game_art)
     more_menu.addSeparator()
     for action in (
-        win.act_game_art, win.act_move_game, win.act_ext_to_steam, win.act_ext_import_saves,
+        win.act_move_game, win.act_ext_to_steam, win.act_ext_import_saves,
     ):
         action.setToolTip(action_descs_for(win, action))
         more_menu.addAction(action)
+    win.menu_open_in = more_menu.addMenu(tr("library.menu_open_in"))
     more_menu.addSeparator()
     more_menu.addAction(win.act_remove_game)  # destructive: last and apart
     win.btn_more_actions.setMenu(more_menu)
-    for compact in (win.btn_configure_game, win.btn_game_saves, win.btn_more_actions):
-        compact.setStyleSheet("padding: 8px 8px;")  # three across even in a narrow panel
-    row_actions = ui_kit.UniformRowLayout(spacing=8)  # same size for all three, wraps when the panel is narrow
+    win.btn_send_game = QPushButton(tr("game_transfer.btn_send_lan"))
+    win.btn_send_game.setAccessibleName(tr("game_transfer.btn_send_lan"))
+    win.btn_send_game.setAccessibleDescription(tr("game_transfer.btn_send_lan_desc"))
+    win.btn_send_game.setToolTip(tr("game_transfer.btn_send_lan_desc"))
+    win.btn_send_game.clicked.connect(win._send_selected_game)
+    for compact in (win.btn_configure_game, win.btn_game_saves, win.btn_send_game, win.btn_more_actions):
+        compact.setStyleSheet("padding: 6px 8px;")
+    row_actions = ui_kit.UniformRowLayout(spacing=8)
     row_actions.addWidget(win.btn_configure_game)
     row_actions.addWidget(win.btn_game_saves)
+    row_actions.addWidget(win.btn_send_game)
     row_actions.addWidget(win.btn_more_actions)
     pv.addLayout(row_actions)
     pv.addStretch(1)
@@ -1256,6 +1294,13 @@ def build_backup_diagnostics_card(win: MainWindow) -> QWidget:
 
     system, system_layout, _system_top = section_card(
         tr("settings.backup_diag_title"), tr("settings.backup_diag_hint")
+    )
+
+    btn_devices = QPushButton(tr("devices.btn_manage"))
+    btn_devices.setToolTip(tr("devices.btn_manage_tip"))
+    btn_devices.clicked.connect(win._open_devices_dialog)
+    system_layout.addWidget(
+        _settings_action_row(tr("settings.row_devices_title"), tr("settings.row_devices_desc"), btn_devices)
     )
 
     btn_export = QPushButton(tr("transfer.export_btn"))

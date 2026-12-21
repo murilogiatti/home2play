@@ -1,4 +1,4 @@
-"""Unit tests for on-demand TLS 1.3 LAN/Tailscale P2P save repository sync."""
+"""Unit tests for on-demand TLS 1.3 LAN P2P save repository sync."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ import os
 import re
 import socket
 import ssl
-import subprocess
 import threading
 import time
 import tracemalloc
@@ -383,37 +382,19 @@ def test_network_interfaces_hostname_fallback_has_no_broadcast(monkeypatch: pyte
     assert lan_sync.list_network_interfaces() == [lan_sync.NetworkInterface(None, "10.3.4.5", None, None, False)]
 
 
-@pytest.mark.parametrize("tailscale", ["absent", "timeout", "error", "bad-json"])
-def test_discovery_rechecks_networks_when_tailscale_is_unavailable(
-    monkeypatch: pytest.MonkeyPatch, tailscale: str,
-) -> None:
+def test_discovery_rechecks_local_broadcast_networks(monkeypatch: pytest.MonkeyPatch) -> None:
     udp = MagicMock()
     udp.__enter__.return_value = udp
     monkeypatch.setattr(lan_sync.socket, "socket", Mock(return_value=udp))
-    which = Mock(return_value=None if tailscale == "absent" else "/mock/tailscale")
-    monkeypatch.setattr(lan_sync.shutil, "which", which)
-
-    def output(args: list[str], **kwargs: object) -> str:
-        if args[0] == "ip":
-            return next(networks)
-        assert args == ["/mock/tailscale", "status", "--json"]
-        assert kwargs["timeout"] == 2
-        if tailscale == "timeout":
-            raise subprocess.TimeoutExpired(args, 2)
-        if tailscale == "error":
-            raise subprocess.CalledProcessError(1, args)
-        assert tailscale == "bad-json"
-        return "invalid JSON"
 
     networks = iter(json.dumps([_ip_interface("radio", ip, 16, "UP", "LOWER_UP", "BROADCAST")])
                     for ip in ("172.20.1.2", "172.21.1.2"))
-    monkeypatch.setattr(lan_sync.subprocess, "check_output", output)
+    monkeypatch.setattr(lan_sync.subprocess, "check_output", lambda args, **_kw: next(networks))
     udp.recvfrom.side_effect = TimeoutError
     assert lan_sync.discover_peers() == lan_sync.discover_peers() == []
     assert [entry.args[1][0] for entry in udp.sendto.call_args_list] == [
         "255.255.255.255", "172.20.255.255", "255.255.255.255", "172.21.255.255",
     ]
-    assert which.call_args_list == [call("tailscale"), call("tailscale")]
 
 
 def test_discover_uses_source_host_and_rejects_forged_fields(
@@ -425,24 +406,12 @@ def test_discover_uses_source_host_and_rejects_forged_fields(
     udp = MagicMock()
     udp.__enter__.return_value = udp
     monkeypatch.setattr(lan_sync.socket, "socket", Mock(return_value=udp))
-    monkeypatch.setattr(lan_sync.shutil, "which", Mock(return_value="/mock/tailscale"))
     interfaces = [
         _ip_interface("radio", "192.168.1.2", 24, "UP", "LOWER_UP", "BROADCAST"),
         _ip_interface("wired", "172.20.1.3", 16, "UP", "LOWER_UP", "BROADCAST"),
         _ip_interface("mesh", "100.70.1.2", 24, "UP", "LOWER_UP", "POINTOPOINT"),
     ]
-    status = {
-        "Self": {"ID": "local", "TailscaleIPs": ["100.70.1.2"]},
-        "Peer": {
-            "local-by-id": {"ID": "local", "TailscaleIPs": ["100.70.1.3"], "Online": True},
-            "local-by-ip": {"TailscaleIPs": ["100.70.1.2"], "Online": True},
-            "offline": {"TailscaleIPs": ["100.70.1.4"], "Online": False},
-            "ipv6-only": {"TailscaleIPs": ["fd7a::5"], "Online": True},
-            "online": {"TailscaleIPs": ["fd7a::6", "100.70.1.6", "100.70.1.7"], "Online": True},
-        },
-    }
-    capture = Mock(side_effect=map(json.dumps, [interfaces, status]))
-    monkeypatch.setattr(lan_sync.subprocess, "check_output", capture)
+    monkeypatch.setattr(lan_sync.subprocess, "check_output", Mock(return_value=json.dumps(interfaces)))
 
     def reply(query: bytes, _target: tuple[str, int]) -> None:
         request = json.loads(query)
@@ -470,19 +439,8 @@ def test_discover_uses_source_host_and_rejects_forged_fields(
     query = udp.sendto.call_args.args[0]
     assert udp.sendto.call_args_list == [
         call(query, (host, lan_sync.DISCOVERY_PORT))
-        for host in ("255.255.255.255", "192.168.1.255", "172.20.255.255", "100.70.1.6")
+        for host in ("255.255.255.255", "192.168.1.255", "172.20.255.255")
     ]
-    assert capture.call_args.args[0] == ["/mock/tailscale", "status", "--json"]
-
-
-def test_tailscale_discovery_limits_online_targets(monkeypatch: pytest.MonkeyPatch) -> None:
-    status = {"Peer": {
-        str(index): {"TailscaleIPs": [f"100.70.1.{index}"], "Online": True}
-        for index in range(1, 80)
-    }}
-    monkeypatch.setattr(lan_sync.shutil, "which", Mock(return_value="/mock/tailscale"))
-    monkeypatch.setattr(lan_sync.subprocess, "check_output", Mock(return_value=json.dumps(status)))
-    assert lan_sync._tailscale_discovery_targets() == [f"100.70.1.{index}" for index in range(1, 65)]
 
 
 def test_discovery_port_in_use_keeps_tcp_pairing_available(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

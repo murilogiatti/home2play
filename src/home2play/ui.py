@@ -66,6 +66,7 @@ from .app_updater import relaunch_appimage
 from .cleanup import CleanupCandidate
 from .fsutil import folder_keys
 from .i18n import LOCALES_DIR, set_language, tr
+from .lan_service import LanService
 from .launcher_scan import ExternalLauncherGame, scan_external_launcher_games
 from .library import (
     discover_libraries,
@@ -177,6 +178,9 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     act_all_art: QAction
     btn_all_games: QToolButton
     btn_game_saves: QPushButton
+    btn_install_from_device: QPushButton
+    btn_favorite: QToolButton
+    btn_send_game: QPushButton
     btn_more_actions: QToolButton
     game_detail: QFrame
     library_splitter: SideSplitter
@@ -462,6 +466,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         self._library_size_timer.setInterval(200)
         self._library_size_timer.timeout.connect(self._start_library_measurement)
         self._play = PlayMonitor(self)
+        self.lan_service = LanService()
         self._play.changed.connect(self._on_play_changed)
         self._play.failed.connect(self._on_play_failed)
         self._play.timed_out.connect(self._on_play_timed_out)
@@ -682,6 +687,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             return
         if self._force_closing:
             self._closed = True
+            self.lan_service.stop_all()
             self._play.release()
             super().closeEvent(event)
             self._quit_if_hidden_for_close()
@@ -749,6 +755,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         search_timer = getattr(self, "_library_search_timer", None)
         if search_timer is not None:
             search_timer.stop()
+        self.lan_service.stop_all()
         self._play.release()  # stop following running games; they keep running
         self._closed = True
         super().closeEvent(event)
@@ -762,6 +769,16 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
                 relaunch_appimage(updated_path)
             except OSError:
                 logging.exception("Could not relaunch updated AppImage")
+
+    def _open_devices_dialog(self) -> None:
+        from .ui_dialogs.devices_dialog import open_devices_dialog
+
+        open_devices_dialog(self)
+
+    def _open_receive_game_dialog(self) -> None:
+        from .ui_dialogs.game_transfer_dialog import open_receive_game_dialog
+
+        open_receive_game_dialog(self)
 
     def _build_ui(self) -> None:
         central = QWidget()

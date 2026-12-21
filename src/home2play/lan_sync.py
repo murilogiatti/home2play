@@ -1,4 +1,4 @@
-"""On-demand LAN and Tailscale save revision exchange over pinned TLS 1.3."""
+"""On-demand LAN save revision exchange over pinned TLS 1.3."""
 
 from __future__ import annotations
 
@@ -50,7 +50,6 @@ _DISCOVERY_RECV_BYTES = 65535
 _DISCOVERY_CGNAT = ipaddress.IPv4Network("100.64.0.0/10")
 _DISCOVERY_QUERIES_PER_SECOND = 64
 _DISCOVERY_RESPONSES_PER_SECOND = 16
-_DISCOVERY_MAX_TAILSCALE_PEERS = 64
 TRUSTED_PEERS_VERSION = 2
 PROTO_VERSION = "home2play-sync-v4"
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
@@ -101,7 +100,7 @@ DEFAULT_TRUSTED_PEERS_PATH = config_dir() / _TRUSTED_PEERS_FILENAME
 
 
 class LanSyncError(RuntimeError):
-    """Raised when LAN/Tailscale sync fails or fails security validation."""
+    """Raised when LAN sync fails or fails security validation."""
 
 
 class _ConnectionError(LanSyncError):
@@ -838,53 +837,11 @@ def _discovery_name_char(char: str) -> bool:
     return unicodedata.category(char) not in {"Cc", "Cf", "Cs"}
 
 
-def _tailscale_discovery_targets() -> list[str]:
-    try:
-        executable = shutil.which("tailscale")
-        if executable is None:
-            return []
-        status = json.loads(subprocess.check_output(
-            [executable, "status", "--json"], stderr=subprocess.DEVNULL, text=True, timeout=2,
-        ))
-    except (OSError, subprocess.SubprocessError, ValueError) as exc:
-        logging.debug("Could not list Tailscale peers: %s", exc)
-        return []
-    if not isinstance(status, dict) or not isinstance(peers := status.get("Peer"), dict):
-        return []
-    local = status.get("Self")
-    local = local if isinstance(local, dict) else {}
-    local_id = local.get("ID")
-    local_ips = local.get("TailscaleIPs")
-    own_ips = {ip for ip in local_ips if isinstance(ip, str)} if isinstance(local_ips, list) else set()
-    targets: dict[str, None] = {}
-    for peer in peers.values():
-        if not isinstance(peer, dict) or peer.get("Online") is not True:
-            continue
-        if local_id and peer.get("ID") == local_id:
-            continue
-        addresses = peer.get("TailscaleIPs")
-        if not isinstance(addresses, list):
-            continue
-        for ip in addresses:
-            if not isinstance(ip, str):
-                continue
-            try:
-                host = str(ipaddress.IPv4Address(ip))
-            except ValueError:
-                continue
-            if host not in own_ips:
-                targets[host] = None
-            break
-        if len(targets) == _DISCOVERY_MAX_TAILSCALE_PEERS:
-            break
-    return list(targets)
-
-
 def discover_peers(
     timeout: float = 1.5, *, port: int = DISCOVERY_PORT, targets: Sequence[str] | None = None,
     trusted_path: Path | None = None, interfaces: Sequence[NetworkInterface] | None = None,
 ) -> list[DiscoveredPeer]:
-    """Find devices with pairing open. Results only supply addresses for the TLS pairing flow."""
+    """Find devices with pairing open on the local network. Results only supply addresses for TLS pairing."""
     nonce = secrets.token_hex(16)
     # JSON permits trailing whitespace, so padding leaves the request schema unchanged.
     query = _discovery_packet({"proto": PROTO_VERSION, "type": "discover", "nonce": nonce})
@@ -898,7 +855,7 @@ def discover_peers(
                 if interfaces is None:
                     interfaces = list_network_interfaces()
                 broadcasts = [interface.broadcast for interface in interfaces if interface.broadcast is not None]
-                targets = list(dict.fromkeys(["255.255.255.255", *broadcasts, *_tailscale_discovery_targets()]))
+                targets = list(dict.fromkeys(["255.255.255.255", *broadcasts]))
             sent = False
             for host in targets:
                 try:
@@ -1007,11 +964,15 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         trusted_path: Path | None = None,
         running_slugs: Callable[[], Sequence[str]] | None = None,
         refresh_replica: Callable[[], Sequence[tuple[str, str]]] | None = None,
+        enabled_services: Collection[str] = ("pairing", "saves"),
+        game_transfer_handler: Any | None = None,
     ) -> None:
         self.repo_root = repo_root
         self.device_name = device_name
         self.device_id = device_id
         self.refresh_replica = refresh_replica
+        self.enabled_services: set[str] = set(enabled_services)
+        self.game_transfer_handler: Any | None = game_transfer_handler
         self.cert, self.key_file, self.cert_fp = identity
         self.cert_pem = self.cert.read_text(encoding="ascii")
         self.tls_context: ssl.SSLContext | None = None
@@ -1278,7 +1239,17 @@ class _DeadlineReader:
             return chunk
         return self._fill_chunk(size)
 
+    def set_idle_only(self, idle_seconds: float) -> None:
+        self._io_timeout = idle_seconds
+        self._deadline = float("inf")
+
     def _fill_chunk(self, need: int) -> bytes:
+        if self._deadline == float("inf"):
+            try:
+                self._sock.settimeout(max(0.01, self._io_timeout))
+            except OSError:
+                pass
+            return bytes(self._rfile.read1(need))
         remaining = self._deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("Request deadline exceeded")
@@ -1333,6 +1304,7 @@ class _DeadlineReader:
 
 class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
     server: _SyncHTTPServer
+    protocol_version = "HTTP/1.1"
     timeout = 15.0
 
     def setup(self) -> None:
@@ -1378,17 +1350,34 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             return False
         return True
 
-    def _authenticate(self) -> bool:
+    def _required_service(self) -> str:
+        if self.path == "/info":
+            return ""
+        if self.path == "/pair":
+            return "pairing"
+        if self.path.startswith("/game-transfer/"):
+            return "game_receive"
+        if self.path in ("/manifest", "/sync-complete") or self._parse_rev_path() is not None:
+            return "saves"
+        return ""
+
+    def _authenticate(self, *, service: str | None = None) -> bool:
         if not self._check_protocol():
             return False
+        required = self._required_service() if service is None else service
         peer_id = self.headers.get("X-Peer-Id", "")
+        client_fp = self._client_fingerprint()
         with self.server.lock:
             self.server._refresh_trust()
             trusted = self.server.trusted_peers.get(peer_id)
-        if trusted is None or not hmac.compare_digest(trusted["cert_fp"], self._client_fingerprint()):
+            service_ok = not required or required in self.server.enabled_services
+        if trusted is None or not hmac.compare_digest(trusted["cert_fp"], client_fp):
             self.send_error(403)
             return False
-        if self.path != "/info":
+        if not service_ok:
+            self.send_error(403)
+            return False
+        if required == "saves" and self.path != "/info":
             # Claim the incoming session under the same lock as the local Sync button.
             with self.server.lock:
                 busy = self.server.outgoing
@@ -1400,16 +1389,27 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
                 return False
         self._peer_name = trusted["device"]
         self._peer_quota_key = peer_id
+        self._peer_fingerprint = client_fp
         return True
+
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+        self.close_connection = True
+        super().send_error(code, message, explain)
 
     def _send(
         self, status: int, body: bytes = b"", content_type: str = "",
-        *, revision: tuple[int, str, BinaryIO] | None = None,
+        *, revision: tuple[int, str, BinaryIO] | None = None, keep_alive: bool = False,
     ) -> None:
+        if not keep_alive or status >= 400:
+            self.close_connection = True
         self.send_response(status)
         if content_type:
             self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(revision[0] if revision else len(body)))
+        if self.close_connection:
+            self.send_header("Connection", "close")
+        else:
+            self.send_header("Connection", "keep-alive")
         if revision:
             self.send_header("X-SHA256", revision[1])
         self.end_headers()
@@ -1449,12 +1449,33 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path == "/info":
             # Unauthenticated version checks reveal only the protocol.
-            info = {"proto": PROTO_VERSION}
+            info: dict[str, Any] = {"proto": PROTO_VERSION}
             if self.headers.get("X-Peer-Id"):
-                if not self._authenticate():
+                if not self._authenticate(service=""):
                     return
                 info["device_id"] = self.server.device_id
+                with self.server.lock:
+                    caps: list[str] = []
+                    if "saves" in self.server.enabled_services:
+                        caps.append("saves-v4")
+                    if (
+                        "game_receive" in self.server.enabled_services
+                        and self.server.game_transfer_handler is not None
+                    ):
+                        caps.append("games-v1")
+                info["capabilities"] = caps
             self._send(200, json.dumps(info).encode(), "application/json")
+            return
+
+        if self.path.startswith("/game-transfer/"):
+            if not self._authenticate(service="game_receive"):
+                return
+            with self.server.lock:
+                handler = self.server.game_transfer_handler
+            if handler is None:
+                self.send_error(403)
+                return
+            handler.handle_request(self, "GET")
             return
 
         if not self._authenticate():
@@ -1531,6 +1552,16 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             pass  # An interrupted upload can leave no connection to report the failure on.
 
     def do_PUT(self) -> None:
+        if self.path.startswith("/game-transfer/"):
+            if not self._authenticate(service="game_receive"):
+                return
+            with self.server.lock:
+                handler = self.server.game_transfer_handler
+            if handler is None:
+                self.send_error(403)
+                return
+            handler.handle_request(self, "PUT")
+            return
         if not self._authenticate():
             return
         declared_sha = self.headers.get("X-SHA256", "")
@@ -1587,6 +1618,16 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b"HTTP/1.1 100 Continue\r\n\r\n")
 
     def do_POST(self) -> None:
+        if self.path.startswith("/game-transfer/"):
+            if not self._authenticate(service="game_receive"):
+                return
+            with self.server.lock:
+                handler = self.server.game_transfer_handler
+            if handler is None:
+                self.send_error(403)
+                return
+            handler.handle_request(self, "POST")
+            return
         if self.path == "/sync-complete":
             try:
                 length = int(self.headers.get("Content-Length", "0"))
@@ -1649,6 +1690,11 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             self.send_error(404)
             return
         if not self._check_protocol():
+            return
+        with self.server.lock:
+            pairing_allowed = "pairing" in self.server.enabled_services
+        if not pairing_allowed:
+            self.send_error(403)
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -1764,7 +1810,7 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
 
 
 class LanSyncServer:
-    """On-demand TLS 1.3 LAN and Tailscale sync server with opt-in UDP discovery."""
+    """On-demand TLS 1.3 LAN sync server with opt-in UDP discovery."""
 
     def __init__(
         self,
@@ -1777,12 +1823,16 @@ class LanSyncServer:
         trusted_path: Path | None = None,
         running_slugs: Callable[[], Sequence[str]] | None = None,
         refresh_replica: Callable[[], Sequence[tuple[str, str]]] | None = None,
+        enabled_services: Collection[str] = ("pairing", "saves"),
+        game_transfer_handler: Any | None = None,
     ) -> None:
         self.repo_root = repo_root
         self.device_name = (device_name or socket.gethostname())[:64] or "home2play"
         self.trusted_path = trusted_path
         self.running_slugs = running_slugs
         self.refresh_replica = refresh_replica
+        self._enabled_services: set[str] = set(enabled_services)
+        self.game_transfer_handler: Any | None = game_transfer_handler
         self.device_id = get_self_device_id(trusted_path)
         self._bind_host = bind_host
         self._requested_port = port
@@ -1857,12 +1907,72 @@ class LanSyncServer:
                 httpd._clear_pair(block=True)
             return True
 
+    def set_service_enabled(self, service: str, enabled: bool) -> None:
+        if enabled:
+            self._enabled_services.add(service)
+        else:
+            self._enabled_services.discard(service)
+        if (httpd := self._httpd) is not None:
+            with httpd.lock:
+                if enabled:
+                    httpd.enabled_services.add(service)
+                else:
+                    httpd.enabled_services.discard(service)
+
+    def configure_saves(
+        self,
+        repo_root: Path,
+        *,
+        running_slugs: Callable[[], Sequence[str]] | None = None,
+        refresh_replica: Callable[[], Sequence[tuple[str, str]]] | None = None,
+    ) -> None:
+        self.repo_root = repo_root
+        self.running_slugs = running_slugs
+        self.refresh_replica = refresh_replica
+        repo_root.mkdir(parents=True, exist_ok=True)
+        _clean_revision_temps(repo_root)
+        if (httpd := self._httpd) is not None:
+            with httpd.lock:
+                httpd.repo_root = repo_root
+                httpd.running_slugs = running_slugs
+                httpd.refresh_replica = refresh_replica
+                httpd.enabled_services.add("saves")
+        self._enabled_services.add("saves")
+
+    def configure_game_transfer(self, handler: Any | None) -> None:
+        self.game_transfer_handler = handler
+        if (httpd := self._httpd) is not None:
+            with httpd.lock:
+                httpd.game_transfer_handler = handler
+                if handler is not None:
+                    httpd.enabled_services.add("game_receive")
+                else:
+                    httpd.enabled_services.discard("game_receive")
+        if handler is not None:
+            self._enabled_services.add("game_receive")
+        else:
+            self._enabled_services.discard("game_receive")
+
+    def reset_saves_activity(self) -> None:
+        if (httpd := self._httpd) is not None:
+            with httpd.lock:
+                httpd.pulled_by_peers = 0
+                httpd.pushed_by_peers = 0
+                httpd.activity_state = "waiting"
+                httpd.activity_peer = ""
+                httpd.activity_failures.clear()
+                httpd.activity_game_names.clear()
+                httpd.games_received.clear()
+                httpd.games_sent.clear()
+                httpd.activity_updated_at = 0.0
+
     def start(self) -> None:
         with self._lifecycle_lock:
             if self._httpd is not None:
                 return
-            self.repo_root.mkdir(parents=True, exist_ok=True)
-            _clean_revision_temps(self.repo_root)
+            if "saves" in self._enabled_services:
+                self.repo_root.mkdir(parents=True, exist_ok=True)
+                _clean_revision_temps(self.repo_root)
             identity = _ensure_device_tls(self.trusted_path)
             self.cert_fp = identity[2]
             def make(port: int) -> _SyncHTTPServer:
@@ -1871,6 +1981,8 @@ class LanSyncServer:
                     self.repo_root, self.device_name, self.device_id, identity,
                     trusted_path=self.trusted_path, running_slugs=self.running_slugs,
                     refresh_replica=self.refresh_replica,
+                    enabled_services=self._enabled_services,
+                    game_transfer_handler=self.game_transfer_handler,
                 )
 
             try:

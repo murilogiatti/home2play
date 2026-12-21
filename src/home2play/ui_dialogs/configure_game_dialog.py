@@ -523,6 +523,28 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     folder_row.addWidget(lbl_dir, 1)
     folder_row.addWidget(btn_open_dir)
     hero_info.addLayout(folder_row)
+
+    tech_parts: list[str] = []
+    if shortcuts_list is not None and shortcuts_list.currentRow() >= 0:
+        cur_row = shortcuts_list.currentRow()
+        for col in (3, 4):
+            it = shortcuts_list.item(cur_row, col)
+            txt = it.text().strip() if it is not None else ""
+            if txt and txt != "-":
+                head = shortcuts_list.horizontalHeaderItem(col)
+                tech_parts.append(f"{head.text()}: {txt}" if head is not None and head.text() else txt)
+    if tech_parts:
+        lbl_tech = kit_label(" · ".join(tech_parts), "MutedText")
+        lbl_tech.setTextFormat(Qt.TextFormat.PlainText)
+        lbl_tech.setWordWrap(True)
+        hero_info.addWidget(lbl_tech)
+    if exe_str:
+        lbl_exe = kit_label(f"{tr('table.executable')}: {exe_str}", "MutedText")
+        lbl_exe.setTextFormat(Qt.TextFormat.PlainText)
+        lbl_exe.setWordWrap(True)
+        lbl_exe.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        lbl_exe.setToolTip(exe_str)
+        hero_info.addWidget(lbl_exe)
     hero_info.addStretch(1)
     hero_lay.addLayout(hero_info, 1)
 

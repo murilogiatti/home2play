@@ -109,7 +109,7 @@ def test_game_detail_buttons_share_one_size_and_keep_their_text() -> None:
         win._show_page(ui.PAGE_LIBRARY)
         for _ in range(3):
             app.processEvents()
-        buttons = [win.btn_configure_game, win.btn_game_saves, win.btn_more_actions]
+        buttons = [win.btn_configure_game, win.btn_game_saves, win.btn_send_game, win.btn_more_actions]
         assert len({(b.width(), b.height()) for b in buttons}) == 1
         for b in buttons:
             assert b.width() >= b.fontMetrics().horizontalAdvance(b.text())

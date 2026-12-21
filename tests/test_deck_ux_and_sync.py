@@ -128,11 +128,12 @@ def test_library_selected_game_details_label(tmp_path: Path, monkeypatch) -> Non
 
         assert not win.lbl_library_details.isHidden()
         details = win.lbl_library_details.text()
-        assert "DirectX 11" in details
-        assert "Unreal Engine 4" in details
-        assert str(exe) in details
+        assert "DirectX 11" not in details
+        assert "Unreal Engine 4" not in details
+        assert str(exe) not in details
         assert win.lbl_library_details.textFormat() == Qt.TextFormat.PlainText
         assert "1 h 01 min" in details
+        assert win.btn_favorite.isCheckable()
 
         table.setCurrentCell(-1, -1)
         win._update_library_action_states()
