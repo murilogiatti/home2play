@@ -166,6 +166,7 @@ def test_peer_without_game_receive_capability_fails_clearly(tmp_path: Path) -> N
 @pytest.mark.parametrize("side", ["sender", "receiver", "cancel"])
 def test_pause_inside_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, side: str) -> None:
     from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import TimeoutError as FuturesTimeoutError
     from threading import Event
 
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
@@ -215,7 +216,7 @@ def test_pause_inside_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, side
                 assert stopped.wait(5)
                 before = progress.copy()
                 assert 0 < before[-1] < 70000
-                with pytest.raises(TimeoutError):
+                with pytest.raises(FuturesTimeoutError):
                     job.result(timeout=0.3)
                 assert progress == before
                 if side == "cancel":
