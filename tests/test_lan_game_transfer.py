@@ -174,7 +174,7 @@ def test_pause_inside_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, side
     game = _make_source_game(tmp_path / "src")
     dest = ensure_library(tmp_path / "dest", internal=True)
     host, client = tmp_path / "host.json", tmp_path / "client.json"
-    pause, stopped, cancel = Event(), Event(), Event()
+    pause, stopped, cancel, committed_ev = Event(), Event(), Event(), Event()
     progress = []
     committed = []
 
@@ -193,9 +193,13 @@ def test_pause_inside_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, side
         if p.phase == "remote_pause":
             stopped.set()
 
+    def on_committed(g: StandaloneGame, *_args: object) -> None:
+        committed.append(g)
+        committed_ev.set()
+
     controller = lgt.GameReceiveController(
         on_offer=lambda offer: controller.accept_offer(offer.session_id, dest),
-        on_progress=received, on_committed=lambda g, *_: committed.append(g),
+        on_progress=received, on_committed=on_committed,
     )
     svc = LanService(bind_host="127.0.0.1", port=0, discovery_port=None, trusted_path=host)
     with svc.acquire("game_receive", "pairing", game_transfer_handler=controller) as lease:
@@ -225,6 +229,7 @@ def test_pause_inside_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, side
                 result = job.result(timeout=5)
                 assert result.bytes_sent == result.bytes_total == 74098
                 assert progress == sorted(set(progress))
+                assert committed_ev.wait(5)
                 assert (committed[0].game_dir / "data.pak").read_bytes() == b"PAKDATA" * 10000
             finally:
                 cancel.set()
@@ -338,17 +343,26 @@ def test_dynamic_artwork_transfer_and_steam_grid_copy(
     art_files = collect_game_artwork("steam", game.game_dir, src_grid, f"steam:{src_appid}")
     assert set(art_files) == {"p", "", "_hero", "_logo"}
 
+    from threading import Event
+
     dest = ensure_library(tmp_path / "dest", internal=True)
     host, client = tmp_path / "host.json", tmp_path / "client.json"
     received: list[tuple[StandaloneGame, lgt.GameTransferOffer]] = []
+    received_ev = Event()
+
+    def on_committed_art(g: StandaloneGame, offer: lgt.GameTransferOffer, _mode: str) -> None:
+        received.append((g, offer))
+        received_ev.set()
+
     controller = lgt.GameReceiveController(
         on_offer=lambda offer: controller.accept_offer(offer.session_id, dest),
-        on_committed=lambda g, offer, _mode: received.append((g, offer)),
+        on_committed=on_committed_art,
     )
     svc = LanService(bind_host="127.0.0.1", port=0, discovery_port=None, trusted_path=host)
     with svc.acquire("game_receive", "pairing", game_transfer_handler=controller) as lease:
         peer = _pair_devices(lease.server, client)
         lgt.send_game_to_peer(peer, game, artwork_files=art_files, trusted_path=client)
+        assert received_ev.wait(5)
 
     assert len(received) == 1
     recv_game, recv_offer = received[0]
