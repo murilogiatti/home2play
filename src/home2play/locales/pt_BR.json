@@ -1338,6 +1338,8 @@
   "game_transfer.btn_send_lan": "Enviar (LAN)",
   "game_transfer.btn_send_lan_desc": "Envia os arquivos deste jogo para outro dispositivo pareado pela rede local.",
   "game_transfer.btn_sync_saves": "Sincronizar saves…",
+  "game_transfer.close_steam_confirm": "«{name}» foi recebido. Para adicioná-lo à Steam agora com as artes, o home2play precisa fechar a Steam temporariamente e abri-la de novo ao terminar.\n\nFechar a Steam agora?",
+  "game_transfer.status_applying_steam": "Fechando a Steam para adicionar o jogo…",
   "game_transfer.calculating_size": "Calculando tamanho do jogo…",
   "game_transfer.err_already_exists": "“{name}” já existe na biblioteca escolhida no outro dispositivo.",
   "game_transfer.err_approval_timeout": "Tempo esgotado aguardando aprovação no outro dispositivo.",

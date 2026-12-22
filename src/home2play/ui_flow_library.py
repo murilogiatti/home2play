@@ -58,7 +58,7 @@ from .standalone import (
     shortcut_game_dir,
     shortcut_path_repairs,
 )
-from .steam_paths import SteamPaths, find_steam_root
+from .steam_paths import SteamPaths, find_steam_root, is_gamescope_session
 from .steam_vdf import ShortcutEntry, _strip_vdf_quotes, load_shortcuts, shortcuts_for_exe
 from .ui_cards import (
     PlainMessageBox,
@@ -1666,7 +1666,7 @@ class LibraryFlow:
                 parent, __app_name__, self.vdf_error_banner.text() or tr("library.vdf_error", err="shortcuts.vdf"),
             )
             return
-        if self.should_queue_vdf_edits():
+        if is_gamescope_session():
             PlainMessageBox.warning(parent, __app_name__, tr("mode.switch_gaming_mode"))
             return
         if _is_wine_game_running() or self._play.state(self._play_key("standalone", game)) in (LOADING, RUNNING):

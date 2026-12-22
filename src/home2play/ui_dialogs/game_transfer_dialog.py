@@ -40,7 +40,8 @@ from ..library_art import covers_dir as art_covers_dir
 from ..modes import STEAM
 from ..play_monitor import running_game_prefixes
 from ..standalone import StandaloneGame
-from ..ui_cards import PlainMessageBox, _dialog_parent, clamp_dialog_size, note_label, section_card
+from ..steam_paths import is_gamescope_session, is_steam_running
+from ..ui_cards import PlainMessageBox, _dialog_parent, ask_yes_no, clamp_dialog_size, note_label, section_card
 from ..ui_library_grid import cover_path
 from ..ui_workers import SteamOpWorker
 from ..vdf_queue import QueuedVdfEdit
@@ -457,12 +458,9 @@ def open_receive_game_dialog(win: MainWindow) -> None:
             libraries_list.append(lib)
             cmb_lib.addItem(f"{lib.label} ({_fmt_bytes(free)} livres)", lib.id)
 
-    def _apply_steam_mode_on_ui(game: StandaloneGame) -> tuple[bool, str]:
-        """Run Steam integration safely on the Qt UI thread. Returns (steam_pending, warning_msg)."""
-        if win.paths is None or win._vdf_corrupt:
-            return False, ""
-        if win.should_queue_vdf_edits():
-            queued = win.enqueue_vdf_edit(
+    def _queue_steam_add(game: StandaloneGame) -> bool:
+        return bool(
+            win.enqueue_vdf_edit(
                 QueuedVdfEdit(
                     f"add_installed_game:{game.uid}",
                     "add_installed_game",
@@ -471,15 +469,71 @@ def open_receive_game_dialog(win: MainWindow) -> None:
                     {"game_dir": str(game.game_dir), "uid": game.uid},
                 )
             )
-            return bool(queued), ""
+        )
+
+    def _finish_committed_ui(game: StandaloneGame, *, steam_pending: bool = False, steam_warn: str = "") -> None:
+        if not state["open"]:
+            return
+        offer_card.hide()
+        prog_bar.setRange(0, 1000)
+        prog_bar.setValue(1000)
+        btn_close.setEnabled(True)
+        msg = tr("game_transfer.recv_done", name=game.name)
+        if steam_pending:
+            msg += "\n" + tr("game_transfer.steam_pending_note")
+        elif steam_warn:
+            msg += f"\n({steam_warn})"
+        lbl_status.setText(msg)
+        btn_sync_saves.show()
+        win._refresh_shortcuts()
+
+    def _apply_steam_mode_on_ui(game: StandaloneGame) -> None:
+        """Run Steam integration safely on the Qt UI thread (offering to restart Steam on Desktop)."""
+        if win.paths is None or win._vdf_corrupt:
+            _finish_committed_ui(game)
+            return
+        if is_gamescope_session():
+            _finish_committed_ui(game, steam_pending=_queue_steam_add(game))
+            return
+        if is_steam_running():
+            if not ask_yes_no(dlg, tr("game_transfer.close_steam_confirm", name=game.name)):
+                _finish_committed_ui(game, steam_pending=_queue_steam_add(game))
+                return
+            paths = win.paths
+            btn_close.setEnabled(False)
+            prog_bar.setRange(0, 0)
+            prog_bar.show()
+            lbl_status.setText(tr("game_transfer.status_applying_steam"))
+
+            def _do_switch() -> object:
+                from ..mode_switch import switch_to_steam
+
+                return switch_to_steam(paths, game)
+
+            worker = SteamOpWorker(_do_switch, need_steam_closed=True, restart_if_was_running=True)
+            win._track_worker(worker)
+            worker.status.connect(lambda msg: lbl_status.setText(msg) if state["open"] else None)
+
+            def _ok(_res: object) -> None:
+                warn = tr("steam.restart_failed") if worker.restart_failed else ""
+                _finish_committed_ui(game, steam_warn=warn)
+
+            def _fail(err: str) -> None:
+                logging.warning("Steam integration after LAN transfer failed: %s", err)
+                _finish_committed_ui(game, steam_warn=err)
+
+            worker.finished_ok.connect(_ok)
+            worker.failed.connect(_fail)
+            worker.start()
+            return
         try:
             from ..mode_switch import switch_to_steam
 
             switch_to_steam(win.paths, game)
-            return False, ""
+            _finish_committed_ui(game)
         except Exception as exc:
             logging.warning("Steam integration after LAN transfer failed: %s", exc)
-            return False, str(exc)
+            _finish_committed_ui(game, steam_warn=str(exc))
 
     controller = GameReceiveController(
         on_offer=bridge.offer.emit,
@@ -547,21 +601,10 @@ def open_receive_game_dialog(win: MainWindow) -> None:
         if not state["open"]:
             return
         _apply_received_extras(win, game, offer)
-        steam_pending = False
-        steam_warn = ""
         if target_mode == STEAM:
-            steam_pending, steam_warn = _apply_steam_mode_on_ui(game)
-        offer_card.hide()
-        prog_bar.setRange(0, 1000)
-        prog_bar.setValue(1000)
-        msg = tr("game_transfer.recv_done", name=game.name)
-        if steam_pending:
-            msg += "\n" + tr("game_transfer.steam_pending_note")
-        elif steam_warn:
-            msg += f"\n({steam_warn})"
-        lbl_status.setText(msg)
-        btn_sync_saves.show()
-        win._refresh_shortcuts()
+            _apply_steam_mode_on_ui(game)
+            return
+        _finish_committed_ui(game)
 
     bridge.offer.connect(_on_offer, Qt.ConnectionType.QueuedConnection)
     bridge.progress.connect(_on_progress, Qt.ConnectionType.QueuedConnection)

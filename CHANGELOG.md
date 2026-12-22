@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.62.2
+
+- **Mode Switch in Desktop Mode**: switching a game between Standalone and Steam in **Configure Game** now checks `is_gamescope_session()` instead of `should_queue_vdf_edits()`, so Desktop Mode with Steam running is no longer mistaken for Gaming Mode and closes/reopens Steam automatically.
+- **Steam Integration Prompt After LAN Transfer**: receiving a game in **Steam** mode on Desktop Mode while Steam is open now asks to close Steam temporarily, add the shortcut with its artwork, and reopen Steam automatically (falling back to the VDF queue if declined or in Gaming Mode).
+
 ## 0.62.1
 
 - **LAN Discovery with Stateful Firewalls**: `discover_peers()` now reuses the local `LanSyncServer` UDP `28842` socket when available so broadcast replies return to port `28842` instead of a random ephemeral port blocked by `ufw`/firewalls; discovery and displayed addresses stay strictly on LAN interfaces while manual IP entry still supports VPNs.

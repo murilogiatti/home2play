@@ -1338,6 +1338,8 @@
   "game_transfer.btn_send_lan": "Send (LAN)",
   "game_transfer.btn_send_lan_desc": "Send this game’s files to another paired device over the local network.",
   "game_transfer.btn_sync_saves": "Sync saves…",
+  "game_transfer.close_steam_confirm": "“{name}” was received. To add it to Steam now with its artwork, home2play needs to close Steam temporarily and reopen it when finished.\n\nClose Steam now?",
+  "game_transfer.status_applying_steam": "Closing Steam to add the game…",
   "game_transfer.calculating_size": "Measuring game size…",
   "game_transfer.err_already_exists": "“{name}” already exists in the chosen library on the other device.",
   "game_transfer.err_approval_timeout": "Timed out waiting for approval on the other device.",

@@ -154,6 +154,26 @@ def test_configure_offers_the_other_mode_and_greys_it_out_where_unavailable(tmp_
             with mock.patch.object(ui_flow_library.PlainMessageBox, "warning") as warn:
                 win._switch_game_mode(game, STANDALONE)
             assert warn.call_args.args[2] == tr("mode.note_standalone_steamos")
+
+            # Desktop Mode with Steam running must NOT be mistaken for Gaming Mode.
+            with (
+                mock.patch.object(ui_flow_library, "is_gamescope_session", return_value=False),
+                mock.patch.object(win, "should_queue_vdf_edits", return_value=True),
+                mock.patch.object(ui_flow_library, "_is_wine_game_running", return_value=False),
+                mock.patch.object(ui_flow_library, "ask_yes_no", return_value=False) as confirm,
+                mock.patch.object(ui_flow_library.PlainMessageBox, "warning") as warn,
+            ):
+                win._switch_game_mode(game, STEAM)
+            warn.assert_not_called()
+            confirm.assert_called_once()
+
+            # Gaming Mode (gamescope) must refuse because closing Steam ends the session.
+            with (
+                mock.patch.object(ui_flow_library, "is_gamescope_session", return_value=True),
+                mock.patch.object(ui_flow_library.PlainMessageBox, "warning") as warn,
+            ):
+                win._switch_game_mode(game, STEAM)
+            assert warn.call_args.args[2] == tr("mode.switch_gaming_mode")
         finally:
             win.paths = None
             _drain(win, app)
