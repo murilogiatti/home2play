@@ -379,6 +379,79 @@ EXTRA_SECTIONS = ("steamcloud",)
 ExtraDirs = tuple[tuple[str, Path], ...]
 _EXTRA_SKIP_DIRS = frozenset({"shadercache", "cache", "logs", "dxvk", "temp", "gpucache"})
 _EXTRA_SKIP_SUFFIXES = (".log", ".dxvk-cache", ".tmp")
+SKIP_DEVICE_CONFIGS_KEY = "saves/skip_device_configs"
+_DEVICE_CONFIG_FILENAMES = frozenset({
+    "gameusersettings.ini",
+    "scalability.ini",
+    "deviceprofiles.ini",
+    "graphicsconfig.xml",
+    "graphics.ini",
+    "graphics.cfg",
+    "graphics.json",
+    "graphicssettings.ini",
+    "graphicssettings.cfg",
+    "graphicssettings.json",
+    "graphicssettings.xml",
+    "videosettings.ini",
+    "videosettings.cfg",
+    "videosettings.json",
+    "videosettings.xml",
+    "video.ini",
+    "video.cfg",
+    "displaysettings.ini",
+    "displaysettings.json",
+    "display.ini",
+    "render.ini",
+    "rendersettings.ini",
+    "hardware_settings_config.xml",
+    "hardware_settings_info.xml",
+    "hardware_settings_restrictions.xml",
+})
+
+
+def is_device_config_path(rel_path: Path | Sequence[str]) -> bool:
+    """Return True only for well-known per-device graphics/display config files.
+
+    Conservative by design: never matches generic config/settings/profile files or save binaries.
+    """
+    parts = [p.lower() for p in (rel_path.parts if isinstance(rel_path, Path) else rel_path) if p]
+    if not parts:
+        return False
+    fname = parts[-1]
+    if fname in _DEVICE_CONFIG_FILENAMES:
+        return True
+    # Unreal Engine 4/5: .../Saved/Config/Windows*/<graphics_or_device>.ini (preserve Input.ini / Game.ini)
+    _unreal_gfx = {"gameusersettings.ini", "engine.ini", "scalability.ini", "deviceprofiles.ini", "hardware.ini"}
+    if fname in _unreal_gfx and len(parts) >= 4:
+        for i in range(len(parts) - 3):
+            if parts[i] == "saved" and parts[i + 1] == "config" and parts[i + 2].startswith("windows"):
+                return True
+    return False
+
+
+def get_skip_device_configs(settings: object | None = None) -> bool:
+    """Whether save sync skips per-device graphics/display config files (default: True)."""
+    try:
+        from PySide6.QtCore import QSettings
+
+        s = settings if isinstance(settings, QSettings) else open_settings(QSettings)
+        raw = s.value(SKIP_DEVICE_CONFIGS_KEY, True)
+    except Exception:
+        return True
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        return raw.strip().lower() not in ("0", "false", "no", "off")
+    return bool(raw)
+
+
+def set_skip_device_configs(enabled: bool, settings: object | None = None) -> None:
+    """Persist whether save sync skips per-device graphics/display config files."""
+    from PySide6.QtCore import QSettings
+
+    s = settings if isinstance(settings, QSettings) else open_settings(QSettings)
+    s.setValue(SKIP_DEVICE_CONFIGS_KEY, bool(enabled))
+    s.sync()
 
 def _home_root() -> Path:
     """Home folder (a seam for tests)."""
@@ -412,6 +485,7 @@ def _collect_prefix_save_entries(
     extra_dirs: ExtraDirs | None = None,
     *,
     strict: bool = False,
+    skip_device_configs: bool = False,
 ) -> list[tuple[str, Path, Path]]:
     """Collect sorted (section, src_file, rel_path) tuples for save files in prefix_dir (and extra_dirs)."""
     entries: list[tuple[str, Path, Path]] = _extra_save_entries(extra_dirs)
@@ -435,6 +509,9 @@ def _collect_prefix_save_entries(
                 rel = dst_rel.relative_to(dummy_pd)
                 seen.add(("ProgramData", rel.as_posix()))
                 entries.append(("ProgramData", src_file, rel))
+
+    if skip_device_configs:
+        entries = [item for item in entries if not is_device_config_path(item[2])]
 
     entries.sort(key=lambda item: (item[0], item[2].as_posix()))
     return entries
@@ -1645,6 +1722,8 @@ def compute_prefix_saves_fingerprint(
     game_dir: Path | None = None,
     steam_appid: int | None = None,
     extra_dirs: ExtraDirs | None = None,
+    *,
+    skip_device_configs: bool = False,
 ) -> SaveFingerprint:
     """Compute a deterministic fingerprint over all non-empty save files in prefix_dir (and extra_dirs)."""
     entries = _collect_prefix_save_entries(
@@ -1653,6 +1732,7 @@ def compute_prefix_saves_fingerprint(
         game_dir=game_dir,
         steam_appid=steam_appid,
         extra_dirs=extra_dirs,
+        skip_device_configs=skip_device_configs,
     )
     if not entries:
         return SaveFingerprint(latest_mtime=0.0, file_count=0, digest="")
@@ -1939,12 +2019,14 @@ def push_game_saves(
         return None
     if not prefix_dir.is_dir() and not extra_dirs:
         return None
+    skip_cfg = get_skip_device_configs()
     entries = _collect_prefix_save_entries(
         prefix_dir,
         game_name=game_name,
         game_dir=game_dir,
         steam_appid=steam_appid,
         extra_dirs=extra_dirs,
+        skip_device_configs=skip_cfg,
     )
     if not entries:
         return None
@@ -2228,6 +2310,7 @@ def pull_game_saves(
                 steam_appid=steam_appid,
                 extra_dirs=extra_dirs,
             )
+            skip_cfg = get_skip_device_configs()
             try:
                 restored_files = _restore_saves_archive(
                     copy,
@@ -2237,6 +2320,7 @@ def pull_game_saves(
                     extra_dirs=extra_dirs,
                     game_name=game_name,
                     steam_appid=steam_appid,
+                    skip_device_configs=skip_cfg,
                 )
             except Exception as exc:
                 raise _wrap_restore_error(exc, snap_path) from exc
@@ -2253,6 +2337,7 @@ def pull_game_saves(
                 game_dir=game_dir,
                 steam_appid=steam_appid,
                 extra_dirs=extra_dirs,
+                skip_device_configs=skip_cfg,
             )
             _record_sync_base(
                 prefix_dir,
@@ -2396,6 +2481,7 @@ def _restore_saves_archive(
     game_name: str = "",
     steam_appid: int | None = None,
     enforce_game_roots: bool = True,
+    skip_device_configs: bool = False,
 ) -> int:
     """Extract bounded save entries into explicitly selected prefix, game and extra roots."""
     root_prefix = _unwrap_prefix_root(prefix_dir)
@@ -2443,6 +2529,8 @@ def _restore_saves_archive(
                 if parsed is None:
                     continue
                 section, rel_parts = parsed
+                if skip_device_configs and is_device_config_path(rel_parts):
+                    continue
                 # Block symlink entries stored in POSIX zip attributes.
                 if stat.S_ISLNK((info.external_attr >> 16) & 0o170000):
                     continue
@@ -2627,15 +2715,17 @@ def plan_sync_all(
         common["waiting"] = len(state.waiting)
         has_remote = bool(distinct)
         local_fp = None
+        skip_cfg = get_skip_device_configs()
         if has_remote:
             local_fp = compute_prefix_saves_fingerprint(
                 prefix_dir, game_name=game_name, game_dir=item_game_dir, steam_appid=item_appid,
-                extra_dirs=item_extra,
+                extra_dirs=item_extra, skip_device_configs=skip_cfg,
             )
             has_local = local_fp.file_count > 0
         else:
             entries = _collect_prefix_save_entries(
                 prefix_dir, game_name, item_game_dir, item_appid, item_extra,
+                skip_device_configs=skip_cfg,
             )
             has_local = any(_save_file_nonempty(path) for _, path, _ in entries)
         action, reason, reason_code, reason_params = _plan_action_detailed(
@@ -2860,6 +2950,7 @@ def preview_sync_operation(
             game_dir=game_dir,
             steam_appid=steam_appid,
             extra_dirs=extra_dirs,
+            skip_device_configs=get_skip_device_configs(),
         )
         for section, src_file, rel_path in entries:
             try:

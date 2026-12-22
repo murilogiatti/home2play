@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.63.0
+
+- **Dedicated Sync Tab**: added a top-level **Sync** tab (`Games | Add | Saves | Sync | Settings`) consolidating local LAN addresses, pairing mode with inline confirmation, trusted devices, LAN discovery / manual IP pairing, and all LAN actions (**Sync all…**, **Sync saves…**, **Send game…**, **Receive game…**, **Review network backups…**).
+- **Sync All (Games + Saves)**: added mTLS remote catalog and pull endpoints (`GET /game-transfer/catalog`, `POST /game-transfer/pull-manifest`, `GET /game-transfer/pull-file`) plus a **Sync all…** dialog that compares both devices and lets you selectively sync saves, send local-only games, and pull remote-only games (with destination library/mode selection and a single Steam close/reopen prompt for pulled Steam-mode games on Desktop Mode).
+- **Preserve Per-Device Graphics Settings**: save sync now skips known per-device graphics/display config files by default (e.g. `GameUserSettings.ini`, `Engine.ini`, `Scalability.ini`, `DeviceProfiles.ini`, `Hardware.ini` under `Saved/Config/Windows*`, `GraphicsConfig.xml`, `VideoSettings.json`, `hardware_settings_config.xml`) so different resolutions and refresh rates stay independent across devices while preserving `Input.ini`, `Game.ini`, save files, and full local snapshots.
+
 ## 0.62.2
 
 - **Mode Switch in Desktop Mode**: switching a game between Standalone and Steam in **Configure Game** now checks `is_gamescope_session()` instead of `should_queue_vdf_edits()`, so Desktop Mode with Steam running is no longer mistaken for Gaming Mode and closes/reopens Steam automatically.

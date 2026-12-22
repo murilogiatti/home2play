@@ -132,11 +132,11 @@ def _inside_any(path: Path, dirs: set[str] | list[str]) -> bool:
         cur = parent
 
 
-PAGE_INSTALL, PAGE_LIBRARY, PAGE_SAVES, PAGE_SETTINGS = range(4)
+PAGE_INSTALL, PAGE_LIBRARY, PAGE_SAVES, PAGE_SETTINGS, PAGE_SYNC = range(5)
 # Sections of the one Settings page (not pages of their own): showing one scrolls the page to it.
-PAGE_RUNTIMES, PAGE_MAINT = 4, 5
+PAGE_RUNTIMES, PAGE_MAINT = 5, 6
 # Order of the tabs on top of the window (Library first); each maps to a page of the stack.
-NAV_PAGES = (PAGE_LIBRARY, PAGE_INSTALL, PAGE_SAVES, PAGE_SETTINGS)
+NAV_PAGES = (PAGE_LIBRARY, PAGE_INSTALL, PAGE_SAVES, PAGE_SYNC, PAGE_SETTINGS)
 # Message bar keys about one tab's action; switching tabs clears them (updates and welcome stay).
 _PAGE_MESSAGE_KEYS = ("notify", "scale")
 SETTINGS_SECTIONS = (PAGE_RUNTIMES, PAGE_MAINT)
@@ -687,6 +687,8 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             return
         if self._force_closing:
             self._closed = True
+            if hasattr(self, "sync_page"):
+                self.sync_page.on_leave()
             self.lan_service.stop_all()
             self._play.release()
             super().closeEvent(event)
@@ -755,6 +757,8 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         search_timer = getattr(self, "_library_search_timer", None)
         if search_timer is not None:
             search_timer.stop()
+        if hasattr(self, "sync_page"):
+            self.sync_page.on_leave()
         self.lan_service.stop_all()
         self._play.release()  # stop following running games; they keep running
         self._closed = True
@@ -814,7 +818,9 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         self.nav_tabs.setDrawBase(False)
         self.nav_tabs.setAccessibleName(tr("nav.tabs_accessible_name"))
         self.nav_tabs.setAccessibleDescription(tr("nav.tabs_accessible_desc"))
-        for idx, label in enumerate((tr("nav.library"), tr("nav.install"), tr("nav.saves"), tr("nav.settings"))):
+        for idx, label in enumerate(
+            (tr("nav.library"), tr("nav.install"), tr("nav.saves"), tr("nav.sync"), tr("nav.settings"))
+        ):
             self.nav_tabs.addTab(label)
             self.nav_tabs.setAccessibleTabName(idx, label)
         self.nav_tabs.hide()
@@ -854,6 +860,10 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         self._settings_scroll = _wrap_scroll(settings_body)
         self._settings_anchors = {PAGE_RUNTIMES: runtimes_section, PAGE_MAINT: maint_section}
         self.stack.addWidget(self._settings_scroll)  # PAGE_SETTINGS
+        from .ui_sync_page import build_sync_page
+
+        self.sync_page = build_sync_page(self)
+        self.stack.addWidget(_wrap_scroll(self.sync_page))  # PAGE_SYNC
         self.stack.setCurrentIndex(PAGE_LIBRARY)  # always open on the Library (no jump after the scan)
         self.nav_tabs.setCurrentIndex(NAV_PAGES.index(PAGE_LIBRARY))
         self.nav_tabs.currentChanged.connect(self._on_nav_tab_changed)
@@ -914,7 +924,12 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         self.stack.setCurrentIndex(NAV_PAGES[tab])
 
     def _on_stack_tab_changed(self, idx: int) -> None:
-        """Refresh Saves list or Maintenance metrics when their page opens, and move focus to the new page."""
+        """Refresh Saves list, Sync page lease or Maintenance metrics when their page opens."""
+        if hasattr(self, "sync_page"):
+            if idx == PAGE_SYNC:
+                self.sync_page.on_enter()
+            else:
+                self.sync_page.on_leave()
         if idx == PAGE_SAVES:
             self._refresh_saves_list()
         elif idx == PAGE_SETTINGS:
@@ -936,6 +951,8 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             target = self._install_focus_target()
         elif idx == PAGE_SAVES:
             target = getattr(self, "btn_save_sync", None)
+        elif idx == PAGE_SYNC:
+            target = getattr(self.sync_page, "btn_sync_saves", None) if hasattr(self, "sync_page") else None
         elif idx == PAGE_SETTINGS:
             target = getattr(self, "_settings_scroll", None)
         if target is not None and target.isVisible() and target.isEnabled():

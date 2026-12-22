@@ -185,7 +185,7 @@ class UniqueLibraryActionTests(unittest.TestCase):
                 self.assertTrue(more.actions()[-2].isSeparator())
                 self.assertEqual(win.act_remove_game.text(), tr("library.btn_uninstall"))
                 self.assertIsNone(win.btn_save_sync.menu())
-                self.assertEqual(win.stack.count(), 4)  # Settings is one page
+                self.assertEqual(win.stack.count(), 5)  # Settings is one page; Sync is its own tab
                 self.assertEqual(len(win.findChildren(QWidget, "Sidebar")), 1)  # the nav sidebar mirrors the tab model
                 self.assertFalse(win.nav_tabs.isVisible())
                 self.assertEqual(win.stack.currentIndex(), ui.PAGE_LIBRARY)
@@ -194,7 +194,7 @@ class UniqueLibraryActionTests(unittest.TestCase):
                 # Tabs on top replace the hub buttons and the "back" buttons.
                 self.assertEqual(
                     [win.nav_tabs.tabText(i) for i in range(win.nav_tabs.count())],
-                    [tr("nav.library"), tr("nav.install"), tr("nav.saves"), tr("nav.settings")],
+                    [tr("nav.library"), tr("nav.install"), tr("nav.saves"), tr("nav.sync"), tr("nav.settings")],
                 )
                 self.assertEqual(win.nav_tabs.currentIndex(), 0)
                 for tab, page in enumerate(ui.NAV_PAGES):

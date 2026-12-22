@@ -120,6 +120,15 @@ class GameTransferResult:
     installed_dir: str = ""
 
 
+@dataclass(frozen=True)
+class RemoteGameInfo:
+    uid: str
+    name: str
+    steam_appid: int | None
+    total_bytes: int
+    file_count: int
+
+
 def validate_rel_path(raw: str) -> PurePosixPath:
     """Validate a POSIX relative file path inside a game folder."""
     if not isinstance(raw, str) or not raw or len(raw) > 1024:
@@ -350,12 +359,18 @@ class GameReceiveController:
         on_offer: Callable[[GameTransferOffer], None] | None = None,
         on_progress: Callable[[GameTransferProgress], None] | None = None,
         on_committed: Callable[[StandaloneGame, GameTransferOffer, str], None] | None = None,
+        catalog_provider: Callable[[], list[StandaloneGame]] | None = None,
+        artwork_provider: Callable[[StandaloneGame], dict[str, Path]] | None = None,
+        extras_provider: Callable[[StandaloneGame], tuple[str, str]] | None = None,
     ) -> None:
         self._lock = threading.Lock()
         self._session: _ActiveReceiveSession | None = None
         self._on_offer = on_offer
         self._on_progress = on_progress
         self._on_committed = on_committed
+        self._catalog_provider = catalog_provider
+        self._artwork_provider = artwork_provider
+        self._extras_provider = extras_provider
 
     @property
     def active_offer(self) -> GameTransferOffer | None:
@@ -432,9 +447,22 @@ class GameReceiveController:
     def handle_request(self, req: Any, method: str) -> None:
         parsed = urllib.parse.urlsplit(req.path)
         parts = [p for p in parsed.path.strip("/").split("/") if p]
-        # Expected: ["game-transfer", "offer"] or ["game-transfer", <sid>, <action>]
+        # Expected: ["game-transfer", "offer"|"catalog"|"pull-manifest"|"pull-file"]
+        # or ["game-transfer", <sid>, <action>]
         if len(parts) == 2 and parts[1] == "offer" and method == "POST":
             self._handle_offer(req)
+            return
+        if len(parts) == 2 and parts[1] == "catalog" and method == "GET":
+            self._handle_catalog(req)
+            return
+        if len(parts) == 2 and parts[1] == "pull-manifest" and method == "POST":
+            self._handle_pull_manifest(req)
+            return
+        if len(parts) == 2 and parts[1] == "pull-file" and method == "GET":
+            qs = urllib.parse.parse_qs(parsed.query)
+            uid = (qs.get("uid") or [""])[0]
+            rel_raw = (qs.get("path") or [""])[0]
+            self._handle_pull_file(req, uid, rel_raw)
             return
         if len(parts) == 3 and SESSION_ID_RE.fullmatch(parts[1]):
             sid, action = parts[1], parts[2]
@@ -698,7 +726,31 @@ class GameReceiveController:
             req.send_error(400)
             return
         staging.mkdir(parents=True, exist_ok=True)
-        (staging / STAGING_MARKER).write_text("home2play-lan-staging\n", encoding="utf-8")
+        marker = staging / STAGING_MARKER
+        if marker.is_symlink():
+            req.send_error(400)
+            return
+        marker.write_text("home2play-lan-staging\n", encoding="utf-8")
+
+        expected_rels = set(entries.keys())
+        for dirpath, dirnames, filenames in os.walk(staging, topdown=False, followlinks=False):
+            cur = Path(dirpath)
+            for fname in filenames:
+                fpath = cur / fname
+                rel_s = fpath.relative_to(staging).as_posix()
+                if rel_s == STAGING_MARKER:
+                    continue
+                if fpath.is_symlink() or rel_s not in expected_rels:
+                    fpath.unlink(missing_ok=True)
+            for dname in dirnames:
+                dpath = cur / dname
+                if dpath.is_symlink():
+                    dpath.unlink(missing_ok=True)
+                else:
+                    try:
+                        dpath.rmdir()
+                    except OSError:
+                        pass
 
         missing: list[str] = []
         verified: dict[str, tuple[int, int, int]] = {}
@@ -1014,6 +1066,140 @@ class GameReceiveController:
             except Exception:
                 logging.exception("Post-commit callback failed for %s", offer.name)
 
+    def _find_catalog_game(self, uid: str) -> StandaloneGame | None:
+        if self._catalog_provider is None or not uid:
+            return None
+        for game in self._catalog_provider():
+            if game.uid == uid:
+                return game
+        return None
+
+    def _handle_catalog(self, req: Any) -> None:
+        if not self._drain_optional_empty_body(req):
+            return
+        if self._catalog_provider is None:
+            req.send_error(404)
+            return
+        items: list[dict[str, Any]] = []
+        for game in self._catalog_provider():
+            if not game.uid or not game.game_dir.is_dir():
+                continue
+            try:
+                cnt, sz = quick_game_size(game)
+            except GameTransferError:
+                continue
+            items.append({
+                "uid": game.uid,
+                "name": game.name,
+                "steam_appid": game.steam_appid,
+                "total_bytes": sz,
+                "file_count": cnt,
+            })
+        payload = json.dumps({"games": items}).encode("utf-8")
+        req._send(200, payload, "application/json", keep_alive=True)
+
+    def _handle_pull_manifest(self, req: Any) -> None:
+        data = self._read_json_body(req, 4096)
+        if data is None:
+            return
+        uid = str(data.get("uid") or "").strip()
+        game = self._find_catalog_game(uid)
+        if game is None:
+            req.send_error(404)
+            return
+        try:
+            entries, total_bytes = scan_game_files(game)
+            exe_rel = game.exe_path.resolve().relative_to(game.game_dir.resolve()).as_posix()
+        except (GameTransferError, OSError, ValueError):
+            req.send_error(500)
+            return
+        note, status_val = self._extras_provider(game) if self._extras_provider is not None else ("", "")
+        art_map: dict[str, dict[str, str]] = {}
+        if self._artwork_provider is not None:
+            try:
+                for suffix, art_path in self._artwork_provider(game).items():
+                    if suffix not in ALLOWED_ART_SUFFIXES or not art_path.is_file() or art_path.is_symlink():
+                        continue
+                    ext = art_path.suffix.lower()
+                    if ext in ALLOWED_COVER_EXTS and art_path.stat().st_size <= MAX_COVER_BYTES:
+                        art_map[suffix] = {
+                            "ext": ext,
+                            "b64": base64.b64encode(art_path.read_bytes()).decode("ascii"),
+                        }
+            except OSError:
+                pass
+        payload = json.dumps({
+            "uid": game.uid,
+            "name": game.name,
+            "exe": exe_rel,
+            "total_bytes": total_bytes,
+            "file_count": len(entries),
+            "steam_appid": game.steam_appid,
+            "winedlloverrides": game.winedlloverrides,
+            "note": note,
+            "status": status_val,
+            "artwork": art_map,
+            "files": [
+                {"path": e.rel_path, "size": e.size, "mode": e.mode, "sha256": e.sha256}
+                for e in entries
+            ],
+        }).encode("utf-8")
+        req._send(200, payload, "application/json", keep_alive=True)
+
+    def _handle_pull_file(self, req: Any, uid: str, rel_raw: str) -> None:
+        if not self._drain_optional_empty_body(req):
+            return
+        game = self._find_catalog_game(uid)
+        if game is None:
+            req.send_error(404)
+            return
+        dir_fd: int | None = None
+        fd: int | None = None
+        try:
+            rel = validate_rel_path(rel_raw)
+            root = game.game_dir.resolve()
+            o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+            o_dir = getattr(os, "O_DIRECTORY", 0)
+            dir_fd = os.open(str(root), os.O_RDONLY | o_dir | o_nofollow)
+            for part in rel.parts[:-1]:
+                next_fd = os.open(part, os.O_RDONLY | o_dir | o_nofollow, dir_fd=dir_fd)
+                os.close(dir_fd)
+                dir_fd = next_fd
+            fd = os.open(rel.parts[-1], os.O_RDONLY | o_nofollow, dir_fd=dir_fd)
+            os.close(dir_fd)
+            dir_fd = None
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                os.close(fd)
+                fd = None
+                req.send_error(404)
+                return
+        except (GameTransferError, OSError):
+            if fd is not None:
+                os.close(fd)
+            if dir_fd is not None:
+                os.close(dir_fd)
+            req.send_error(404)
+            return
+        try:
+            with os.fdopen(fd, "rb") as fh:
+                size = st.st_size
+                req.send_response(200)
+                req.send_header("Content-Type", "application/octet-stream")
+                req.send_header("Content-Length", str(size))
+                req.send_header("Connection", "keep-alive")
+                req.end_headers()
+                remaining = size
+                while remaining > 0:
+                    chunk = fh.read(min(remaining, TRANSFER_CHUNK_BYTES))
+                    if not chunk:
+                        break
+                    req.wfile.write(chunk)
+                    remaining -= len(chunk)
+                req.wfile.flush()
+        except OSError:
+            req.close_connection = True
+
     def _handle_cancel(self, req: Any, sid: str) -> None:
         if not self._drain_optional_empty_body(req):
             return
@@ -1192,6 +1378,84 @@ class _PinnedKeepAliveClient:
                 self.close()
                 return 500, {}
         raise GameTransferError("Upload failed")
+
+    def get_file_to_path(
+        self,
+        path: str,
+        dst: Path,
+        expected_size: int,
+        expected_sha256: str,
+        mode: int,
+        *,
+        cancelled: Callable[[], bool] | None = None,
+        on_chunk: Callable[[int], None] | None = None,
+    ) -> None:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        for attempt in range(2):
+            conn = self._ensure_connected(GAME_TRANSFER_IDLE_SECS)
+            tmp_path: Path | None = None
+            out = None
+            try:
+                conn.request(
+                    "GET",
+                    path,
+                    headers={
+                        "X-home2play-Protocol": lan_sync.PROTO_VERSION,
+                        "X-Peer-Id": self.peer_id,
+                        "Connection": "keep-alive",
+                    },
+                )
+                resp = conn.getresponse()
+                if resp.status != 200:
+                    resp.read(4096)
+                    if resp.will_close:
+                        self.close()
+                    raise GameTransferError(f"Download failed (HTTP {resp.status})")
+                cl = _strict_content_length(resp.headers)
+                if cl is None or cl != expected_size:
+                    self.close()
+                    raise GameTransferError("Unexpected file size from peer")
+                fd, tmp_name = tempfile.mkstemp(prefix=".part-", suffix=".tmp", dir=dst.parent)
+                tmp_path = Path(tmp_name)
+                out = os.fdopen(fd, "wb")
+                digest = hashlib.sha256()
+                remaining = expected_size
+                while remaining > 0:
+                    if cancelled is not None and cancelled():
+                        self.close()
+                        raise GameTransferCancelled("Transfer cancelled")
+                    chunk = resp.read(min(remaining, TRANSFER_CHUNK_BYTES))
+                    if not chunk:
+                        self.close()
+                        raise GameTransferError("Unexpected EOF during download")
+                    out.write(chunk)
+                    digest.update(chunk)
+                    remaining -= len(chunk)
+                    if on_chunk is not None:
+                        on_chunk(len(chunk))
+                out.flush()
+                out.close()
+                out = None
+                if resp.will_close:
+                    self.close()
+                if not hmac.compare_digest(digest.hexdigest(), expected_sha256):
+                    raise GameTransferError("Downloaded file hash mismatch")
+                os.chmod(tmp_path, mode)
+                os.replace(tmp_path, dst)
+                tmp_path = None
+                return
+            except GameTransferCancelled:
+                raise
+            except (http.client.HTTPException, OSError):
+                self.close()
+                if attempt == 1:
+                    raise
+            finally:
+                if out is not None:
+                    out.close()
+                if tmp_path is not None:
+                    tmp_path.unlink(missing_ok=True)
+        raise GameTransferError("Download failed")
 
 
 def send_game_to_peer(
@@ -1444,5 +1708,345 @@ def send_game_to_peer(
             except Exception:
                 pass
         raise GameTransferCancelled("Transfer cancelled") from exc
+    finally:
+        client.close()
+
+
+def fetch_remote_catalog(
+    peer_id: str,
+    *,
+    trusted_path: Path | None = None,
+    address_override: str = "",
+) -> tuple[list[RemoteGameInfo], bool]:
+    """Fetch managed games catalog from a paired peer. Returns (games, supports_saves)."""
+    trusted = lan_sync.list_trusted_peers(trusted_path).get(peer_id)
+    if trusted is None:
+        raise GameTransferError(tr("lan_sync.err.revoked"))
+    host, port = lan_sync.parse_address(address_override or trusted["address"])
+    pinned_fp = trusted["cert_fp"]
+    self_id = lan_sync.get_self_device_id(trusted_path)
+    context = lan_sync._client_ssl_context(lan_sync._ensure_device_tls(trusted_path))
+
+    client = _PinnedKeepAliveClient(host, port, context=context, peer_id=self_id, expected_fp=pinned_fp)
+    try:
+        st, info = client.json_request("GET", "/info", timeout=15.0)
+        if st in (401, 403):
+            raise GameTransferError(tr("lan_sync.err.revoked"))
+        if st == 426:
+            raise GameTransferError(tr("lan_sync.err.version_mismatch"))
+        if st != 200 or info.get("device_id") != peer_id:
+            raise GameTransferError(tr("lan_sync.err.peer_identity"))
+        caps = info.get("capabilities")
+        supports_saves = not isinstance(caps, list) or "saves-v4" in caps
+        if not isinstance(caps, list) or "games-v1" not in caps:
+            raise GameTransferError(tr("game_transfer.err_peer_not_receiving", device=trusted["device"]))
+
+        st, data = client.json_request("GET", "/game-transfer/catalog", timeout=30.0)
+        if st == 404:
+            raise GameTransferError(tr("game_transfer.err_peer_not_receiving", device=trusted["device"]))
+        if st != 200 or not isinstance(data.get("games"), list):
+            raise GameTransferError(tr("game_transfer.err_offer_failed", status=st))
+        games: list[RemoteGameInfo] = []
+        for item in data["games"]:
+            if not isinstance(item, dict):
+                continue
+            uid = str(item.get("uid") or "").strip()
+            name = str(item.get("name") or "").strip()
+            sz = item.get("total_bytes")
+            cnt = item.get("file_count")
+            appid_raw = item.get("steam_appid")
+            appid = (
+                appid_raw
+                if isinstance(appid_raw, int) and not isinstance(appid_raw, bool) and appid_raw > 0
+                else None
+            )
+            if (
+                uid and name
+                and isinstance(sz, int) and not isinstance(sz, bool) and sz >= 0
+                and isinstance(cnt, int) and not isinstance(cnt, bool) and cnt >= 0
+            ):
+                games.append(RemoteGameInfo(uid=uid, name=name, steam_appid=appid, total_bytes=sz, file_count=cnt))
+        games.sort(key=lambda g: g.name.casefold())
+        return games, supports_saves
+    finally:
+        client.close()
+
+
+def _games_match(
+    name_a: str, appid_a: int | None, name_b: str, appid_b: int | None,
+) -> bool:
+    has_a = isinstance(appid_a, int) and appid_a > 0
+    has_b = isinstance(appid_b, int) and appid_b > 0
+    if has_a and has_b:
+        return appid_a == appid_b
+    return " ".join(name_a.casefold().split()) == " ".join(name_b.casefold().split())
+
+
+def plan_sync_all_games(
+    local_games: list[StandaloneGame],
+    remote_games: list[RemoteGameInfo],
+) -> tuple[list[StandaloneGame], list[RemoteGameInfo]]:
+    """Return (games_only_local_to_send, games_only_remote_to_pull)."""
+    to_send = [
+        lg for lg in local_games
+        if not any(_games_match(lg.name, lg.steam_appid, rg.name, rg.steam_appid) for rg in remote_games)
+    ]
+    to_pull = [
+        rg for rg in remote_games
+        if not any(_games_match(rg.name, rg.steam_appid, lg.name, lg.steam_appid) for lg in local_games)
+    ]
+    to_send.sort(key=lambda g: g.name.casefold())
+    to_pull.sort(key=lambda g: g.name.casefold())
+    return to_send, to_pull
+
+
+def pull_game_from_peer(
+    peer_id: str,
+    remote_game: RemoteGameInfo,
+    target_library: Library,
+    *,
+    trusted_path: Path | None = None,
+    cancelled: Callable[[], bool] | None = None,
+    on_progress: Callable[[GameTransferProgress], None] | None = None,
+    address_override: str = "",
+) -> tuple[StandaloneGame, GameTransferOffer, GameTransferResult]:
+    """Pull a managed game from a paired peer with SHA-256 verification and atomic install."""
+    trusted = lan_sync.list_trusted_peers(trusted_path).get(peer_id)
+    if trusted is None:
+        raise GameTransferError(tr("lan_sync.err.revoked"))
+    host, port = lan_sync.parse_address(address_override or trusted["address"])
+    pinned_fp = trusted["cert_fp"]
+    self_id = lan_sync.get_self_device_id(trusted_path)
+    context = lan_sync._client_ssl_context(lan_sync._ensure_device_tls(trusted_path))
+
+    safe_name = sanitize_dir_name(remote_game.name) or "Game"
+    final_dir = target_library.games_dir / safe_name
+    if final_dir.exists() or final_dir.is_symlink():
+        raise GameTransferError(tr("game_transfer.err_already_exists", name=remote_game.name))
+
+    client = _PinnedKeepAliveClient(host, port, context=context, peer_id=self_id, expected_fp=pinned_fp)
+    try:
+        if on_progress is not None:
+            on_progress(
+                GameTransferProgress("hashing", 0, remote_game.total_bytes, 0, remote_game.file_count, pausable=False)
+            )
+        st, data = client.json_request(
+            "POST", "/game-transfer/pull-manifest", {"uid": remote_game.uid}, timeout=180.0,
+        )
+        if st != 200 or not isinstance(data.get("files"), list):
+            raise GameTransferError(tr("game_transfer.err_manifest_failed", status=st))
+
+        name = str(data.get("name") or remote_game.name).strip()[:120]
+        exe_rel = validate_rel_path(str(data.get("exe") or "")).as_posix()
+        raw_files = data["files"]
+        if not 1 <= len(raw_files) <= MAX_GAME_FILES:
+            raise GameTransferError(tr("game_transfer.err_too_many_files"))
+
+        entries: list[GameFileEntry] = []
+        seen_lower: set[str] = set()
+        total_bytes = 0
+        for item in raw_files:
+            if not isinstance(item, dict):
+                raise GameTransferError("Bad manifest item")
+            rel = validate_rel_path(str(item.get("path") or "")).as_posix()
+            lower = rel.casefold()
+            if lower in seen_lower:
+                raise GameTransferError("Case collision")
+            seen_lower.add(lower)
+            size = item.get("size")
+            mode = item.get("mode", 0o644)
+            sha = item.get("sha256")
+            if (
+                not isinstance(size, int) or isinstance(size, bool) or size < 0
+                or not isinstance(mode, int) or isinstance(mode, bool)
+                or not isinstance(sha, str) or not SHA256_RE.fullmatch(sha)
+            ):
+                raise GameTransferError("Bad manifest entry")
+            entries.append(GameFileEntry(rel, size, 0o755 if (mode & 0o111) else 0o644, sha))
+            total_bytes += size
+        if not any(e.rel_path == exe_rel for e in entries):
+            raise GameTransferError(tr("game_transfer.err_missing_exe"))
+
+        manifest_canonical = json.dumps(
+            [[e.rel_path, e.size, e.sha256] for e in sorted(entries, key=lambda x: x.rel_path)],
+            separators=(",", ":"),
+        ).encode("utf-8")
+        manifest_sha = hashlib.sha256(manifest_canonical).hexdigest()
+        token = hashlib.sha256(f"{pinned_fp}:{manifest_sha}".encode()).hexdigest()[:16]
+
+        target_library.games_dir.mkdir(parents=True, exist_ok=True)
+        clean_orphan_staging(target_library.games_dir)
+        staging = target_library.games_dir / f"{STAGING_PREFIX}{token}"
+        if staging.is_symlink():
+            raise GameTransferError("Staging path is a symlink")
+        staging.mkdir(parents=True, exist_ok=True)
+        marker = staging / STAGING_MARKER
+        if marker.is_symlink():
+            raise GameTransferError("Staging marker is a symlink")
+        marker.write_text("home2play-lan-staging\n", encoding="utf-8")
+
+        expected_rels = {e.rel_path for e in entries}
+        for dirpath, dirnames, filenames in os.walk(staging, topdown=False, followlinks=False):
+            cur = Path(dirpath)
+            for fname in filenames:
+                fpath = cur / fname
+                rel_s = fpath.relative_to(staging).as_posix()
+                if rel_s == STAGING_MARKER:
+                    continue
+                if fpath.is_symlink() or rel_s not in expected_rels:
+                    fpath.unlink(missing_ok=True)
+            for dname in dirnames:
+                dpath = cur / dname
+                if dpath.is_symlink():
+                    dpath.unlink(missing_ok=True)
+                else:
+                    try:
+                        dpath.rmdir()
+                    except OSError:
+                        pass
+
+        to_fetch: list[GameFileEntry] = []
+        skipped_files = 0
+        bytes_done = 0
+        for entry in entries:
+            dst = _ensure_no_symlink_components(staging, PurePosixPath(entry.rel_path))
+            if dst.is_file() and not dst.is_symlink():
+                try:
+                    if dst.lstat().st_size == entry.size and _sha256_file(dst, cancelled=cancelled) == entry.sha256:
+                        skipped_files += 1
+                        bytes_done += entry.size
+                        continue
+                except OSError:
+                    pass
+            to_fetch.append(entry)
+
+        check_target_space(target_library, sum(e.size for e in to_fetch))
+
+        started = time.monotonic()
+        bytes_pulled = 0
+        files_done = skipped_files
+        enc_uid = urllib.parse.quote(remote_game.uid, safe="")
+
+        for entry in to_fetch:
+            if cancelled is not None and cancelled():
+                raise GameTransferCancelled("Transfer cancelled")
+            dst = _ensure_no_symlink_components(staging, PurePosixPath(entry.rel_path))
+            enc_path = urllib.parse.quote(entry.rel_path, safe="/")
+
+            def _on_chunk(n: int, _rel: str = entry.rel_path, _fd: int = files_done) -> None:
+                nonlocal bytes_done, bytes_pulled
+                bytes_done += n
+                bytes_pulled += n
+                if on_progress is not None:
+                    elapsed = max(0.001, time.monotonic() - started)
+                    on_progress(GameTransferProgress(
+                        "transferring", bytes_done, total_bytes, _fd, len(entries), _rel,
+                        bytes_pulled / elapsed, pausable=False,
+                    ))
+
+            client.get_file_to_path(
+                f"/game-transfer/pull-file?uid={enc_uid}&path={enc_path}",
+                dst, entry.size, entry.sha256, entry.mode,
+                cancelled=cancelled, on_chunk=_on_chunk,
+            )
+            files_done += 1
+            if on_progress is not None:
+                elapsed = max(0.001, time.monotonic() - started)
+                on_progress(GameTransferProgress(
+                    "transferring", bytes_done, total_bytes, files_done, len(entries), entry.rel_path,
+                    bytes_pulled / elapsed, pausable=False,
+                ))
+
+        if on_progress is not None:
+            on_progress(
+                GameTransferProgress("committing", total_bytes, total_bytes, len(entries), len(entries), pausable=False)
+            )
+
+        artwork: dict[str, tuple[str, bytes]] = {}
+        raw_art = data.get("artwork")
+        if isinstance(raw_art, dict):
+            for suffix, art_entry in raw_art.items():
+                if suffix not in ALLOWED_ART_SUFFIXES or not isinstance(art_entry, dict):
+                    continue
+                ext = str(art_entry.get("ext") or "").lower()
+                b64 = art_entry.get("b64")
+                if ext in ALLOWED_COVER_EXTS and isinstance(b64, str):
+                    try:
+                        decoded = base64.b64decode(b64, validate=True)
+                        if decoded and len(decoded) <= MAX_COVER_BYTES:
+                            artwork[suffix] = (ext, decoded)
+                    except ValueError:
+                        pass
+        cover_ext, cover_bytes = artwork.get("p", ("", b""))
+        steam_appid_raw = data.get("steam_appid")
+        steam_appid = (
+            steam_appid_raw
+            if isinstance(steam_appid_raw, int) and not isinstance(steam_appid_raw, bool) and steam_appid_raw > 0
+            else None
+        )
+        offer = GameTransferOffer(
+            session_id="",
+            peer_id=peer_id,
+            peer_device=trusted["device"],
+            peer_fp=pinned_fp,
+            name=name,
+            exe_rel=exe_rel,
+            total_bytes=total_bytes,
+            file_count=len(entries),
+            steam_appid=steam_appid,
+            winedlloverrides=str(data.get("winedlloverrides") or "")[:512],
+            note=str(data.get("note") or "")[:2000],
+            status=str(data.get("status") or "")[:32],
+            cover_ext=cover_ext,
+            cover_bytes=cover_bytes,
+            artwork=artwork,
+        )
+
+        (staging / STAGING_MARKER).unlink(missing_ok=True)
+        op_id = new_uid()
+        jpath = journal_dir("lan_transfer") / f"{op_id}.json"
+        write_journal(
+            jpath,
+            {"op_id": op_id, "name": name, "staging": str(staging), "final_dir": str(final_dir)},
+            "moving",
+        )
+        moved = False
+        try:
+            os.replace(staging, final_dir)
+            moved = True
+            exe_path = final_dir / PurePosixPath(exe_rel)
+            installed = install_standalone_game(
+                name,
+                exe_path,
+                final_dir,
+                steam_appid=steam_appid,
+                winedlloverrides=offer.winedlloverrides,
+                keep_in_place=True,
+                library=target_library,
+                uid=new_uid(),
+                source={"kind": "lan_transfer", "origin": trusted["device"]},
+            )
+            jpath.unlink(missing_ok=True)
+        except Exception:
+            if moved and final_dir.is_dir() and not staging.exists():
+                try:
+                    os.replace(final_dir, staging)
+                except OSError:
+                    pass
+            raise
+
+        result = GameTransferResult(
+            game_name=name,
+            files_sent=len(to_fetch),
+            files_skipped=skipped_files,
+            bytes_sent=bytes_pulled,
+            bytes_total=total_bytes,
+            installed_dir=str(final_dir),
+        )
+        if on_progress is not None:
+            on_progress(
+                GameTransferProgress("done", total_bytes, total_bytes, len(entries), len(entries), pausable=False)
+            )
+        return installed, offer, result
     finally:
         client.close()
