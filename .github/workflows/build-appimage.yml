@@ -26,15 +26,14 @@ env:
   APPIMAGE_ARTIFACT: home2play-AppImage
 
 jobs:
-  # Decides what this run has to do, so a release never repeats work that already passed on the same commit:
-  #   main push     -> tests; the AppImage is compiled only when the push changes VERSION (a release commit)
-  #   tag push      -> reuses the AppImage (and passing tests) of an earlier run on the same commit,
-  #                    waiting for it when it is still running; compiles and tests here only as a fallback
-  #   manual run    -> tests and AppImage
-  #   pull request  -> tests
+  # Decides what this run has to do without burning idle runner minutes:
+  #   main push / PR -> tests only (fast feedback)
+  #   tag push       -> builds the AppImage immediately (and skips Python tests if an earlier run
+  #                     on this commit already passed them; otherwise runs them in parallel)
+  #   manual run     -> tests and AppImage
   plan:
     runs-on: ubuntu-22.04
-    timeout-minutes: 35
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read
@@ -48,72 +47,32 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}  # this job has no checkout for gh to read the repository from
-          BEFORE: ${{ github.event.before }}
         run: |
           validate=true
           build=false
           reuse_run=""
-          validated_run=""
-
-          # Newest other run of this workflow on this commit that succeeded (or is still going).
-          # Cancelled and failed runs are skipped: a push run cancelled by a manual build of the same
-          # commit must not hide that build (v0.36.0 was compiled again because of this).
-          find_run() {
-            gh run list --workflow "${{ github.workflow }}" --commit "$GITHUB_SHA" --limit 20 \
-              --json databaseId,status,conclusion,event,createdAt \
-              --jq "[.[] | select(.databaseId != ${{ github.run_id }})
-                    | select(.event == \"push\" or .event == \"workflow_dispatch\")
-                    | select(.status != \"completed\" or .conclusion == \"success\")]
-                    | sort_by(.createdAt, .databaseId) | reverse | .[0] // empty"
-          }
 
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             build=true
           elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            deadline=$((SECONDS + 1800))
-            misses=0
-            while :; do
-              if ! run=$(find_run); then
-                echo "::warning::Could not list the runs of this commit; building here instead."
-                break
-              fi
-              if [ -z "$run" ]; then
-                # The run of the branch push may not be registered yet when both are pushed together.
-                misses=$((misses + 1))
-                [ "$misses" -ge 6 ] && break
-                sleep 5
-                continue
-              fi
-              status=$(jq -r .status <<<"$run")
-              if [ "$status" = "completed" ]; then
-                id=$(jq -r .databaseId <<<"$run")
-                if [ "$(jq -r .conclusion <<<"$run")" = "success" ]; then
-                  validated_run=$id
-                  if [ -n "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" \
-                       --jq ".artifacts[] | select(.name == \"$APPIMAGE_ARTIFACT\" and .expired == false) | .id")" ]; then
-                    reuse_run=$id
-                  fi
-                fi
-                break
-              fi
-              [ "$SECONDS" -ge "$deadline" ] && break
-              sleep 5
-            done
-            if [ -n "$reuse_run" ]; then
+            # Non-blocking check: if this commit already passed on main/workflow_dispatch, reuse what passed.
+            prev_id=$(gh run list --workflow "${{ github.workflow }}" --commit "$GITHUB_SHA" --limit 20 \
+              --json databaseId,status,conclusion,event,createdAt \
+              --jq "[.[] | select(.databaseId != ${{ github.run_id }})
+                    | select(.event == \"push\" or .event == \"workflow_dispatch\")
+                    | select(.status == \"completed\" and .conclusion == \"success\")]
+                    | sort_by(.createdAt, .databaseId) | reverse | .[0].databaseId // empty" || true)
+            if [ -n "$prev_id" ]; then
               validate=false
-            elif [ -n "$validated_run" ]; then
-              validate=false
-              build=true
+              if [ -n "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$prev_id/artifacts" \
+                   --jq ".artifacts[] | select(.name == \"$APPIMAGE_ARTIFACT\" and .expired == false) | .id" || true)" ]; then
+                reuse_run=$prev_id
+              else
+                build=true
+              fi
             else
               build=true
             fi
-          elif [ "$GITHUB_EVENT_NAME" = "push" ] && [[ ! "$BEFORE" =~ ^0+$ ]]; then
-            # Release commits change VERSION: compile the AppImage once here so the tag can reuse it.
-            if ! files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename'); then
-              echo "::warning::Could not compare $BEFORE...$GITHUB_SHA; building the AppImage to be safe."
-              files=VERSION
-            fi
-            if grep -qx VERSION <<<"$files"; then build=true; fi
           fi
 
           echo "validate=$validate" >> "$GITHUB_OUTPUT"
@@ -149,7 +108,7 @@ jobs:
         run: |
           # apt only for packages the runner image does not already have.
           missing=$(for p in libegl1 libgl1; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
-          if [ -n "$missing" ]; then sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends $missing; fi
+          if [ -n "$missing" ]; then sudo apt-get -o Acquire::Languages=none update -qq && sudo apt-get install -y --no-install-recommends $missing; fi
           uv pip install --system -e '.[dev]'
       - name: Lint and check types
         if: matrix.python-version == '3.11'
@@ -182,7 +141,7 @@ jobs:
           pkgs="libegl1 libgl1 patchelf desktop-file-utils ccache build-essential perl binutils curl openssl"
           if [ ! -f assets/icon.png ]; then pkgs="$pkgs librsvg2-bin"; fi
           missing=$(for p in $pkgs; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
-          if [ -n "$missing" ]; then sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends $missing; fi
+          if [ -n "$missing" ]; then sudo apt-get -o Acquire::Languages=none update -qq && sudo apt-get install -y --no-install-recommends $missing; fi
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -207,6 +166,14 @@ jobs:
           key: uv-${{ runner.os }}-build-${{ hashFiles('pyproject.toml', 'requirements-build.txt') }}
           restore-keys: |
             uv-${{ runner.os }}-build-
+
+      - name: Cache compiled OpenSSL LTS and appimagetool
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cache/home2play-openssl
+            ~/.cache/home2play-tools
+          key: build-tools-jammy-${{ hashFiles('tools/bundle-appimage-openssl.sh') }}-appimagetool-1.9.1
 
       - name: Install Python dependencies and Nuitka
         run: |
@@ -243,7 +210,7 @@ jobs:
             --lto=no \
             --python-flag=no_site \
             --jobs=$(nproc) \
-            --nofollow-import-to=tkinter,unittest,pytest,ruff,mypy,pip,setuptools \
+            --nofollow-import-to=tkinter,unittest,pytest,ruff,mypy,pip,setuptools,PySide6.QtWebEngineCore,PySide6.QtWebEngineWidgets,PySide6.QtQuick,PySide6.QtQml,PySide6.Qt3DCore,PySide6.Qt3DRender,PySide6.QtMultimedia,PySide6.QtCharts,PySide6.QtPdf,PySide6.QtSql,PySide6.QtOpenGL,PySide6.QtDesigner \
             --report=build/nuitka-report.xml \
             --output-dir=build \
             --output-filename=home2play \
@@ -270,6 +237,8 @@ jobs:
           chmod +x "$APPDIR/AppRun"
 
       - name: Bundle OpenSSL LTS and check TLS on Jammy
+        env:
+          HOME2PLAY_OPENSSL_CACHE_DIR: /home/runner/.cache/home2play-openssl
         run: |
           bash tools/bundle-appimage-openssl.sh build/home2play.AppDir
           bash tools/validate-appimage-tls.sh build/home2play.AppDir
@@ -289,10 +258,16 @@ jobs:
 
       - name: Build AppImage
         run: |
-          wget -q https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
-          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool-x86_64.AppImage" | sha256sum -c -
-          chmod +x appimagetool-x86_64.AppImage
-          ARCH=x86_64 ./appimagetool-x86_64.AppImage --appimage-extract-and-run \
+          TOOL_DIR="$HOME/.cache/home2play-tools"
+          TOOL_BIN="$TOOL_DIR/appimagetool-x86_64.AppImage"
+          TOOL_SHA="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+          mkdir -p "$TOOL_DIR"
+          if [ ! -f "$TOOL_BIN" ] || ! printf '%s  %s\n' "$TOOL_SHA" "$TOOL_BIN" | sha256sum -c - >/dev/null 2>&1; then
+            wget -q https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage -O "$TOOL_BIN"
+            printf '%s  %s\n' "$TOOL_SHA" "$TOOL_BIN" | sha256sum -c -
+          fi
+          chmod +x "$TOOL_BIN"
+          ARCH=x86_64 "$TOOL_BIN" --appimage-extract-and-run \
             build/home2play.AppDir \
             "home2play-${{ steps.meta.outputs.version }}-x86_64.AppImage"
           sha256sum "home2play-${{ steps.meta.outputs.version }}-x86_64.AppImage" > SHA256SUMS
