@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.64.0
+
+- **Dedicated Cleanup Tab**: moved file cleanup, old save version review, expanded game uninstallation, components management (Proton, umu, Steam Runtime, MangoHud, OptiScaler, tools), and app removal into a top-level **Cleanup** tab that auto-scans on first open, shows item counts on filter pills, keeps installed game shader caches and saves out of automatic selection, and breaks down old save versions by origin (`Local network backup` vs `Sync folder`).
+- **Event-Driven Storage Meters**: added free/used disk space indicators in **Games**, **Add**, **Sync**, **Cleanup**, and transfer dialogs targeting the relevant partition, refreshed on screen open and after disk-changing operations without periodic polling.
+- **Local-First Saves & Cleaner Settings**: simplified **Saves** into a local backup/restore view (12-row table, one-click **Back up now** action directly in the warning banner when games lack a copy, unified **Ludusavi** menu), moved **Sync with a folder…** into **Sync**, and removed redundant **Components** and **Paired devices** sections from **Settings**.
+- **Games Side Panel, Artwork & Dynamic Tables**: reorganized the game detail panel into a uniform 2×3 action grid below **Play** (**Configure**, **Saves**, **Send (LAN)**, **Move…**, **Learn more ▾**, **Options ▾**), restricted artwork fetching to standalone games or Steam shortcuts when Steam is installed, corrected the **Add** installer hint to `.zip/.7z/.iso`, reported games using **OptiScaler** and **MangoHud** in runtime uninstallation, and added proportional dynamic column resizing across all tables.
+
 ## 0.63.0
 
 - **Dedicated Sync Tab**: added a top-level **Sync** tab (`Games | Add | Saves | Sync | Settings`) consolidating local LAN addresses, pairing mode with inline confirmation, trusted devices, LAN discovery / manual IP pairing, and all LAN actions (**Sync all…**, **Sync saves…**, **Send game…**, **Receive game…**, **Review network backups…**).

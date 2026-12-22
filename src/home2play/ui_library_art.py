@@ -27,6 +27,10 @@ def _job_at(win: MainWindow, row: int) -> ArtJob | None:
     if not (isinstance(data, tuple) and len(data) == 2):
         return None
     kind, obj = data
+    if kind == "external":
+        return None
+    if kind == "steam" and win.paths is None:
+        return None
     managed = win._library_steam_games.get(getattr(obj, "appid_u32", -1)) if kind == "steam" else None
     name = cell.text().replace("★", "").strip()
     grid_dir = win.paths.grid_dir if win.paths is not None else None

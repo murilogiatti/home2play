@@ -94,6 +94,8 @@ from .vdf_queue import BatchApplyResult, QueuedVdfEdit, VdfEditQueue
 if TYPE_CHECKING:
     from .ui import MainWindow
     from .ui_kit import Collapsible, CurrentPageStack
+    from .ui_storage import StorageLabel
+    from .ui_sync_page import SyncPage
 
 
 class InstallFlow:
@@ -110,6 +112,10 @@ class InstallFlow:
         _closing_pending: bool
         _mount_search_roots: list[Path] | None
         _known_scan_disks: set[str]
+        sync_page: SyncPage
+        cleanup_space: StorageLabel
+        install_space: StorageLabel
+        library_space: StorageLabel
         add_library_combo: QComboBox
         unavailable_banner: QLabel
         btn_install: QPushButton
@@ -339,6 +345,12 @@ class InstallFlow:
         idx = combo.findData(wanted) if wanted else -1
         combo.setCurrentIndex(idx if idx >= 0 else 0)
         combo.blockSignals(False)
+
+        targets = {internal_root: tr("storage.internal")}
+        targets.update({lib.root: lib.label for lib in libs if lib.available and not lib.internal})
+        for display in (self.install_space, self.library_space, self.sync_page.storage, self.cleanup_space):
+            display.targets = targets
+            display.refresh()
 
         if unavailable:
             names = ", ".join(f"{g['name']} ({g['library']})" for g in unavailable[:8])
@@ -763,6 +775,7 @@ class InstallFlow:
         self._end_busy("install")
         self.btn_cancel_extract.setEnabled(False)
         self.btn_use_extracted.setEnabled(True)
+        self.install_space.refresh()
         self._last_extracted_dir = Path(out_dir)
         self.status_label.setText(tr("install.done_prefix", path=out_dir))
         self._refresh_games()

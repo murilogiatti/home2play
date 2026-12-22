@@ -10,9 +10,13 @@ from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QProgressDialog,
     QPushButton,
@@ -42,13 +46,14 @@ from .ui_cards import (
     ask_yes_no,
     dialog_footer,
     format_size_bytes,
-    section_card,
+    mask_home_path,
     section_page,
     show_text_dialog,
 )
-from .ui_kit import divider
+from .ui_kit import install_dynamic_columns
 from .ui_kit import label as kit_label
-from .ui_runtimes import show_runtime_health
+from .ui_runtimes import build_components_card, show_runtime_health
+from .ui_storage import StorageLabel
 from .ui_workers_maint import (
     MaintBackupWorker,
     MaintDeleteWorker,
@@ -76,49 +81,45 @@ def build_maintenance_page(win: MainWindow) -> QWidget:
     win._maint_checked = {}
     win._maint_active_filter = "all"
     win._maint_scanned = False
+    win._maint_scan_req_id = 0
 
-    clean_card, clean_layout = _make_card()
-    clean_top = QHBoxLayout()
-    clean_lbl = QLabel(tr("settings.free_space_title"))
-    clean_lbl.setObjectName("SectionTitle")
-    clean_top.addWidget(clean_lbl)
-    clean_top.addStretch()
+    page.setObjectName("CleanupPage")
+    layout.setSpacing(8)
+    header = QHBoxLayout()
+    header.setSpacing(18)
+    header.addWidget(kit_label(tr("nav.cleanup"), "PageTitle"))
+    win.cleanup_space = StorageLabel()
+    header.addWidget(win.cleanup_space, 1)
     history = QPushButton(tr("maint.history"))
     history.setObjectName("maintenanceHistory")
     history.clicked.connect(lambda: _show_maintenance_history(win))
-    clean_top.addWidget(history)
-    clean_layout.addLayout(clean_top)
+    header.addWidget(history)
+    layout.addLayout(header)
 
-    win.lbl_maint_headline_size = kit_label(tr("settings.free_space_unscanned"), "Big")
-    clean_layout.addWidget(win.lbl_maint_headline_size)
-
-    clean_hint = kit_label(tr("maint.cleanup_hint"), "Sub", wrap=True)
-    clean_layout.addWidget(clean_hint)
-
+    clean_card, clean_layout = _make_card()
+    clean_layout.setContentsMargins(14, 10, 14, 10)
+    clean_layout.setSpacing(6)
     headline_actions = QHBoxLayout()
     headline_actions.setSpacing(10)
+    headline = QVBoxLayout()
+    headline.setSpacing(2)
+    win.maint_title = kit_label(tr("settings.free_space_title"), "SectionTitle")
+    headline.addWidget(win.maint_title)
+    win.lbl_maint_headline_size = kit_label(tr("settings.free_space_unscanned"), "Big")
+    headline.addWidget(win.lbl_maint_headline_size)
+    headline_actions.addLayout(headline, 1)
     win.btn_maint_clean_safe = QPushButton()
     win.btn_maint_clean_safe.setObjectName("PlayBtn")
     win.btn_maint_clean_safe.clicked.connect(lambda: maint_clean_safe(win))
     win.btn_maint_scan = QPushButton(tr("settings.btn_check_now"))
+    win.btn_maint_scan.setObjectName("primaryBtn")
     win.btn_maint_scan.clicked.connect(lambda: scan_maintenance_cleanup(win))
     headline_actions.addWidget(win.btn_maint_clean_safe)
     headline_actions.addWidget(win.btn_maint_scan)
-    headline_actions.addStretch(1)
     clean_layout.addLayout(headline_actions)
 
-    win.lbl_maint_disk = QLabel()  # where the space goes, filled by the runtime health check
-    win.lbl_maint_disk.setObjectName("MutedText")
-    win.lbl_maint_disk.setWordWrap(True)
-    win.lbl_maint_disk.setVisible(False)
-    clean_layout.addWidget(win.lbl_maint_disk)
-    old_saves = QWidget()
-    old_saves.setObjectName("maintOldSaveNotices")
-    QVBoxLayout(old_saves).setContentsMargins(0, 0, 0, 0)
-    old_saves.setVisible(False)
-    clean_layout.addWidget(old_saves)
-    clean_layout.addWidget(divider())
-
+    win.maint_hint = kit_label(tr("maint.cleanup_hint"), "Sub", wrap=True)
+    clean_layout.addWidget(win.maint_hint)
     pills_flow = FlowLayout(spacing=6)
     win._maint_filter_group = QButtonGroup(win)
     win._maint_filter_group.setExclusive(True)
@@ -127,25 +128,34 @@ def build_maintenance_page(win: MainWindow) -> QWidget:
         "runtimes": tr("cleanup.group_runtimes"),
         "launchers": tr("cleanup.group_launchers"),
         "system": tr("cleanup.group_system"),
+        "shaders": tr("cleanup.filter_shaders"),
     }
-    filter_defs = [("all", tr("maint.filter_all"))] + [(g, group_labels[g]) for g in GROUP_ORDER]
+    filter_defs = [("all", tr("maint.filter_all"))] + [(g, group_labels[g]) for g in GROUP_ORDER if g != "saves"]
     for key, label in filter_defs:
         pill = QPushButton(label)
         pill.setObjectName("FilterPill")
         pill.setCheckable(True)
         pill.setProperty("cleanupGroup", key)
+        pill.setProperty("baseLabel", label)
+        if key == "shaders":
+            pill.setToolTip(tr("cleanup.group_shaders"))
+            pill.setAccessibleName(tr("cleanup.group_shaders"))
         if key == "all":
             pill.setChecked(True)
         pill.clicked.connect(lambda _=False, k=key: on_maint_filter_changed(win, k))
         win._maint_filter_group.addButton(pill)
         pills_flow.addWidget(pill)
-    filter_row = QHBoxLayout()
+    win._maint_filter_bar = QWidget()
+    filter_row = QHBoxLayout(win._maint_filter_bar)
+    filter_row.setContentsMargins(0, 0, 0, 0)
     filter_row.setSpacing(8)
-    filter_row.addLayout(pills_flow, 1)
+    filters = QWidget()
+    filters.setLayout(pills_flow)
+    filter_row.addWidget(filters, 1)
     win.btn_maint_toggle_filter = QPushButton(tr("maint.btn_select_all_filter"))
     win.btn_maint_toggle_filter.clicked.connect(lambda: toggle_maint_filter_selection(win))
     filter_row.addWidget(win.btn_maint_toggle_filter, 0, Qt.AlignmentFlag.AlignTop)
-    clean_layout.addLayout(filter_row)
+    clean_layout.addWidget(win._maint_filter_bar)
 
     win.maint_list = QTableWidget(0, 3)
     win.maint_list.setHorizontalHeaderLabels(
@@ -154,20 +164,13 @@ def build_maintenance_page(win: MainWindow) -> QWidget:
     win.maint_list.verticalHeader().setVisible(False)
     win.maint_list.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
     win.maint_list.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-    win.maint_list.horizontalHeader().setSectionResizeMode(
-        0, QHeaderView.ResizeMode.Interactive
-    )
-    win.maint_list.setColumnWidth(0, 340)
-    win.maint_list.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-    win.maint_list.horizontalHeader().setSectionResizeMode(
-        2, QHeaderView.ResizeMode.ResizeToContents
-    )
+    install_dynamic_columns(win.maint_list, (0.48, 0.38, 0.14), min_widths=(160, 120, 76))
     win.maint_list.setSortingEnabled(True)
     win.maint_list.sortItems(2, Qt.SortOrder.DescendingOrder)
-    win.maint_list.setMinimumHeight(220)
+    win.maint_list.setAlternatingRowColors(True)
     win.maint_list.itemChanged.connect(lambda item: on_maint_item_changed(win, item))
     win.maint_list.itemSelectionChanged.connect(lambda: _update_maint_row_actions(win))
-    clean_layout.addWidget(win.maint_list, 1)
+    clean_layout.addWidget(win.maint_list)
 
     # Actions for the selected row, visible instead of hidden in a right-click menu.
     row_actions = QHBoxLayout()
@@ -178,21 +181,17 @@ def build_maintenance_page(win: MainWindow) -> QWidget:
     row_actions.addWidget(win.btn_maint_open_folder)
     row_actions.addWidget(win.btn_maint_backup_saves)
     row_actions.addStretch()
-    clean_layout.addLayout(row_actions)
 
     footer = QVBoxLayout()
-    footer.setSpacing(8)
+    footer.setSpacing(4)
     win.lbl_maint_summary = QLabel()
     win.lbl_maint_summary.setWordWrap(True)
     footer.addWidget(win.lbl_maint_summary)
-    footer.addWidget(divider())
-    danger_row = QHBoxLayout()
-    danger_row.addStretch(1)
     win.btn_maint_delete_selected = QPushButton()
     win.btn_maint_delete_selected.setObjectName("dangerBtn")
     win.btn_maint_delete_selected.clicked.connect(lambda: maint_delete_selected(win))
-    danger_row.addWidget(win.btn_maint_delete_selected)
-    footer.addLayout(danger_row)
+    row_actions.addWidget(win.btn_maint_delete_selected)
+    footer.addLayout(row_actions)
     clean_layout.addLayout(footer)
 
     win.maint_result_bar = QWidget()
@@ -207,29 +206,317 @@ def build_maintenance_page(win: MainWindow) -> QWidget:
     result_row.addWidget(btn_result_history)
     win.maint_result_bar.setVisible(False)
     clean_layout.addWidget(win.maint_result_bar)
-    layout.addWidget(clean_card, 1)
-
+    layout.addWidget(clean_card)
+    win.maint_saves = SaveReview(win)
+    layout.addWidget(win.maint_saves)
+    layout.addWidget(_build_uninstall_games_card(win))
+    win.btn_maint_components = QPushButton(tr("maint.choose_components"))
+    win.btn_maint_components.setToolTip(tr("maint.components_hint"))
+    win.btn_maint_components.clicked.connect(lambda: open_uninstall_runtimes_dialog(win))
+    win.lbl_maint_disk = kit_label("", "MutedText", wrap=True)
+    win.lbl_maint_disk.hide()
+    layout.addWidget(
+        build_components_card(win, header_button=win.btn_maint_components, footer_widget=win.lbl_maint_disk)
+    )
+    layout.addWidget(_build_remove_app_card(win))
+    layout.addStretch()
     _populate_maint_list(win)
+    refresh_maint_games_list(win)
     return page
 
 
-def build_remove_data_card(win: MainWindow) -> QWidget:
-    """Isolated danger card at the bottom of Settings: undo everything home2play changed on this PC."""
-    wrap = QWidget()
-    lay = QVBoxLayout(wrap)
-    lay.setContentsMargins(0, 12, 0, 0)
-    lay.setSpacing(14)
-    lay.addWidget(divider())
-    remove_card, remove_layout, _top = section_card(tr("settings.remove_data_title"), tr("remove_all.open_tip"))
-    btn_remove_all = QPushButton(tr("remove_all.open_btn"))
-    btn_remove_all.setObjectName("dangerBtn")
-    btn_remove_all.clicked.connect(win._remove_everything)
-    win.btn_remove_all = btn_remove_all
-    remove_layout.addWidget(btn_remove_all, 0, Qt.AlignmentFlag.AlignLeft)
-    lay.addWidget(remove_card)
-    return wrap
+class SaveReview(QFrame):
+    """Sync revisions have their own retention rules. Only standalone copies are checkable."""
+
+    def __init__(self, win: MainWindow) -> None:
+        super().__init__()
+        self.setObjectName("Card")
+        self.win = win
+        self.notices: list[OldSaveNotice] = []
+        self.copies: list[CleanupCandidate] = []
+        body = QVBoxLayout(self)
+        body.setContentsMargins(14, 10, 14, 10)
+        body.setSpacing(6)
+        header = QHBoxLayout()
+        header.addWidget(kit_label(tr("nav.saves"), "SectionTitle"))
+        self.summary = kit_label(tr("maint.save_prompt"), "MutedText", wrap=True)
+        self.summary.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        header.addWidget(self.summary, 1)
+        body.addLayout(header)
+        self.sources = QVBoxLayout()
+        body.addLayout(self.sources)
+        self.archives = QWidget()
+        self._archive_layout = QVBoxLayout(self.archives)
+        self._archive_layout.setContentsMargins(0, 0, 0, 0)
+        self._archive_layout.setSpacing(6)
+        self._archive_layout.addWidget(kit_label(tr("maint.save_hint"), "Sub", wrap=True))
+        self.items = QListWidget()
+        self.items.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
+        self.items.setAlternatingRowColors(True)
+        self.items.setUniformItemSizes(True)
+        self.items.itemChanged.connect(self._selection_changed)
+        self._archive_layout.addWidget(self.items)
+        actions = QHBoxLayout()
+        self.open_folder = QPushButton(tr("maint.ctx_open_folder"))
+        self.open_folder.clicked.connect(self._open_folder)
+        self.items.currentRowChanged.connect(lambda row: self.open_folder.setEnabled(row >= 0))
+        actions.addWidget(self.open_folder)
+        actions.addStretch()
+        self.remove = QPushButton()
+        self.remove.setObjectName("dangerBtn")
+        self.remove.clicked.connect(self._review_copies)
+        actions.addWidget(self.remove)
+        self._archive_layout.addLayout(actions)
+        body.addWidget(self.archives)
+        self.archives.hide()
+
+    def _update_summary(self) -> None:
+        count = len(self.copies) + sum(n.count for n in self.notices)
+        total = sum(c.size_bytes for c in self.copies) + sum(n.size_bytes for n in self.notices)
+        if count:
+            size = format_size_bytes(total, small_units=True)
+            if self.copies:
+                text = tr("maint.save_total", count=count, size=size) if count > 1 else tr("maint.save_one", size=size)
+            else:
+                text = tr("maint.version_total", versions=self._versions(count), size=size)
+        else:
+            text = tr("maint.no_save_copies") if self.win._maint_scanned else tr("maint.save_prompt")
+        self.summary.setText(text)
+
+    @staticmethod
+    def _versions(count: int) -> str:
+        return tr("maint.old_save_one") if count == 1 else tr("maint.old_saves_notice", count=count)
+
+    def set_notices(self, notices: list[OldSaveNotice]) -> None:
+        self.notices = notices
+        while self.sources.count():
+            item = self.sources.takeAt(0)
+            row = item.widget() if item else None
+            if row is not None:
+                row.hide()
+                row.deleteLater()
+        folders = {"maint.old_saves_lan": tr("maint.old_saves_lan"),
+                   "maint.old_saves_folder": tr("maint.old_saves_folder")}
+        for notice in notices:
+            row = QWidget()
+            line = QHBoxLayout(row)
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(10)
+            name = folders.get(notice.kind, notice.kind)
+            source = QLabel(name)
+            source.setToolTip(str(notice.root))
+            line.addWidget(source, 3)
+            line.addWidget(kit_label(self._versions(notice.count), "MutedText"), 2)
+            size_lbl = QLabel(format_size_bytes(notice.size_bytes, small_units=True))
+            size_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            line.addWidget(size_lbl, 1)
+            button = QPushButton(tr("maint.old_saves_review"))
+            button.setAccessibleName(f"{button.text()} · {name}")
+            button.clicked.connect(lambda _checked=False, root=notice.root: _review_old_saves(self.win, root))
+            line.addWidget(button)
+            self.sources.addWidget(row)
+        self._archive_layout.setContentsMargins(0, 6 if self.notices else 0, 0, 0)
+        self._update_summary()
+
+    def set_copies(self, candidates: list[CleanupCandidate]) -> None:
+        self.copies = [c for c in candidates if c.group == "saves" and not c.review_only]
+        self.items.blockSignals(True)
+        self.items.clear()
+        for copy in self.copies:
+            title = _format_cleanup_candidate_label(copy)
+            item = QListWidgetItem(f"{format_size_bytes(copy.size_bytes, small_units=True)}   ·   {title}")
+            item.setToolTip(str(copy.path))
+            item.setData(Qt.ItemDataRole.UserRole, copy)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            self.items.addItem(item)
+        self.items.blockSignals(False)
+        self.open_folder.setEnabled(False)
+        self.archives.setVisible(bool(self.copies))
+        self._archive_layout.setContentsMargins(0, 6 if self.notices else 0, 0, 0)
+        if self.copies:
+            row_h = max(34, self.items.sizeHintForRow(0))
+            self.items.setFixedHeight(row_h * min(5, len(self.copies)) + 2 * self.items.frameWidth() + 6)
+        self._selection_changed()
+        self._update_summary()
+
+    def _open_folder(self) -> None:
+        item = self.items.currentItem()
+        if item is not None:
+            copy = item.data(Qt.ItemDataRole.UserRole)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(copy.path.parent)))
+
+    def _checked(self) -> list[CleanupCandidate]:
+        return [item.data(Qt.ItemDataRole.UserRole) for i in range(self.items.count())
+                if (item := self.items.item(i)).checkState() == Qt.CheckState.Checked]
+
+    def _selection_changed(self) -> None:
+        checked = self._checked()
+        self.remove.setEnabled(bool(checked))
+        if checked:
+            size = format_size_bytes(sum(c.size_bytes for c in checked), small_units=True)
+            self.remove.setText(tr("maint.review_copies_size", count=len(checked), size=size))
+        else:
+            self.remove.setText(tr("maint.review_copies", count=0))
+
+    def _review_copies(self) -> None:
+        if not self.win._busy_count:
+            _confirm_maint_delete(self.win, self._checked())
 
 
+def _build_uninstall_games_card(win: MainWindow) -> QWidget:
+    """Expanded list of managed games ready to uninstall directly from Cleanup."""
+    card, body = _make_card()
+    body.setContentsMargins(14, 10, 14, 10)
+    body.setSpacing(6)
+    header = QHBoxLayout()
+    header.addWidget(kit_label(tr("maint.uninstall_games_title"), "SectionTitle"))
+    header.addStretch()
+    win.btn_maint_games = QPushButton(tr("maint.uninstall_game_btn"))
+    win.btn_maint_games.setObjectName("dangerBtn")
+    win.btn_maint_games.setToolTip(tr("maint.games_hint"))
+    win.btn_maint_games.clicked.connect(lambda: _uninstall_selected_maint_game(win))
+    header.addWidget(win.btn_maint_games)
+    body.addLayout(header)
+    body.addWidget(kit_label(tr("maint.games_hint"), "Sub", wrap=True))
+
+    table = QTableWidget(0, 3)
+    table.setHorizontalHeaderLabels([tr("table.name"), tr("maint.column_folder"), tr("table.size")])
+    table.verticalHeader().setVisible(False)
+    table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+    table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+    table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+    install_dynamic_columns(table, (0.42, 0.44, 0.14), min_widths=(130, 120, 72))
+    table.setAlternatingRowColors(True)
+    table.itemSelectionChanged.connect(lambda: _update_maint_games_btn(win))
+    table.doubleClicked.connect(lambda *_a: _uninstall_selected_maint_game(win))
+    win.maint_games_list = table
+    body.addWidget(table)
+
+    win.lbl_maint_no_games = kit_label(tr("maint.no_games"), "MutedText", wrap=True)
+    body.addWidget(win.lbl_maint_no_games)
+    return card
+
+
+def _build_remove_app_card(win: MainWindow) -> QWidget:
+    card, body = _make_card()
+    body.setContentsMargins(14, 10, 14, 10)
+    body.setSpacing(6)
+    row = QHBoxLayout()
+    col = QVBoxLayout()
+    col.setSpacing(2)
+    col.addWidget(kit_label(tr("maint.remove_app_title"), "SectionTitle"))
+    col.addWidget(kit_label(tr("remove_all.open_tip"), "Sub", wrap=True))
+    row.addLayout(col, 1)
+    win.btn_remove_all = QPushButton(tr("remove_all.open_btn"))
+    win.btn_remove_all.setObjectName("dangerBtn")
+    win.btn_remove_all.setToolTip(tr("remove_all.open_tip"))
+    win.btn_remove_all.clicked.connect(win._remove_everything)
+    row.addWidget(win.btn_remove_all, 0, Qt.AlignmentFlag.AlignVCenter)
+    body.addLayout(row)
+    return card
+
+
+def _managed_games_for_cleanup(win: MainWindow) -> list[tuple[str, object, str, Path, str]]:
+    entries: list[tuple[str, object, str, Path, str]] = []
+    for row in range(win.shortcuts_list.rowCount()):
+        item = win.shortcuts_list.item(row, 0)
+        data = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if not isinstance(data, tuple) or len(data) != 2:
+            continue
+        kind, obj = data
+        if kind == "steam" and (not win.paths or win._vdf_corrupt):
+            continue
+        game = win._managed_library_game(obj)
+        if game is None or kind not in ("steam", "standalone"):
+            continue
+        size_item = win.shortcuts_list.item(row, 5)
+        size_txt = size_item.text() if size_item else ""
+        entries.append((kind, obj, game.name, game.game_dir, size_txt))
+    entries.sort(key=lambda e: e[2].casefold())
+    return entries
+
+
+def refresh_maint_games_list(win: MainWindow) -> None:
+    """Populate the expanded Uninstall games table from the current managed library."""
+    if not hasattr(win, "maint_games_list") or not hasattr(win, "shortcuts_list"):
+        return
+    table = win.maint_games_list
+    entries = _managed_games_for_cleanup(win)
+    table.blockSignals(True)
+    table.setRowCount(0)
+    for idx, (kind, obj, name, game_dir, size_txt) in enumerate(entries):
+        table.insertRow(idx)
+        name_item = QTableWidgetItem(name)
+        name_item.setData(Qt.ItemDataRole.UserRole, (kind, obj, win._shortcuts_req_id))
+        table.setItem(idx, 0, name_item)
+        path_item = QTableWidgetItem(mask_home_path(str(game_dir)))
+        path_item.setToolTip(str(game_dir))
+        table.setItem(idx, 1, path_item)
+        table.setItem(idx, 2, QTableWidgetItem(size_txt))
+    table.blockSignals(False)
+    has_games = bool(entries)
+    table.setVisible(has_games)
+    win.lbl_maint_no_games.setVisible(not has_games)
+    if has_games:
+        header = table.horizontalHeader().sizeHint().height()
+        rows = sum(table.rowHeight(i) for i in range(min(len(entries), 5)))
+        height = min(220, header + rows + 2 * table.frameWidth() + 4)
+        table.setMinimumHeight(height)
+        table.setMaximumHeight(height if len(entries) <= 5 else 240)
+    _update_maint_games_btn(win)
+
+
+def _update_maint_games_btn(win: MainWindow) -> None:
+    if not hasattr(win, "btn_maint_games") or not hasattr(win, "maint_games_list"):
+        return
+    idle = not win._busy_count and not win._closing_pending
+    has_sel = win.maint_games_list.currentRow() >= 0
+    win.btn_maint_games.setEnabled(idle and has_sel)
+
+
+def _uninstall_selected_maint_game(win: MainWindow) -> None:
+    """Reuse the library's uninstall flow for the selected game in the expanded list."""
+    if win._busy_count or win._closing_pending:
+        return
+    row = win.maint_games_list.currentRow() if hasattr(win, "maint_games_list") else -1
+    if row < 0:
+        _choose_game(win)
+        return
+    item = win.maint_games_list.item(row, 0)
+    data = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+    if not isinstance(data, tuple) or len(data) != 3:
+        return
+    kind, obj, generation = data
+    if win._shortcuts_req_id != generation:
+        refresh_maint_games_list(win)
+        win.notify(tr("maint.library_changed"), "info")
+        return
+    win._review_game_removal(kind, obj)
+
+
+def _choose_game(win: MainWindow) -> None:
+    """Fallback picker when no row is selected in the expanded uninstall table."""
+    if win._busy_count or win._closing_pending:
+        return
+    choices: dict[str, tuple[str, object]] = {}
+    generation = win._shortcuts_req_id
+    for idx, (kind, obj, name, game_dir, size_txt) in enumerate(_managed_games_for_cleanup(win)):
+        label = f"{name}  ·  {size_txt}  ·  {game_dir}" if size_txt else f"{name}  ·  {game_dir}"
+        if label in choices:
+            label += f"  (#{idx + 1})"
+        choices[label] = (kind, obj)
+    if not choices:
+        win.notify(tr("maint.no_games"), "info")
+        return
+    picked, ok = QInputDialog.getItem(
+        _dialog_parent(win), tr("maint.uninstall"), tr("maint.choose_game"),
+        sorted(choices, key=str.casefold), 0, False,
+    )
+    if ok and picked in choices and not win._busy_count and not win._closing_pending:
+        if win._shortcuts_req_id != generation:
+            win.notify(tr("maint.library_changed"), "info")
+            return
+        win._review_game_removal(*choices[picked])
 
 
 def _show_maintenance_history(win: MainWindow) -> None:
@@ -310,6 +597,12 @@ def refresh_maintenance_health(win: MainWindow) -> None:
 def on_maint_filter_changed(win: MainWindow, key: str) -> None:
     """Update active maintenance filter and repopulate the candidate list."""
     win._maint_active_filter = key
+    if key == "shaders":
+        title, hint = tr("cleanup.group_shaders"), tr("maint.shader_review_hint")
+    else:
+        title, hint = tr("settings.free_space_title"), tr("maint.cleanup_hint")
+    win.maint_title.setText(title)
+    win.maint_hint.setText(hint)
     _populate_maint_list(win)
 
 
@@ -322,14 +615,17 @@ def on_maint_item_changed(win: MainWindow, item: QTableWidgetItem) -> None:
 
 
 def _visible_maint_candidates(win: MainWindow) -> list[CleanupCandidate]:
-    """Return candidates of the active group pill ("all" = every group), largest first."""
+    """Keep saves and installed game shaders out of the general file list."""
     key = win._maint_active_filter
-    cands = [c for c in win._maint_candidates if key == "all" or c.group == key]
+    cands = [c for c in win._maint_candidates if c.group != "saves"
+             and (c.group == key or (key == "all" and c.group != "shaders"))]
     return sorted(cands, key=lambda c: (-c.size_bytes, _GROUP_RANK.get(c.group, len(GROUP_ORDER)), str(c.path)))
 
 
 def toggle_maint_filter_selection(win: MainWindow) -> None:
     """Toggle selection for all candidates visible in the active filter."""
+    if win._maint_active_filter == "shaders":
+        return
     visible = [cand for cand in _visible_maint_candidates(win) if not cand.review_only]
     if not visible:
         return
@@ -348,7 +644,10 @@ def _populate_maint_list(win: MainWindow) -> None:
     win.maint_list.setRowCount(0)
     if not visible:
         if not win._maint_scanned:
-            msg = tr("maint.empty_prompt")
+            if win._maint_active_filter == "shaders":
+                msg = tr("maint.shader_prompt")
+            else:
+                msg = tr("maint.empty_prompt")
         elif not win._maint_candidates:
             msg = tr("cleanup.none_found")
         else:
@@ -361,8 +660,9 @@ def _populate_maint_list(win: MainWindow) -> None:
     else:
         for row, cand in enumerate(visible):
             win.maint_list.insertRow(row)
-            item = QTableWidgetItem(_format_cleanup_candidate_label(cand))
-            tip = str(cand.path)
+            title = _format_cleanup_candidate_label(cand)
+            item = QTableWidgetItem(title)
+            tip = f"{title}\n{cand.path}"
             if cand.category == "GPU Shader Cache" and cand.idle_prefix is not None:
                 tip += "\n" + tr("maint.shader_review_hint")
             item.setToolTip(tip)
@@ -375,15 +675,46 @@ def _populate_maint_list(win: MainWindow) -> None:
                 item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
             item.setData(Qt.ItemDataRole.UserRole, cand)
             win.maint_list.setItem(row, 0, item)
-            win.maint_list.setItem(row, 1, QTableWidgetItem(str(cand.path)))
+            path_item = QTableWidgetItem(mask_home_path(str(cand.path)))
+            path_item.setToolTip(str(cand.path))
+            win.maint_list.setItem(row, 1, path_item)
             size_item = _SortableTableItem(
-                format_size_bytes(cand.size_bytes), cand.size_bytes
+                format_size_bytes(cand.size_bytes, small_units=True), cand.size_bytes
             )
             win.maint_list.setItem(row, 2, size_item)
+    # Fit up to 9 rows cleanly so Cleanup shows plenty of items while keeping Saves in view.
+    table = win.maint_list
+    if visible:
+        header = table.horizontalHeader().sizeHint().height()
+        rows = sum(table.rowHeight(i) for i in range(min(len(visible), 9)))
+        height = header + rows + 2 * table.frameWidth() + 4
+        table.setMinimumHeight(height)
+        table.setMaximumHeight(height)
+    else:
+        table.setMinimumHeight(220)
+        table.setMaximumHeight(16777215)
     win.maint_list.setSortingEnabled(True)
     win.maint_list.blockSignals(False)
+    if (cols := getattr(table, "_dynamic_columns", None)) is not None:
+        cols.refit()
     _update_maint_summary(win)
     _update_maint_row_actions(win)
+
+
+def _update_filter_pills(win: MainWindow) -> None:
+    counts: dict[str, int] = {}
+    all_count = 0
+    for cand in win._maint_candidates:
+        if cand.group == "saves":
+            continue
+        counts[cand.group] = counts.get(cand.group, 0) + 1
+        if cand.group != "shaders":
+            all_count += 1
+    for button in win._maint_filter_group.buttons():
+        key = str(button.property("cleanupGroup") or "")
+        base = str(button.property("baseLabel") or button.text())
+        count = all_count if key == "all" else counts.get(key, 0)
+        button.setText(f"{base} ({count})" if win._maint_scanned and count > 0 else base)
 
 
 def _safe_maint_selection(win: MainWindow) -> list[CleanupCandidate]:
@@ -396,27 +727,52 @@ def _update_maint_summary(win: MainWindow) -> None:
     visible = _visible_maint_candidates(win)
     sel_items = [c for c in visible if not c.review_only and win._maint_checked.get(c.path, False)]
     sel_count = len(sel_items)
-    sel_size = format_size_bytes(sum(c.size_bytes for c in sel_items))
+    sel_size = format_size_bytes(sum(c.size_bytes for c in sel_items), small_units=True)
     safe_items = _safe_maint_selection(win)
     safe_size = format_size_bytes(sum(c.size_bytes for c in safe_items))
-    if hasattr(win, "lbl_maint_headline_size"):
-        win.lbl_maint_headline_size.setText(
-            safe_size if win._maint_scanned else tr("settings.free_space_unscanned")
-        )
+    manual = win._maint_active_filter == "shaders"
+    headline = safe_size
+    if manual:
+        headline = format_size_bytes(sum(c.size_bytes for c in visible if not c.review_only), small_units=True)
+    if not win._maint_scanned:
+        headline = tr("settings.free_space_unscanned")
+    elif not manual and not safe_items:
+        headline = tr("maint.no_recommended")
+    win.lbl_maint_headline_size.setText(headline)
+    win.btn_maint_clean_safe.setVisible(win._maint_scanned and bool(safe_items) and not manual)
     win.btn_maint_scan.setText(tr("maint.btn_scan") if win._maint_scanned else tr("settings.btn_check_now"))
-    win.lbl_maint_summary.setText(
-        tr("maint.summary", sel_size=sel_size, sel_count=sel_count, safe_size=safe_size)
+    scan_role = "" if win._maint_scanned else "primaryBtn"
+    if win.btn_maint_scan.objectName() != scan_role:
+        win.btn_maint_scan.setObjectName(scan_role)
+        style = win.btn_maint_scan.style()
+        if style is not None:
+            style.unpolish(win.btn_maint_scan)
+            style.polish(win.btn_maint_scan)
+    win._maint_filter_bar.setVisible(win._maint_scanned)
+    _update_filter_pills(win)
+    if win._maint_active_filter == "shaders":
+        summary = tr("maint.shader_summary", count=sel_count, size=sel_size)
+    else:
+        summary = tr("maint.summary", sel_size=sel_size, sel_count=sel_count, safe_size=safe_size)
+    win.lbl_maint_summary.setText(summary)
+    win.lbl_maint_summary.setVisible(bool(sel_items) and sel_count != len(safe_items))
+    win.btn_maint_backup_saves.setVisible(
+        bool(visible) and not manual and any(_can_backup_saves(c) for c in visible)
     )
+    win.btn_maint_toggle_filter.setVisible(bool(visible) and not manual)
+    for widget in (win.maint_list, win.btn_maint_open_folder, win.btn_maint_delete_selected):
+        widget.setVisible(bool(visible))
     win.btn_maint_clean_safe.setText(tr("settings.btn_clean_now", size=safe_size))
     win.btn_maint_delete_selected.setText(
         tr("maint.btn_delete_selected", size=sel_size)
     )
-    win.btn_maint_clean_safe.setEnabled(len(safe_items) > 0)
-    win.btn_maint_delete_selected.setEnabled(sel_count > 0)
+    idle = not hasattr(win, "_scope_busy") or not win._scope_busy("maint")
+    win.btn_maint_clean_safe.setEnabled(idle and bool(safe_items))
+    win.btn_maint_delete_selected.setEnabled(idle and sel_count > 0)
 
     selectable = [c for c in visible if not c.review_only]
     all_checked = bool(selectable) and all(win._maint_checked.get(c.path, False) for c in selectable)
-    win.btn_maint_toggle_filter.setEnabled(bool(selectable))
+    win.btn_maint_toggle_filter.setEnabled(idle and bool(selectable) and win._maint_active_filter != "shaders")
     win.btn_maint_toggle_filter.setText(
         tr("maint.btn_deselect_all_filter")
         if all_checked
@@ -431,8 +787,11 @@ def _apply_maint_scan_results(
     preserve_checked: bool = False,
 ) -> None:
     prev_checked = dict(win._maint_checked) if preserve_checked else {}
+    win._maint_scan_req_id = getattr(win, "_maint_scan_req_id", 0) + 1
     win._maint_scanned = True
     win._maint_candidates = candidates
+    win.maint_saves.set_copies(candidates)
+    win.cleanup_space.refresh()
     win._maint_checked = {
         c.path: (
             prev_checked.get(c.path, _cleanup_candidate_auto_check(c))
@@ -473,29 +832,7 @@ def offer_maintenance_review(
 
 
 def _show_old_save_notices(win: MainWindow, notices: list[OldSaveNotice]) -> None:
-    box = win.findChild(QWidget, "maintOldSaveNotices")
-    if box is None or not isinstance(layout := box.layout(), QVBoxLayout):
-        return
-    while layout.count():
-        item = layout.takeAt(0)
-        if item is not None and (widget := item.widget()) is not None:
-            widget.deleteLater()
-    folders = {"maint.old_saves_lan": tr("maint.old_saves_lan"),
-               "maint.old_saves_folder": tr("maint.old_saves_folder")}
-    for notice in notices:
-        row = QWidget(box)
-        line = QHBoxLayout(row)
-        line.setContentsMargins(0, 0, 0, 0)
-        label = QLabel(tr("maint.old_saves_notice", count=notice.count, folder=folders.get(notice.kind, notice.kind),
-                          size=format_size_bytes(notice.size_bytes, small_units=True)), row)
-        label.setWordWrap(True)
-        label.setToolTip(str(notice.root))
-        button = QPushButton(tr("maint.old_saves_review"), row)
-        button.clicked.connect(lambda _checked=False, root=notice.root: _review_old_saves(win, root))
-        line.addWidget(label, 1)
-        line.addWidget(button)
-        layout.addWidget(row)
-    box.setVisible(bool(notices))
+    win.maint_saves.set_notices(notices)
 
 
 def _review_old_saves(win: MainWindow, root: Path) -> None:
@@ -503,14 +840,29 @@ def _review_old_saves(win: MainWindow, root: Path) -> None:
     from .ui_dialogs.save_sync_dialog import open_save_sync_dialog
 
     open_save_sync_dialog(win, folder_override=root, review_old_versions=True)
+    win.cleanup_space.refresh()
 
 
-def scan_maintenance_cleanup(win: MainWindow, *, appids: set[int] | None = None) -> None:
+def save_review_roots(win: MainWindow) -> tuple[tuple[str, Path], ...]:
+    default_sync = str(sync_dir())
+    configured_sync = Path(str(win.settings.value("save_sync/folder", default_sync) or default_sync)).expanduser()
+    return (("maint.old_saves_lan", saves_dir() / "lan_sync_replica"), ("maint.old_saves_folder", configured_sync))
+
+
+def scan_maintenance_cleanup(
+    win: MainWindow, *, appids: set[int] | None = None, interactive: bool = True,
+) -> None:
     """Scan for cleanup candidates in the background."""
+    if hasattr(win, "_scope_busy") and win._scope_busy("maint"):
+        return
+    win._maint_scan_req_id = getattr(win, "_maint_scan_req_id", 0) + 1
+    req_id = win._maint_scan_req_id
     win._begin_busy("maint")
     if hasattr(win, "maint_result_bar"):
         win.maint_result_bar.setVisible(False)
     win.status_label.setText(tr("cleanup.scanning"))
+    if not interactive and not win._maint_scanned:
+        win.lbl_maint_headline_size.setText(tr("cleanup.scanning"))
     if win.maint_list.rowCount() == 0:
         win.maint_list.setRowCount(1)
         win.maint_list.setSpan(0, 0, 1, 3)
@@ -518,30 +870,36 @@ def scan_maintenance_cleanup(win: MainWindow, *, appids: set[int] | None = None)
         loading_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
         win.maint_list.setItem(0, 0, loading_item)
 
-    prog_dlg = QProgressDialog(
-        tr("cleanup.scanning"),
-        tr("install.btn_cancel"),
-        0,
-        0,
-        _dialog_parent(win),
-    )
-    prog_dlg.setWindowTitle(__app_name__)
-    prog_dlg.setWindowModality(Qt.WindowModality.WindowModal)
-    prog_dlg.setAutoClose(False)
-    prog_dlg.setAutoReset(False)
-    prog_dlg.setMinimumDuration(0)
-    prog_dlg.show()
+    prog_dlg: QProgressDialog | None = None
+    if interactive:
+        prog_dlg = QProgressDialog(
+            tr("cleanup.scanning"),
+            tr("install.btn_cancel"),
+            0,
+            0,
+            _dialog_parent(win),
+        )
+        prog_dlg.setWindowTitle(__app_name__)
+        prog_dlg.setWindowModality(Qt.WindowModality.WindowModal)
+        prog_dlg.setAutoClose(False)
+        prog_dlg.setAutoReset(False)
+        prog_dlg.setMinimumDuration(0)
+        prog_dlg.show()
 
     def _close_prog() -> None:
-        prog_dlg.close()
-        prog_dlg.deleteLater()
+        if prog_dlg is not None:
+            prog_dlg.close()
+            prog_dlg.deleteLater()
+
+    pending_notices: list[OldSaveNotice] = []
 
     def _on_found(candidates: list[CleanupCandidate]) -> None:
         _close_prog()
         win._end_busy("maint")
         win.maint_list.clearSpans()
-        if win._closing_pending:
+        if win._closing_pending or getattr(win, "_maint_scan_req_id", 0) != req_id:
             return
+        _show_old_save_notices(win, pending_notices)
         if appids:
             names = {str(appid) for appid in appids}
             candidates = [
@@ -550,13 +908,15 @@ def scan_maintenance_cleanup(win: MainWindow, *, appids: set[int] | None = None)
                 and item.path.name.split(".", 1)[0] in names
             ]
         _apply_maint_scan_results(win, candidates)
-        win.status_label.setText(tr("cleanup.none_found") if not candidates else tr("status.ready"))
+        if appids:
+            win.maint_saves.summary.setText(tr("maint.save_prompt"))
+        win.status_label.setText(tr("status.ready") if candidates or pending_notices else tr("cleanup.none_found"))
 
     def _on_cancelled() -> None:
         _close_prog()
         win._end_busy("maint")
         win.maint_list.clearSpans()
-        if win._closing_pending:
+        if win._closing_pending or getattr(win, "_maint_scan_req_id", 0) != req_id:
             return
         _populate_maint_list(win)
         win.status_label.setText(tr("cleanup.scan_cancelled"))
@@ -564,22 +924,26 @@ def scan_maintenance_cleanup(win: MainWindow, *, appids: set[int] | None = None)
     def _on_failed(err: str) -> None:
         _close_prog()
         win._end_busy("maint")
-        win.maint_list.clearSpans()
-        win.maint_list.setRowCount(0)
-        if win._closing_pending:
+        if win._closing_pending or getattr(win, "_maint_scan_req_id", 0) != req_id:
             return
+        # Never leave checked items active behind a blank table after a failed scan.
+        win._maint_scanned = False
+        win._maint_candidates = []
+        win._maint_checked = {}
+        win.maint_saves.set_copies([])
+        _show_old_save_notices(win, [])
+        _populate_maint_list(win)
         msg = tr("cleanup.scan_error", err=err)
         win.status_label.setText(msg)
-        PlainMessageBox.critical(_dialog_parent(win), __app_name__, msg)
+        if interactive:
+            PlainMessageBox.critical(_dialog_parent(win), __app_name__, msg)
 
-    default_sync = str(sync_dir())
-    configured_sync = Path(str(win.settings.value("save_sync/folder", default_sync) or default_sync)).expanduser()
-    roots = (("maint.old_saves_lan", saves_dir() / "lan_sync_replica"), ("maint.old_saves_folder", configured_sync))
+    roots = save_review_roots(win)
     worker = MaintScanWorker(win.paths, save_roots=roots if not appids else ())
     if not appids:
-        worker.old_saves_found.connect(lambda notices: _show_old_save_notices(win, notices)
-                                       if not win._closing_pending else None)
-    prog_dlg.canceled.connect(worker.cancel)
+        worker.old_saves_found.connect(lambda notices: pending_notices.extend(notices))
+    if prog_dlg is not None:
+        prog_dlg.canceled.connect(worker.cancel)
     win._track_worker(worker)
     worker.found.connect(_on_found)
     worker.cancelled.connect(_on_cancelled)
@@ -606,14 +970,18 @@ def maint_clean_safe(win: MainWindow) -> None:
 
 def maint_delete_selected(win: MainWindow) -> None:
     """Confirm and delete currently checked cleanup candidates."""
-    if _is_wine_game_running():
-        PlainMessageBox.warning(_dialog_parent(win), __app_name__, tr("cleanup.wine_running"))
-        return
     selected = [
         c
         for c in _visible_maint_candidates(win)
         if not c.review_only and win._maint_checked.get(c.path, False)
     ]
+    _confirm_maint_delete(win, selected)
+
+
+def _confirm_maint_delete(win: MainWindow, selected: list[CleanupCandidate]) -> None:
+    if _is_wine_game_running():
+        PlainMessageBox.warning(_dialog_parent(win), __app_name__, tr("cleanup.wine_running"))
+        return
     if not selected:
         return
     unverified = [c for c in selected if c.has_saves and not c.saves_verified_migrated]
@@ -652,11 +1020,15 @@ def maint_delete_selected(win: MainWindow) -> None:
             )
         return
 
-    sel_size = format_size_bytes(sum(c.size_bytes for c in selected))
-    if ask_yes_no(
-        _dialog_parent(win),
-        tr("maint.confirm_delete_selected", count=len(selected), size=sel_size),
-    ):
+    sel_size = format_size_bytes(sum(c.size_bytes for c in selected), small_units=True)
+    prompt = tr("maint.confirm_delete_selected", count=len(selected), size=sel_size)
+    if any(c.group == "shaders" for c in selected):
+        prompt += "\n\n" + tr("maint.shader_review_hint")
+    if any(c.group in ("saves", "shaders") for c in selected):
+        prompt += "\n\n" + "\n".join(str(c.path) for c in selected[:5])
+        if len(selected) > 5:
+            prompt += f"\n… (+{len(selected) - 5})"
+    if ask_yes_no(_dialog_parent(win), prompt):
         _run_maint_delete(win, selected)
 
 
@@ -884,7 +1256,7 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
             it.setToolTip(str(item.path))
             tbl.setItem(row, 0, it)
             tbl.setItem(row, 1, _SortableTableItem(format_size_bytes(item.size_bytes), item.size_bytes))
-            users = ", ".join(item.users) if item.users else ("-" if item.kind == PROTON else "")
+            users = ", ".join(item.users) if item.users else "-"
             if item.previous_of:  # nobody runs on it, but it is their one-click way back
                 users = tr("runtime.previous_of", count=len(item.previous_of)) if not item.users else users
             users_item = QTableWidgetItem(users)
@@ -1010,6 +1382,7 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
                 removed, errors, affected, was_cancelled = (
                     result if isinstance(result, tuple) and len(result) == 4 else ([], [], [], False)
                 )
+                win.cleanup_space.refresh()
                 if was_cancelled:
                     remaining_chosen = max(0, len(chosen) - len(removed))
                     msg = tr("runtime.uninstall_cancelled", removed=len(removed), remaining=remaining_chosen)

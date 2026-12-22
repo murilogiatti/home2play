@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import logging
-import shutil
 import threading
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -25,10 +25,13 @@ from PySide6.QtWidgets import (
 from .. import __app_name__, library_extras
 from ..i18n import tr
 from ..lan_game_transfer import (
+    MIN_FREE_GAME_BYTES,
+    DestinationSpace,
     GameReceiveController,
     GameTransferOffer,
     GameTransferProgress,
     GameTransferResult,
+    destination_space,
     quick_game_size,
     send_game_to_peer,
 )
@@ -43,6 +46,7 @@ from ..standalone import StandaloneGame
 from ..steam_paths import is_gamescope_session, is_steam_running
 from ..ui_cards import PlainMessageBox, _dialog_parent, ask_yes_no, clamp_dialog_size, note_label, section_card
 from ..ui_library_grid import cover_path
+from ..ui_storage import CapacityMeter, free_text, library_space
 from ..ui_workers import SteamOpWorker
 from ..vdf_queue import QueuedVdfEdit
 
@@ -68,6 +72,28 @@ def _fmt_bytes(num: int) -> str:
             return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} B"
         value /= 1024.0
     return f"{value:.1f} TB"
+
+
+def _space_summary(
+    device: str, space: DestinationSpace, sizes: Sequence[int | None], meter: CapacityMeter | None = None,
+) -> str:
+    known = all(size is not None for size in sizes)
+    total = sum(size for size in sizes if size is not None)
+    line = tr(
+        "storage.plan", device=device, free=free_text(space.free),
+        size=_fmt_bytes(total) if known else tr("storage.unknown_size"),
+    )
+    insufficient = space.free is not None and total + MIN_FREE_GAME_BYTES > space.free
+    if insufficient:
+        line += " " + tr("storage.insufficient", reserve=_fmt_bytes(MIN_FREE_GAME_BYTES))
+    if space.internal_low:
+        line += " " + tr("game_transfer.err_disk_full_internal")
+    if meter is not None:
+        fraction = None
+        if known and space.free is not None:
+            fraction = total / space.free if space.free else 1.0
+        meter.display(line, fraction, warning=insufficient or space.internal_low)
+    return line
 
 
 def _fmt_speed_eta(progress: GameTransferProgress) -> str:
@@ -405,6 +431,9 @@ def open_receive_game_dialog(win: MainWindow) -> None:
     o_form.addRow(tr("game_transfer.target_library"), cmb_lib)
     o_form.addRow(tr("game_transfer.target_mode"), cmb_mode)
     o_lay.addLayout(o_form)
+    capacity = CapacityMeter()
+    capacity.setToolTip(tr("storage.plan_tip"))
+    o_lay.addWidget(capacity)
 
     offer_btns = QHBoxLayout()
     offer_btns.addStretch(1)
@@ -444,6 +473,14 @@ def open_receive_game_dialog(win: MainWindow) -> None:
     libraries_list: list[Library] = []
     state = {"open": True}
 
+    def _show_capacity(index: int) -> None:
+        offer = current_offer[0]
+        if offer is not None and 0 <= index < len(libraries_list):
+            space = destination_space(libraries_list[index])
+            _space_summary(tr("storage.local"), space, [offer.total_bytes], capacity)
+
+    cmb_lib.currentIndexChanged.connect(_show_capacity)
+
     def _populate_libraries() -> None:
         cmb_lib.clear()
         libraries_list.clear()
@@ -451,12 +488,8 @@ def open_receive_game_dialog(win: MainWindow) -> None:
         if not libs:
             libs = [ensure_library(internal_library_root(), internal=True)]
         for lib in libs:
-            try:
-                free = shutil.disk_usage(lib.root).free
-            except OSError:
-                free = 0
             libraries_list.append(lib)
-            cmb_lib.addItem(f"{lib.label} ({_fmt_bytes(free)} livres)", lib.id)
+            cmb_lib.addItem(library_space(lib), lib.id)
 
     def _queue_steam_add(game: StandaloneGame) -> bool:
         return bool(

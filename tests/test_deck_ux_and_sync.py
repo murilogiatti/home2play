@@ -652,14 +652,11 @@ def test_saves_can_open_existing_network_backups_without_starting_a_share(tmp_pa
     win = _make_offscreen_window(tmp_path, monkeypatch)
     open_review = mock.Mock()
     monkeypatch.setattr(save_sync_dialog, "open_save_sync_dialog", open_review)
-    monkeypatch.setattr(save_sync_dialog, "saves_dir", lambda: tmp_path)
+    monkeypatch.setattr("home2play.ui_sync_page.saves_dir", lambda: tmp_path)
     share = mock.Mock()
     monkeypatch.setattr("home2play.ui_dialogs.lan_sync_dialog.open_lan_sync_dialog", share)
     try:
-        action = next(
-            a for a in win.btn_devices_more.menu().actions() if a.text() == i18n.tr("saves.btn_network_backups")
-        )
-        action.trigger()
+        win.sync_page.btn_network_backups.click()
         open_review.assert_called_once_with(win, folder_override=tmp_path / "lan_sync_replica")
         share.assert_not_called()
         assert not (tmp_path / "lan_sync_replica").exists()

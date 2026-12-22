@@ -99,7 +99,6 @@ def test_saves_buttons_under_the_table_all_have_the_same_size() -> None:
             app.processEvents()
         buttons = [win.btn_save_snapshot_now, win.btn_save_restore_selected, win.btn_save_open_folder, win.btn_games_more]
         assert len({(b.width(), b.height()) for b in buttons if not b.isHidden()}) == 1
-        assert win.btn_devices_more.width() == win.btn_save_lan_sync.width()
 
 
 def test_game_detail_buttons_share_one_size_and_keep_their_text() -> None:
@@ -109,10 +108,13 @@ def test_game_detail_buttons_share_one_size_and_keep_their_text() -> None:
         win._show_page(ui.PAGE_LIBRARY)
         for _ in range(3):
             app.processEvents()
-        buttons = [win.btn_configure_game, win.btn_game_saves, win.btn_send_game, win.btn_more_actions]
-        assert len({(b.width(), b.height()) for b in buttons}) == 1
-        for b in buttons:
-            assert b.width() >= b.fontMetrics().horizontalAdvance(b.text())
+        for buttons in (
+            [win.btn_configure_game, win.btn_game_saves, win.btn_send_game],
+            [win.btn_move_game, win.btn_open_folder, win.btn_more_actions],
+        ):
+            assert len({(b.width(), b.height()) for b in buttons}) == 1
+            for b in buttons:
+                assert b.width() >= b.fontMetrics().horizontalAdvance(b.text())
 
 
 def test_installer_step_has_back_left_and_install_bottom_right() -> None:

@@ -68,8 +68,10 @@ class CleanupCandidate:
     idle_prefix: Path | None = None
 
 
-GROUP_ORDER = ("games", "runtimes", "launchers", "system")
-GROUP_DEFAULT_CHECKED = {"games": True, "runtimes": False, "launchers": True, "system": False}
+GROUP_ORDER = ("games", "runtimes", "launchers", "system", "shaders", "saves")
+GROUP_DEFAULT_CHECKED = {
+    "games": True, "runtimes": False, "launchers": True, "system": False, "shaders": False, "saves": False,
+}
 
 _PREFIX_SAFE_CACHE_RELPATHS = (
     "AppData/Local/Temp",
@@ -734,9 +736,12 @@ def _find_prefix_caches(ctx: _ScanContext) -> Iterator[_Found]:
         matched_entry = ctx.by_appid_u32.get(int(child.name))
         matched_name = matched_entry.app_name if matched_entry else ""
         for cache_dir in _iter_prefix_internal_cache_dirs(child):
+            shader = cache_dir.name.casefold() != "temp"
             yield (
                 CleanupCandidate(
-                    category="Prefix Cache",
+                    category="GPU Shader Cache" if shader else "Prefix Cache",
+                    group="shaders" if shader else "system",
+                    idle_prefix=child if shader else None,
                     label=f"compatdata/{child.name}/{cache_dir.name}",
                     path=cache_dir,
                     size_bytes=0,
@@ -1128,8 +1133,8 @@ def _managed_leftover_name(folder: Path, live_ids: set[str]) -> bool:
 
 RULES: tuple[CleanupRule, ...] = (
     CleanupRule("launcher_prefixes", "launchers", _find_launcher_prefixes),
-    CleanupRule("imported_save_backups", "games", _find_imported_save_backups),
-    CleanupRule("duplicate_save_snapshots", "games", _find_duplicate_save_snapshots),
+    CleanupRule("imported_save_backups", "saves", _find_imported_save_backups),
+    CleanupRule("duplicate_save_snapshots", "saves", _find_duplicate_save_snapshots),
     CleanupRule("library_leftovers", "games", _find_library_leftovers),
     CleanupRule("library_prefixes", "games", _find_library_prefixes),
     CleanupRule("compatdata_backups", "games", _find_compatdata_backups),
@@ -1139,7 +1144,7 @@ RULES: tuple[CleanupRule, ...] = (
     CleanupRule("orphan_game_caches", "games", _find_orphan_game_caches),
     CleanupRule("steam_logs", "system", _find_steam_logs),
     CleanupRule("rotated_game_logs", "games", _find_rotated_game_logs),
-    CleanupRule("managed_shader_caches", "system", _find_managed_shader_caches, deep=True),
+    CleanupRule("managed_shader_caches", "shaders", _find_managed_shader_caches, deep=True),
     CleanupRule("old_app_logs", "system", _find_old_app_logs, deep=True),
     CleanupRule("orphan_desktop", "games", _find_orphan_desktop_files),
     CleanupRule("old_compat_tools", "runtimes", _find_old_compat_tools, deep=True),
@@ -1176,7 +1181,7 @@ def find_cleanup_candidates(
                 return []
             if selected_paths is not None and cand.path not in selected_paths:
                 continue
-            cand = replace(cand, group=rule.group)
+            cand = replace(cand, group=cand.group or rule.group)
             if min_size is None:
                 candidates.append(cand)
             else:

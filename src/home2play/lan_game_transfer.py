@@ -34,7 +34,7 @@ from typing import Any
 from . import lan_sync
 from .fsutil import CopyCancelledError, sanitize_dir_name
 from .i18n import tr
-from .library import Library, internal_library_root
+from .library import Library, discover_libraries, internal_library_root
 from .manifest import new_uid
 from .operations import journal_dir, write_journal
 from .standalone import StandaloneGame, install_standalone_game
@@ -256,6 +256,29 @@ def _free_space(path: Path) -> int:
     while not probe.exists() and probe.parent != probe:
         probe = probe.parent
     return shutil.disk_usage(probe).free
+
+
+@dataclass(frozen=True)
+class DestinationSpace:
+    free: int | None = None
+    internal_low: bool = False
+
+
+def destination_space(target: Library | None) -> DestinationSpace:
+    try:
+        free = shutil.disk_usage(target.root).free if target else _free_space(internal_library_root())
+    except OSError:
+        free = None
+    if target is not None and not target.unix_fs:
+        try:
+            return DestinationSpace(free, _free_space(internal_library_root()) < MIN_FREE_INTERNAL_BYTES)
+        except OSError:
+            pass
+    return DestinationSpace(free)
+
+
+def default_receive_library() -> Library | None:
+    return next((lib for lib in discover_libraries() if lib.available), None)
 
 
 def check_target_space(target_lib: Library, needed_bytes: int) -> None:
@@ -1095,7 +1118,17 @@ class GameReceiveController:
                 "total_bytes": sz,
                 "file_count": cnt,
             })
-        payload = json.dumps({"games": items}).encode("utf-8")
+        catalog: dict[str, Any] = {"games": items}
+        # Only the paired peer gets the free byte count, never paths or volume names.
+        try:
+            space = destination_space(default_receive_library())
+            if space.free is not None:
+                catalog["free_bytes"] = space.free
+            if space.internal_low:
+                catalog["internal_low"] = True
+        except OSError:
+            pass
+        payload = json.dumps(catalog).encode("utf-8")
         req._send(200, payload, "application/json", keep_alive=True)
 
     def _handle_pull_manifest(self, req: Any) -> None:
@@ -1719,6 +1752,17 @@ def fetch_remote_catalog(
     address_override: str = "",
 ) -> tuple[list[RemoteGameInfo], bool]:
     """Fetch managed games catalog from a paired peer. Returns (games, supports_saves)."""
+    games, saves, _ = fetch_remote_plan(peer_id, trusted_path=trusted_path, address_override=address_override)
+    return games, saves
+
+
+def fetch_remote_plan(
+    peer_id: str,
+    *,
+    trusted_path: Path | None = None,
+    address_override: str = "",
+) -> tuple[list[RemoteGameInfo], bool, DestinationSpace]:
+    """Include the default receiver's space when provided by the peer."""
     trusted = lan_sync.list_trusted_peers(trusted_path).get(peer_id)
     if trusted is None:
         raise GameTransferError(tr("lan_sync.err.revoked"))
@@ -1767,7 +1811,10 @@ def fetch_remote_catalog(
             ):
                 games.append(RemoteGameInfo(uid=uid, name=name, steam_appid=appid, total_bytes=sz, file_count=cnt))
         games.sort(key=lambda g: g.name.casefold())
-        return games, supports_saves
+        free = data.get("free_bytes")
+        if type(free) is not int or not 0 <= free < 2**64:
+            free = None
+        return games, supports_saves, DestinationSpace(free, data.get("internal_low") is True)
     finally:
         client.close()
 

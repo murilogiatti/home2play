@@ -1,6 +1,6 @@
 # Settings, components and cleanup
 
-**Settings** is a single scrolling page with no tabs or sections to open. From top to bottom it has **Appearance and language**, **Updates** and **Components**, **Free up space**, **Backup and diagnostics**, and **Remove home2play data**.
+**Settings** contains appearance and language, updates, components, backup and diagnostics. **Cleanup** shows files, saves and uninstall options on one page.
 
 ![home2play Settings tab](screenshots/settings.png)
 
@@ -25,13 +25,13 @@ The **Components** card shows what is installed. Hover over a component name for
 
 | Component | What it does |
 |---|---|
-| **Compatibility layer (Proton)** | Runs Windows games in Standalone mode (`UMU-Proton`). home2play verifies the download with SHA-512. This row also lists Steam's Proton builds. **Remove…** lists Proton builds in your user `compatibilitytools.d` folder and shows which games use them now or keep them for rollback. |
+| **Compatibility layer (Proton)** | Runs Windows games in Standalone mode (`UMU-Proton`). home2play verifies the download with SHA-512. This row also lists Steam's Proton builds. **Cleanup → Uninstall → Review components…** lists Proton builds in your user `compatibilitytools.d` folder and shows which games use them now or keep them for rollback. |
 | **Game launcher runtime** | Starts Standalone games in Valve's runtime container (`umu-run` and Steam Runtime). home2play uses a system `umu-run` if it finds one on your `PATH`. If UMU-Proton or Steam Runtime verification fails, home2play shows an error instead of falling back to system Wine. |
 | **Performance overlay** | Shows FPS and hardware usage for Standalone games (`MangoHud`). |
 | **Graphics upscaler** | Shows whether the shared `OptiScaler` package is installed. home2play downloads it when you first install OptiScaler on a game. Use [Configure a game and its Wine prefix](CONFIGURE_GAME.md#optiscaler-dlss-fsr-xess) for per-game options. |
 | **Extractor tools** | Shows whether optional helpers are available. `7z` or `7zz` unpacks OptiScaler and `innoextract` unpacks GOG offline installers. |
 
-Use **Download** to install missing Standalone components and the **Updates** card to update installed ones. Use **Remove…** on a component row to review the packages available for removal. Removing runtimes shows progress and can be canceled. Canceling stops before the next runtime (the one being removed may still finish) and the dialog stays open with what was removed and what remains. Closing home2play while a write operation is running asks first. On SteamOS, home2play uses Steam mode and disables the download controls for UMU-Proton, `umu-run` and MangoHud.
+Use **Download** to install missing Standalone components and the **Updates** card to update installed ones. Use **Cleanup → Uninstall → Review components…** to review the packages available for removal. Removing runtimes shows progress and can be canceled. Canceling stops before the next runtime (the one being removed may still finish) and the dialog stays open with what was removed and what remains. Closing home2play while a write operation is running asks first. On SteamOS, home2play uses Steam mode and disables the download controls for UMU-Proton, `umu-run` and MangoHud.
 
 ## Appearance, backup and diagnostics
 
@@ -50,7 +50,9 @@ The app also accepts `HOME2PLAY_GAMES_DIR`, `HOME2PLAY_LIBRARY_DIR`, `HOME2PLAY_
 
 ## Free up space
 
-![The Free up space section after a scan](screenshots/settings_cleanup.png)
+Open **Cleanup**. The bar shows used disk space. In the Sync plan, each bar shows the selected games as a share of the free space on the destination.
+
+Look under **Saves** on this page for duplicate Ludusavi imports, verified restored backups and old sync revisions. Imported copies require manual selection. The newest identical import stays. Old sync revisions have their own review and confirmation.
 
 1. Click **Check now** to find candidates across the groups below. The headline size updates with how much space can be freed safely. The scan does not copy or delete saves; use the explicit backup action if a prefix needs review.
 2. Use **All** or a group filter to narrow the review list. The largest items are shown first. Click a column header to change the sort.
@@ -59,16 +61,19 @@ The app also accepts `HOME2PLAY_GAMES_DIR`, `HOME2PLAY_LIBRARY_DIR`, `HOME2PLAY_
 
 | Filter | What it finds |
 |---|---|
-| Games | Empty game folders, orphaned Steam `compatdata` and `shadercache`, leftover desktop entries, caches and logs of removed games, verified imported save backups and duplicate save snapshots. Unregistered game folders or prefixes can also appear for inspection. |
+| Games | Empty game folders, orphaned Steam `compatdata` and `shadercache`, leftover desktop entries, caches and logs of removed games. Unregistered game folders or prefixes can also appear for inspection. |
 | Runtimes | Old Proton or runtime builds, plus leftover download and extraction folders. Builds in use or kept for rollback are protected. |
-| Other launchers' leftovers | Unused prefixes from other launchers. If a launcher scan fails, home2play leaves this group empty. |
-| Game caches and logs | Temporary files, verified regenerable Mesa/DXVK caches, Steam logs, app caches and trash. Old per-game log rotations over seven days may appear; the current log and most recent rotation are kept. |
+| Launchers | Unused prefixes from other launchers. If a launcher scan fails, home2play leaves this group empty. |
+| Caches & logs | Temporary files, Steam logs, app caches and trash. Old per-game log rotations over seven days may appear; the current log and most recent rotation are kept. |
+| Shaders | Mesa, DXVK and DirectX shader caches for installed games. Select them individually here. They are excluded from **All**, **Select All in Filter** and **Clean now**. Rebuilding shaders can cause temporary stuttering and use disk space again. |
 
-Inspection-only rows cannot be selected for deletion. Regenerable GPU caches are opt-in under Delete Selected, and the next launch may rebuild them. **Clean now** skips prefixes with unverified saves. If you explicitly select one of those prefixes and click **Delete Selected**, you can back up its saves first with **Back up saves (.zip) & delete**, choose **Delete anyway**, or cancel. home2play rechecks candidates under the cleanup and Steam transaction locks before deleting them.
+The **Saves** total includes duplicate imports, restored backups and old sync versions. Each sync source shows its own version count, size and **Review…** button. File selection never includes these saves.
+
+Inspection-only rows cannot be selected for deletion. **Clean now** skips prefixes with unverified saves. If you explicitly select one of those prefixes and click **Delete Selected**, you can back up its saves first with **Back up saves (.zip) & delete**, choose **Delete anyway**, or cancel. home2play rechecks candidates under the cleanup and Steam transaction locks before deleting them.
 
 After you confirm, home2play moves each eligible item to a hidden discard folder on the same filesystem, then deletes it. On the next launch, it finishes deleting items already in discard. Items that cannot be moved are deleted directly after the same safety checks and marked accordingly in the receipt. If a disk is unavailable, reconnect it and reopen home2play to retry recovery.
 
-Click **History** in the **Free up space** card to see the latest 100 installation, cleanup and uninstall receipts, newest first. Each receipt lists when the operation finished, the paths affected and their sizes. The history is stored locally in `$XDG_DATA_HOME/home2play/receipts.json` (by default `~/.local/share/home2play/receipts.json`).
+Click **History** in **Cleanup** to see the latest 100 installation, cleanup and uninstall receipts, newest first. Each receipt lists when the operation finished, the paths affected and their sizes. The history is stored locally in `$XDG_DATA_HOME/home2play/receipts.json` (by default `~/.local/share/home2play/receipts.json`).
 
 ## Game streaming
 
@@ -80,7 +85,7 @@ Set up Standalone games in Sunshine's web interface and connect from Moonlight. 
 
 ## Remove home2play from this PC
 
-At the bottom of **Settings**, under **Remove home2play data**, click **Remove home2play from this PC…** and choose what to remove. The options include managed runtimes, caches, logs, settings and Flatpak Steam overrides. For recorded system changes that need root to undo, such as the `/etc/apparmor.d/bwrap` profile, the dialog shows the undo commands from `system-changes.json`.
+Under **Uninstall** on the **Cleanup** page, click **Remove home2play from this PC…** and choose what to remove. The options include managed runtimes, caches, logs, settings and Flatpak Steam overrides. For recorded system changes that need root to undo, such as the `/etc/apparmor.d/bwrap` profile, the dialog shows the undo commands from `system-changes.json`.
 
 For NTSync activation through home2play, the undo command removes the boot configuration and the udev rule. The module stays loaded until you reboot.
 

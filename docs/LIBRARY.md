@@ -57,7 +57,7 @@ The primary actions for the selected game are in the game panel on the right: **
 | More ▾ → Move to another disk… | Moves the game to another home2play library on a microSD card or USB disk. The prefix and cache move too if the target filesystem supports Linux permissions. home2play takes a save snapshot first, uses `syncfs` so the data is really written, and keeps a recovery journal in case of a crash. The move shows progress and can be canceled; canceling before completion leaves the source intact, and after the point of no return it finishes and reports completion. Closing home2play while a write operation is running asks first. |
 | More ▾ → Uninstall (button: **Remove game**) | For games home2play manages, it reads the `.deckinstall.json` manifest and lists everything it will remove: game files, prefix, an optional save backup before removal, Steam link, icons created by home2play, OptiScaler, cache and logs. Each item shows how much space it frees. A prefix shared with another game is never deleted. For plain Steam shortcuts, it removes the shortcut. The dialog shows live **Will be removed** and **Will be kept** lists as you tick options. **Cancel** is the default button, so `Enter` and `Esc` never delete anything. |
 
-After an uninstall, home2play may offer to review related leftovers. That takes you to **Settings → Free up space**, where **Open folder** and **Back up saves (.zip)** let you check an item and keep its saves before removing it.
+After an uninstall, home2play may offer to review related leftovers. That takes you to **Cleanup**, where **Open folder** and **Back up saves (.zip)** let you check an item and keep its saves before removing it.
 
 External games get two extra items in **More ▾**:
 

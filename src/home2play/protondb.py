@@ -15,6 +15,7 @@ import requests
 from . import __version__
 from .app_paths import cache_dir
 from .fsutil import atomic_write_text, file_lock
+from .i18n import tr
 
 PROTONDB_SUMMARY_URL = "https://www.protondb.com/api/v1/reports/summaries/{appid}.json"
 CACHE_TTL_SECONDS = 7 * 24 * 3600
@@ -307,4 +308,20 @@ def tier_badge_kind(tier: str) -> str:
 
 def tier_label(tier: str) -> str:
     t = tier.strip().lower()
-    return t.capitalize() if t in _VALID_TIERS else ""
+    match t:
+        case "native":
+            return tr("protondb.native")
+        case "platinum":
+            return tr("protondb.platinum")
+        case "gold":
+            return tr("protondb.gold")
+        case "silver":
+            return tr("protondb.silver")
+        case "bronze":
+            return tr("protondb.bronze")
+        case "borked":
+            return tr("protondb.borked")
+        case "pending":
+            return tr("protondb.pending")
+        case _:
+            return ""

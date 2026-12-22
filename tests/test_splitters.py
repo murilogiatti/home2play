@@ -25,7 +25,7 @@ def _window(tmp_path: Path, monkeypatch) -> ui.MainWindow:  # type: ignore[no-un
 def test_side_columns_keep_the_width_the_user_chose(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     win = _window(tmp_path, monkeypatch)
     try:
-        for split, key in ((win.library_splitter, "library/detail_width"), (win.saves_splitter, "saves/side_width")):
+        for split, key in ((win.library_splitter, "library/detail_width"),):
             split.set_side_width(10_000)  # clamped to the maximum
             assert split.side_width() == split._max
             split.set_side_width(split._min + 20)

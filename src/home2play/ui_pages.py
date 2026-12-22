@@ -23,8 +23,8 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -66,6 +66,7 @@ from .ui_cards import (
 from .ui_dialogs import (
     bulk_proton_dialog,
 )
+from .ui_storage import StorageLabel
 
 if TYPE_CHECKING:
     from .ui import MainWindow
@@ -287,6 +288,8 @@ def build_extract_page(win: MainWindow) -> QWidget:
 
     work_lay.addStretch(0)  # the installer step stays at the top; the folder step fills the page
     win.install_stack.addWidget(work)
+    win.install_space = StorageLabel(win.add_library_combo)
+    layout.addWidget(win.install_space)
     layout.addWidget(win.install_stack, 1)
     return page
 
@@ -345,15 +348,7 @@ def build_add_page(win: MainWindow) -> QWidget:
     games_loading.setFlags(Qt.ItemFlag.ItemIsEnabled)
     win.games_list.setItem(0, 0, games_loading)
     win.games_list.setSortingEnabled(True)
-    win.games_list.horizontalHeader().setSectionResizeMode(
-        0, QHeaderView.ResizeMode.ResizeToContents
-    )
-    win.games_list.horizontalHeader().setSectionResizeMode(
-        1, QHeaderView.ResizeMode.Stretch
-    )
-    win.games_list.horizontalHeader().setSectionResizeMode(
-        2, QHeaderView.ResizeMode.ResizeToContents
-    )
+    ui_kit.install_dynamic_columns(win.games_list, (0.28, 0.50, 0.22), min_widths=(110, 140, 90))
     win.games_list.horizontalHeader().setSectionsClickable(True)
     win.games_list.currentCellChanged.connect(
         lambda row, _column, _previous_row, _previous_column: win._on_game_selected(row)
@@ -737,14 +732,17 @@ _LIBRARY_HIDDEN_COLS = (3, 4, 6)  # Graphics, Engine, Executable: kept searchabl
 
 
 def fit_library_columns(table: QTableWidget, *, columns: tuple[int, ...] | None = None) -> None:
-    """Size visible library list columns to fit headers and cell text without ellipsis truncation."""
+    """Size visible library list columns dynamically to fit the available width."""
+    ctrl = getattr(table, "_dynamic_columns", None)
+    if ctrl is not None:
+        ctrl.refit()
+        return
     cols = columns if columns is not None else tuple(range(table.columnCount()))
     for col in cols:
         if table.isColumnHidden(col) or col == 0:
             continue
         table.resizeColumnToContents(col)
         min_w = _LIBRARY_MIN_WIDTHS[col] if col < len(_LIBRARY_MIN_WIDTHS) else 80
-        # Extra buffer accounts for QSS cell/header padding and the sort indicator arrow.
         table.setColumnWidth(col, max(table.columnWidth(col) + 20, min_w))
 
 
@@ -887,6 +885,8 @@ def build_library_page(win: MainWindow) -> QWidget:
     win.lbl_library_count.setObjectName("MutedText")
     filter_row.addWidget(win.library_search_input, 1)
     filter_row.addWidget(win.lbl_library_count)
+    win.library_space = StorageLabel(compact=True)
+    filter_row.addWidget(win.library_space)
     from .ui_library_grid import set_view
 
     win.btn_view_list = QPushButton(tr("library.view_list"))
@@ -923,13 +923,13 @@ def build_library_page(win: MainWindow) -> QWidget:
     win.shortcuts_list.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     win.shortcuts_list.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     header = win.shortcuts_list.horizontalHeader()
-    header.setMinimumSectionSize(70)
-    header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-    for col in range(1, win.shortcuts_list.columnCount()):
-        header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
     for col in _LIBRARY_HIDDEN_COLS:
         win.shortcuts_list.setColumnHidden(col, True)
-    header.setStretchLastSection(False)
+    ui_kit.install_dynamic_columns(
+        win.shortcuts_list,
+        (0.28, 0.12, 0.16, 0.10, 0.10, 0.09, 0.15, 0.11, 0.11, 0.13),
+        min_widths=(150, 86, 128, 86, 86, 86, 120, 82, 92, 114),
+    )
     header.setSectionsClickable(True)
     fit_library_columns(win.shortcuts_list)
     win.shortcuts_list.setSortingEnabled(True)
@@ -1125,28 +1125,61 @@ def build_library_page(win: MainWindow) -> QWidget:
     win.act_game_art.setToolTip(action_descs_for(win, win.act_game_art))
     more_menu.addAction(win.act_game_art)
     more_menu.addSeparator()
-    for action in (
-        win.act_move_game, win.act_ext_to_steam, win.act_ext_import_saves,
-    ):
+    for action in (win.act_ext_to_steam, win.act_ext_import_saves):
         action.setToolTip(action_descs_for(win, action))
         more_menu.addAction(action)
-    win.menu_open_in = more_menu.addMenu(tr("library.menu_open_in"))
     more_menu.addSeparator()
     more_menu.addAction(win.act_remove_game)  # destructive: last and apart
     win.btn_more_actions.setMenu(more_menu)
+
+    win.btn_open_folder = QToolButton()
+    win.btn_open_folder.setObjectName("More")
+    win.btn_open_folder.setText(tr("library.menu_open_in").rstrip("….") + " ▾")
+    win.btn_open_folder.setAccessibleName(tr("library.menu_open_in"))
+    win.btn_open_folder.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+    win.menu_open_in = QMenu(win.btn_open_folder)
+    win.btn_open_folder.setMenu(win.menu_open_in)
+
+    win.act_send_game = QAction(tr("game_transfer.btn_send_lan"), win)
+    win.act_send_game.setToolTip(tr("game_transfer.btn_send_lan_desc"))
+    win.act_send_game.triggered.connect(win._send_selected_game)
     win.btn_send_game = QPushButton(tr("game_transfer.btn_send_lan"))
     win.btn_send_game.setAccessibleName(tr("game_transfer.btn_send_lan"))
     win.btn_send_game.setAccessibleDescription(tr("game_transfer.btn_send_lan_desc"))
     win.btn_send_game.setToolTip(tr("game_transfer.btn_send_lan_desc"))
     win.btn_send_game.clicked.connect(win._send_selected_game)
-    for compact in (win.btn_configure_game, win.btn_game_saves, win.btn_send_game, win.btn_more_actions):
-        compact.setStyleSheet("padding: 6px 8px;")
-    row_actions = ui_kit.UniformRowLayout(spacing=8)
-    row_actions.addWidget(win.btn_configure_game)
-    row_actions.addWidget(win.btn_game_saves)
-    row_actions.addWidget(win.btn_send_game)
-    row_actions.addWidget(win.btn_more_actions)
-    pv.addLayout(row_actions)
+
+    win.act_move_game.setToolTip(action_descs_for(win, win.act_move_game))
+    win.btn_move_game = QPushButton(tr("library.btn_move_short"))
+    win.btn_move_game.setAccessibleName(tr("library.btn_move_disk"))
+    win.btn_move_game.setAccessibleDescription(tr("library.btn_move_disk_desc"))
+    win.btn_move_game.setToolTip(tr("library.btn_move_disk_desc"))
+    win.btn_move_game.clicked.connect(win.act_move_game.trigger)
+
+    def _sync_move_button() -> None:
+        win.btn_move_game.setEnabled(win.act_move_game.isEnabled())
+
+    win.act_move_game.changed.connect(_sync_move_button)
+    _sync_move_button()
+
+    for compact in (
+        win.btn_configure_game, win.btn_game_saves, win.btn_send_game,
+        win.btn_move_game, win.btn_open_folder, win.btn_more_actions,
+    ):
+        compact.setStyleSheet("padding: 6px 6px;")
+        compact.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+    actions_grid = QGridLayout()
+    actions_grid.setContentsMargins(0, 0, 0, 0)
+    actions_grid.setSpacing(6)
+    actions_grid.addWidget(win.btn_configure_game, 0, 0)
+    actions_grid.addWidget(win.btn_game_saves, 0, 1)
+    actions_grid.addWidget(win.btn_send_game, 0, 2)
+    actions_grid.addWidget(win.btn_move_game, 1, 0)
+    actions_grid.addWidget(win.btn_open_folder, 1, 1)
+    actions_grid.addWidget(win.btn_more_actions, 1, 2)
+    for col in range(3):
+        actions_grid.setColumnStretch(col, 1)
+    pv.addLayout(actions_grid)
     pv.addStretch(1)
     win.library_splitter.add_side(win.game_detail)
 
@@ -1293,13 +1326,6 @@ def build_backup_diagnostics_card(win: MainWindow) -> QWidget:
 
     system, system_layout, _system_top = section_card(
         tr("settings.backup_diag_title"), tr("settings.backup_diag_hint")
-    )
-
-    btn_devices = QPushButton(tr("devices.btn_manage"))
-    btn_devices.setToolTip(tr("devices.btn_manage_tip"))
-    btn_devices.clicked.connect(win._open_devices_dialog)
-    system_layout.addWidget(
-        _settings_action_row(tr("settings.row_devices_title"), tr("settings.row_devices_desc"), btn_devices)
     )
 
     btn_export = QPushButton(tr("transfer.export_btn"))

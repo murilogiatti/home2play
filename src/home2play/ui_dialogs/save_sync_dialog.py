@@ -28,7 +28,6 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
-    QSizePolicy,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -516,14 +515,17 @@ def build_saves_page(win: MainWindow) -> QWidget:
     page, layout = page_layout(tr("saves.page_title"), tr("saves.page_subtitle"))
 
     win.saves_banner = Banner("", "", "ok")
+    win.btn_saves_backup_missing = QPushButton(tr("saves.btn_backup_missing"))
+    win.btn_saves_backup_missing.setObjectName("primaryBtn")
+    win.btn_saves_backup_missing.clicked.connect(lambda: _snapshot_missing(win))
+    win.btn_saves_backup_missing.setVisible(False)
+    win.saves_banner.action_row.addWidget(win.btn_saves_backup_missing)
     win.saves_banner.setVisible(False)
     layout.addWidget(win.saves_banner)
     win.lbl_saves_banner_empty = kit_label(tr("saves.banner_empty"), "Sub", wrap=True)
     layout.addWidget(win.lbl_saves_banner_empty)
 
-    win.saves_splitter = SideSplitter(win.settings, "saves/side_width", 320, 280, 520)
-
-    # 1. Copies of each game: the everyday part.
+    # 1. Copies of each game: local backup & restore only (sync with other devices lives in Sync).
     card, card_layout, top = section_card(tr("saves.card_games"))
     win.btn_saves_details = link_button(tr("saves.show_details"))
     win.btn_saves_details.setCheckable(True)
@@ -559,16 +561,23 @@ def build_saves_page(win: MainWindow) -> QWidget:
     table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
     table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-    table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-    for col in (1, 2, 3, 4, 5, 6):
-        table.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
     for col in (1, 2, 4, 5):
         table.setColumnHidden(col, True)
+    from ..ui_kit import install_dynamic_columns
+
+    saves_cols = install_dynamic_columns(
+        table,
+        (0.38, 0.14, 0.10, 0.18, 0.07, 0.09, 0.14),
+        min_widths=(130, 80, 64, 110, 56, 68, 86),
+    )
     now_header = table.horizontalHeaderItem(2)
     if now_header is not None:
         now_header.setToolTip(tr("saves.column_now_tip"))
     table.setSortingEnabled(True)
     table.setMinimumHeight(330)
+    header_h = max(32, table.horizontalHeader().sizeHint().height())
+    row_h = max(30, table.verticalHeader().defaultSectionSize())
+    table.setMaximumHeight(header_h + 12 * row_h + 2 * table.frameWidth() + 4)
     table.currentCellChanged.connect(lambda *_a: update_saves_action_states(win))
     win.saves_list = table
     card_layout.addWidget(table, 1)
@@ -576,6 +585,7 @@ def build_saves_page(win: MainWindow) -> QWidget:
     def _toggle_details(on: bool) -> None:
         for col in (1, 2, 4, 5):
             table.setColumnHidden(col, not on)
+        saves_cols.refit()
         win.btn_saves_details.setText(tr("saves.hide_details") if on else tr("saves.show_details"))
 
     win.btn_saves_details.toggled.connect(_toggle_details)
@@ -599,11 +609,19 @@ def build_saves_page(win: MainWindow) -> QWidget:
     win.btn_save_export.clicked.connect(lambda: _ludusavi_pick(win, export=True))
     win.btn_save_export.hide()
 
+    win.btn_save_import = QPushButton(tr("saves.btn_import"), page)
+    win.btn_save_import.setToolTip(tr("saves.import_hint"))
+    win.btn_save_import.clicked.connect(lambda: _ludusavi_pick(win, export=False))
+    win.btn_save_import.hide()
+
     win.btn_games_more = QToolButton()
     win.btn_games_more.setObjectName("More")
-    win.btn_games_more.setText(tr("saves.btn_more"))
+    win.btn_games_more.setText(tr("saves.btn_ludusavi"))
     win.btn_games_more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
     games_menu = QMenu(win.btn_games_more)
+    win.act_save_import = games_menu.addAction(tr("saves.btn_import"))
+    win.act_save_import.setToolTip(tr("saves.import_hint"))
+    win.act_save_import.triggered.connect(lambda: _ludusavi_pick(win, export=False))
     win.act_save_export = games_menu.addAction(tr("saves.btn_export"))
     win.act_save_export.setToolTip(tr("saves.export_hint"))
     win.act_save_export.triggered.connect(lambda: _ludusavi_pick(win, export=True))
@@ -615,53 +633,10 @@ def build_saves_page(win: MainWindow) -> QWidget:
         win.btn_save_open_folder,
         win.btn_games_more,
     ):
-        b.setStyleSheet("padding: 8px 8px;")  # four across when the card is wide enough
+        b.setStyleSheet("padding: 8px 10px;")
         row_actions.addWidget(b)
     card_layout.addLayout(row_actions)
-    win.saves_splitter.add_main(card)
-
-    # 2. Other devices: pair on LAN or sync with a folder; network backups and Ludusavi import in More.
-    devices_card, devices_layout, _devices_top = section_card(tr("saves.card_devices"))
-
-    from .lan_sync_dialog import open_lan_sync_dialog
-
-    win.btn_save_lan_sync = QPushButton(tr("saves.btn_pair_device"))
-    win.btn_save_lan_sync.clicked.connect(lambda: open_lan_sync_dialog(win))
-    devices_layout.addWidget(win.btn_save_lan_sync)
-    devices_layout.addWidget(kit_label(tr("saves.pair_device_hint"), "MutedText", wrap=True))
-
-    win.btn_save_sync = QPushButton(tr("saves.btn_sync"))
-    win.btn_save_sync.clicked.connect(win._open_save_sync_dialog)
-    devices_layout.addWidget(win.btn_save_sync)
-    devices_layout.addWidget(kit_label(tr("saves.sync_folder_hint"), "MutedText", wrap=True))
-
-    win.btn_save_import = QPushButton(tr("saves.btn_import"), page)
-    win.btn_save_import.clicked.connect(lambda: _ludusavi_pick(win, export=False))
-    win.btn_save_import.hide()
-
-    win.btn_devices_more = QToolButton()
-    win.btn_devices_more.setObjectName("More")
-    win.btn_devices_more.setText(tr("saves.btn_more"))
-    win.btn_devices_more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-    devices_menu = QMenu(win.btn_devices_more)
-    act_network_backups = devices_menu.addAction(tr("saves.btn_network_backups"))
-    act_network_backups.setToolTip(tr("saves.network_backups_hint"))
-    act_network_backups.triggered.connect(
-        lambda: open_save_sync_dialog(win, folder_override=saves_dir() / "lan_sync_replica")
-    )
-    win.act_save_import = devices_menu.addAction(tr("saves.btn_import"))
-    win.act_save_import.setToolTip(tr("saves.import_hint"))
-    win.act_save_import.triggered.connect(lambda: _ludusavi_pick(win, export=False))
-    win.btn_devices_more.setMenu(devices_menu)
-
-    devices_layout.addStretch(1)
-    # As wide as the buttons above it.
-    win.btn_devices_more.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-    devices_layout.addWidget(win.btn_devices_more)
-    win.saves_splitter.add_side(devices_card)
-    layout.addWidget(win.saves_splitter, 1)
-
-    page.installEventFilter(_SavesResponsiveFilter(page, win.saves_splitter))
+    layout.addWidget(card, 1)
 
     # 3. Automatic copies (collapsed by default below the table).
     auto_collapsible = Collapsible(tr("saves.section_auto"))
@@ -757,12 +732,12 @@ def update_saves_action_states(win: MainWindow) -> None:
     if hasattr(win, "act_save_export"):
         win.act_save_export.setEnabled(idle and has_target)
     if hasattr(win, "btn_games_more"):
-        win.btn_games_more.setEnabled(idle and has_target)
+        win.btn_games_more.setEnabled(idle)
     win.btn_save_import.setEnabled(idle)  # every game of a backup folder, installed or not
     if hasattr(win, "act_save_import"):
         win.act_save_import.setEnabled(idle)
-    if hasattr(win, "btn_devices_more"):
-        win.btn_devices_more.setEnabled(idle)
+    if hasattr(win, "btn_saves_backup_missing"):
+        win.btn_saves_backup_missing.setEnabled(idle)
 
 
 def refresh_saves_page(win: MainWindow, after_play: bool = True, scan_sources: bool = True) -> None:
@@ -819,6 +794,8 @@ def refresh_saves_page(win: MainWindow, after_play: bool = True, scan_sources: b
                 table.setCurrentCell(r, 0)
     table.setSortingEnabled(True)
     _apply_orphan_filter(win)
+    if (cols := getattr(table, "_dynamic_columns", None)) is not None:
+        cols.refit()
     win.lbl_saves_empty.setVisible(not rows)
     if hasattr(win, "saves_banner") and hasattr(win, "lbl_saves_banner_empty"):
         kind, title, text = compute_saves_banner_state(rows, sizes)
@@ -829,6 +806,8 @@ def refresh_saves_page(win: MainWindow, after_play: bool = True, scan_sources: b
         else:
             win.lbl_saves_banner_empty.setVisible(False)
             win.saves_banner.set_state(title, text, kind)
+            if hasattr(win, "btn_saves_backup_missing"):
+                win.btn_saves_backup_missing.setVisible(kind == "warn")
             win.saves_banner.setVisible(True)
     update_saves_action_states(win)
     if after_play and _setting_bool(win.settings, AFTER_PLAY_KEY, True):
@@ -1065,6 +1044,46 @@ def _info(win: MainWindow, msg: str) -> None:
     PlainMessageBox.information(_dialog_parent(win), __app_name__, msg)
 
 
+def _snapshot_missing(win: MainWindow) -> None:
+    """Create a local copy for every installed game that currently has saves without a backup."""
+    if win._steam_busy or not hasattr(win, "saves_list"):
+        return
+    sizes: dict[str, int] = getattr(win, "_save_sizes", {})
+    missing: list[SaveTarget] = []
+    table = win.saves_list
+    for r in range(table.rowCount()):
+        item = table.item(r, 0)
+        row = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        if not isinstance(row, SaveRow) or row.target is None or row.snapshots > 0:
+            continue
+        now = sizes.get(_target_size_key(row.target), sizes.get(row.slug))
+        if now is not None and now > 0:
+            missing.append(row.target)
+    if not missing:
+        return
+    keep = snapshot_keep(win.settings)
+
+    def _job() -> object:
+        created = 0
+        for t in missing:
+            res = auto_snapshot(
+                t.prefix_dir, t.name, "manual", keep=keep, game_dir=t.game_dir,
+                steam_appid=t.steam_appid, extra_dirs=t.extra_dirs, manual=True,
+            )
+            if isinstance(res, Path):
+                created += 1
+        return created
+
+    def _ok(res: object) -> None:
+        count = int(res) if isinstance(res, int) else 0
+        if count > 0:
+            win.notify(tr("saves.backup_missing_done", count=count), "success")
+        else:
+            _info(win, tr("saves.no_saves", name=missing[0].name))
+
+    _run(win, tr("saves.backup_missing_running", count=len(missing)), _job, _ok)
+
+
 def _snapshot_now(win: MainWindow) -> None:
     row = _selected_row(win)
     if row is None or row.target is None or win._steam_busy:
@@ -1283,26 +1302,16 @@ def _import_to_snapshots(win: MainWindow, root: Path) -> None:
             if picked != labels[0]:
                 games = [games[labels.index(picked) - 1]]
 
-        removed = [0]
-
         def _job() -> object:
             done: list[tuple[str, int, int, bool]] = []
             for name, folder in games:
                 _snap, stored, skipped, already = lds.import_ludusavi_to_snapshot(folder, name)
                 done.append((name, stored, skipped, already))
-            # Older imports with exactly the same content as a newer one are dropped (the newest stays).
-            for dupe in lds.find_import_duplicates():
-                try:
-                    removed[0] += lds.remove_import_duplicate(dupe)
-                except OSError as exc:
-                    logging.getLogger(__name__).warning("Could not remove %s: %s", dupe, exc)
             return done
 
         def _ok(import_res: object) -> None:
             win.chk_saves_orphans.setChecked(True)  # show what was just imported, installed or not
             show_import_result(win, import_res if isinstance(import_res, list) else [])
-            if removed[0]:
-                win.status_label.setText(tr("saves.dedup_done", count=removed[0]))
 
         _run(win, tr("saves.import_running", name=root.name), _job, _ok)
 
@@ -2297,12 +2306,29 @@ def open_save_sync_dialog(
             )
             if ans != QMessageBox.StandardButton.Yes:
                 return
-            worker2 = SteamOpWorker(lambda: sum(repo.apply_cleanup(pl) for pl in plans))
+            from ..ui_maintenance import _show_old_save_notices, save_review_roots
+            from ..ui_workers_maint import find_old_save_notices
+
+            roots = save_review_roots(win) if win._maint_scanned else ()
+
+            def _apply() -> object:
+                released = sum(repo.apply_cleanup(pl) for pl in plans)
+                notices = find_old_save_notices(roots, cancelled=lambda: False) if roots else None
+                return released, notices
+
+            def _finished(result: object) -> None:
+                if win._closing_pending or not isinstance(result, tuple):
+                    return
+                released, notices = result
+                if notices is not None:
+                    _show_old_save_notices(win, notices)
+                win.cleanup_space.refresh()
+                if dlg_alive["open"]:
+                    lbl_status.setText(tr("save_sync.cleanup_done", freed=format_size_bytes(released)))
+
+            worker2 = SteamOpWorker(_apply)
             win._track_worker(worker2)
-            worker2.finished_ok.connect(
-                lambda n: lbl_status.setText(tr("save_sync.cleanup_done", freed=format_size_bytes(int(n))))
-                if dlg_alive["open"] else None
-            )
+            worker2.finished_ok.connect(_finished)
             worker2.failed.connect(lambda err: lbl_status.setText(tr("worker.failed", err=err)))
             worker2.start()
 

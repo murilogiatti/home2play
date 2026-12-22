@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import shutil
 import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -26,10 +25,12 @@ from .. import library_extras
 from ..app_paths import saves_dir
 from ..i18n import tr
 from ..lan_game_transfer import (
+    DestinationSpace,
     GameTransferCancelled,
     GameTransferProgress,
     RemoteGameInfo,
-    fetch_remote_catalog,
+    destination_space,
+    fetch_remote_plan,
     plan_sync_all_games,
     pull_game_from_peer,
     quick_game_size,
@@ -43,9 +44,10 @@ from ..save_sync import SyncGameTarget
 from ..standalone import StandaloneGame, list_standalone_games
 from ..steam_paths import is_gamescope_session, is_steam_running
 from ..ui_cards import _dialog_parent, ask_yes_no, clamp_dialog_size, note_label, section_card
+from ..ui_storage import CapacityMeter, library_space
 from ..ui_workers import SteamOpWorker
 from ..vdf_queue import QueuedVdfEdit
-from .game_transfer_dialog import _apply_received_extras, _fmt_bytes, _fmt_speed_eta
+from .game_transfer_dialog import _apply_received_extras, _fmt_bytes, _fmt_speed_eta, _space_summary
 
 if TYPE_CHECKING:
     from ..ui import MainWindow
@@ -100,6 +102,13 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
 
     lbl_summary = note_label(tr("sync_all.comparing", device=peer_name))
     i_lay.addWidget(lbl_summary)
+    sending, receiving = CapacityMeter(), CapacityMeter()
+    for meter in (sending, receiving):
+        meter.hide()
+        meter.setToolTip(tr("storage.plan_tip"))
+        i_lay.addWidget(meter)
+    remote_space = DestinationSpace()
+    send_sizes: dict[str, int | None] = {}
 
     # Destination options (only shown when there are remote games available to pull)
     dest_box = QWidget()
@@ -158,19 +167,16 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
         if not libs:
             libs = [ensure_library(internal_library_root(), internal=True)]
         for lib in libs:
-            try:
-                free = shutil.disk_usage(lib.root).free
-            except OSError:
-                free = 0
             libraries_list.append(lib)
-            cmb_lib.addItem(f"{lib.label} ({_fmt_bytes(free)} livres)", lib.id)
+            cmb_lib.addItem(library_space(lib), lib.id)
 
     def _set_all_checked(checked: bool) -> None:
         val = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
-        for i in range(items_list.count()):
-            item = items_list.item(i)
-            if item.flags() & Qt.ItemFlag.ItemIsUserCheckable:
-                item.setCheckState(val)
+        with QSignalBlocker(items_list):
+            for i in range(items_list.count()):
+                item = items_list.item(i)
+                if item.flags() & Qt.ItemFlag.ItemIsUserCheckable:
+                    item.setCheckState(val)
         _update_run_btn()
 
     def _checked_items() -> tuple[bool, list[StandaloneGame], list[RemoteGameInfo]]:
@@ -199,6 +205,15 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
         do_saves, to_send, to_pull = _checked_items()
         btn_run.setEnabled(do_saves or bool(to_send) or bool(to_pull))
         dest_box.setVisible(bool(to_pull))
+        sending.setVisible(bool(to_send))
+        receiving.setVisible(bool(to_pull) and cmb_lib.currentIndex() >= 0)
+        if to_send:
+            _space_summary(peer_name, remote_space, [send_sizes[g.uid] for g in to_send], sending)
+        if to_pull and cmb_lib.currentIndex() >= 0:
+            lib = libraries_list[cmb_lib.currentIndex()]
+            _space_summary(tr("storage.local"), destination_space(lib), [g.total_bytes for g in to_pull], receiving)
+
+    cmb_lib.currentIndexChanged.connect(_update_run_btn)
 
     btn_select_all.clicked.connect(lambda: _set_all_checked(True))
     btn_select_none.clicked.connect(lambda: _set_all_checked(False))
@@ -219,21 +234,25 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
     bridge.progress.connect(_on_progress, Qt.ConnectionType.QueuedConnection)
 
     def _load_plan() -> None:
+        state["loaded"] = False
+        sending.hide()
+        receiving.hide()
+        btn_run.setEnabled(False)
         prog_bar.setRange(0, 0)
         prog_bar.show()
 
-        def _fetch() -> tuple[list[tuple[StandaloneGame, int]], list[RemoteGameInfo], bool]:
+        def _fetch() -> tuple[list[tuple[StandaloneGame, int | None]], list[RemoteGameInfo], bool, DestinationSpace]:
             local_games = list_standalone_games()
-            remote_games, supports_saves = fetch_remote_catalog(peer_id)
+            remote_games, supports_saves, space = fetch_remote_plan(peer_id)
             to_send, to_pull = plan_sync_all_games(local_games, remote_games)
-            sized_send: list[tuple[StandaloneGame, int]] = []
+            sized_send: list[tuple[StandaloneGame, int | None]] = []
             for g in to_send:
                 try:
                     _, sz = quick_game_size(g)
                 except Exception:
-                    sz = 0
+                    sz = None
                 sized_send.append((g, sz))
-            return sized_send, to_pull, supports_saves
+            return sized_send, to_pull, supports_saves, space
 
         w = SteamOpWorker(_fetch)
         win._track_worker(w)
@@ -241,7 +260,9 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
         def _ok(res: object) -> None:
             if not state["open"] or not isinstance(res, tuple):
                 return
-            sized_send, to_pull, supports_saves = res
+            nonlocal remote_space
+            sized_send, to_pull, supports_saves, remote_space = res
+            send_sizes.clear()
             prog_bar.hide()
             items_list.clear()
             send_map.clear()
@@ -254,7 +275,9 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
                 items_list.addItem(it)
             for game, sz in sized_send:
                 send_map[game.uid] = game
-                it = QListWidgetItem(tr("sync_all.item_send", name=game.name, size=_fmt_bytes(sz), device=peer_name))
+                send_sizes[game.uid] = sz
+                size = _fmt_bytes(sz) if sz is not None else tr("storage.unknown_size")
+                it = QListWidgetItem(tr("sync_all.item_send", name=game.name, size=size, device=peer_name))
                 it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 it.setCheckState(Qt.CheckState.Checked)
                 it.setData(Qt.ItemDataRole.UserRole, ("send", game.uid))
@@ -377,6 +400,9 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
 
         cancel_ev.clear()
         state["running"] = True
+        dest_box.setEnabled(False)
+        sending.hide()
+        receiving.hide()
         btn_run.setEnabled(False)
         btn_select_all.setEnabled(False)
         btn_select_none.setEnabled(False)
@@ -489,6 +515,7 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
 
         def _done(res: object) -> None:
             state["running"] = False
+            dest_box.setEnabled(True)
             btn_close.setText(tr("configure.btn_close"))
             items_list.setEnabled(True)
             btn_select_all.setEnabled(True)
@@ -519,6 +546,7 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
 
         def _fail(err: str) -> None:
             state["running"] = False
+            dest_box.setEnabled(True)
             btn_close.setText(tr("configure.btn_close"))
             items_list.setEnabled(True)
             btn_select_all.setEnabled(True)

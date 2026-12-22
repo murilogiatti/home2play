@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLayout,
     QPushButton,
@@ -512,3 +513,71 @@ class SideSplitter(QSplitter):
             if width > 0:
                 self._width = max(self._min, min(self._max, width))
                 self._settings.setValue(self._key, self._width)
+
+
+class DynamicColumns(QObject):
+    """Distribute every visible column of a QTableWidget proportionally to its viewport width."""
+
+    def __init__(
+        self,
+        table: QTableWidget,
+        weights: tuple[float, ...],
+        *,
+        min_widths: tuple[int, ...] = (),
+    ) -> None:
+        super().__init__(table)
+        self._table = table
+        self._weights = weights
+        self._min_widths = min_widths
+        self._adjusting = False
+        header = table.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setMinimumSectionSize(44)
+        for col in range(table.columnCount()):
+            header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
+        table.viewport().installEventFilter(self)
+
+    def refit(self) -> None:
+        if self._adjusting:
+            return
+        table = self._table
+        avail = table.viewport().width()
+        if avail <= 0:
+            return
+        visible = [c for c in range(table.columnCount()) if not table.isColumnHidden(c)]
+        if not visible:
+            return
+        self._adjusting = True
+        try:
+            total_w = sum(self._weights[c] if c < len(self._weights) else 1.0 for c in visible)
+            if total_w <= 0:
+                return
+            widths: dict[int, int] = {}
+            for c in visible:
+                w = self._weights[c] if c < len(self._weights) else 1.0
+                floor = self._min_widths[c] if c < len(self._min_widths) else 52
+                widths[c] = max(floor, int(avail * (w / total_w)))
+            used = sum(widths.values())
+            if used < avail:
+                widths[visible[0]] += avail - used
+            for c in visible:
+                table.setColumnWidth(c, widths[c])
+        finally:
+            self._adjusting = False
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Resize:
+            self.refit()
+        return False
+
+
+def install_dynamic_columns(
+    table: QTableWidget,
+    weights: tuple[float, ...],
+    *,
+    min_widths: tuple[int, ...] = (),
+) -> DynamicColumns:
+    """Attach proportional dynamic column sizing to a QTableWidget."""
+    ctrl = DynamicColumns(table, weights, min_widths=min_widths)
+    table._dynamic_columns = ctrl  # type: ignore[attr-defined]
+    return ctrl

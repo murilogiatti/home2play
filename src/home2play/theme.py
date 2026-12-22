@@ -254,6 +254,14 @@ QPushButton#FilterPill {
     border-radius: 14px;
     min-height: 36px;
 }
+QWidget#CleanupPage QPushButton {
+    padding: 4px 10px;
+    min-height: 30px;
+}
+QWidget#CleanupPage QLabel#Big {
+    font-size: 24px;
+    font-weight: 700;
+}
 QPushButton#FilterPill:checked {
     background-color: #1d6fa5;
     border-color: $primary_border;

@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 from . import library_extras
 from .app_paths import saves_dir
 from .i18n import tr
-from .lan_game_transfer import GameReceiveController, GameTransferOffer
+from .lan_game_transfer import GameReceiveController, GameTransferOffer, default_receive_library
 from .lan_service import LanService, LanServiceLease
 from .lan_sync import (
     DEFAULT_PORT,
@@ -42,15 +42,16 @@ from .lan_sync import (
     pair_with_peer,
     parse_address,
 )
-from .library import discover_libraries, ensure_library, internal_library_root
+from .library import ensure_library, internal_library_root
 from .library_art import collect_game_artwork
 from .mode_switch import STEAM
 from .save_sync import get_skip_device_configs, set_skip_device_configs
 from .standalone import StandaloneGame, list_standalone_games
 from .steam_paths import is_gamescope_session, is_steam_running
-from .ui_cards import PlainMessageBox, ask_yes_no, note_label, page_layout, section_card
+from .ui_cards import FlowLayout, PlainMessageBox, ask_yes_no, note_label, page_layout, section_card
 from .ui_dialogs.game_transfer_dialog import _apply_received_extras, _fmt_bytes
 from .ui_dialogs.lan_sync_dialog import _ClientPairPrompt, _DiscoveryList, _PairPrompt
+from .ui_storage import StorageLabel, library_space
 from .ui_workers import SteamOpWorker
 from .vdf_queue import QueuedVdfEdit
 
@@ -94,6 +95,8 @@ class SyncPage(QWidget):
         s_form = QFormLayout()
         s_form.addRow(tr("lan_sync.addr_label"), self._lbl_addrs)
         s_lay.addLayout(s_form)
+        self.storage = StorageLabel()
+        s_lay.addWidget(self.storage)
 
         self._lbl_pair_mode = note_label(tr("lan_sync.pair_mode_open", seconds=int(PAIR_TIMEOUT_SECS)))
         self._lbl_pair_mode.hide()
@@ -178,8 +181,7 @@ class SyncPage(QWidget):
         actions_card, a_lay, _a_top = section_card(tr("sync_page.card_actions"))
         a_lay.addWidget(note_label(tr("sync_page.actions_hint")))
 
-        actions_row = QHBoxLayout()
-        actions_row.setSpacing(8)
+        actions_row = FlowLayout(spacing=8)
         self.btn_sync_all = QPushButton(tr("sync_page.btn_sync_all"))
         self.btn_sync_all.setObjectName("primaryBtn")
         self.btn_sync_all.setAutoDefault(False)
@@ -191,9 +193,12 @@ class SyncPage(QWidget):
         self.btn_receive_game.setAutoDefault(False)
         self.btn_network_backups = QPushButton(tr("saves.btn_network_backups"))
         self.btn_network_backups.setAutoDefault(False)
+        self.btn_sync_folder = QPushButton(tr("saves.btn_sync"))
+        self.btn_sync_folder.setAutoDefault(False)
+        self.btn_sync_folder.clicked.connect(win._open_save_sync_dialog)
         for btn in (
             self.btn_sync_all, self.btn_sync_saves, self.btn_send_game,
-            self.btn_receive_game, self.btn_network_backups,
+            self.btn_receive_game, self.btn_network_backups, self.btn_sync_folder,
         ):
             actions_row.addWidget(btn)
         a_lay.addLayout(actions_row)
@@ -484,8 +489,7 @@ class SyncPage(QWidget):
         if not self._active:
             self._recv_controller.decline_offer(offer.session_id)
             return
-        libs = [lib for lib in discover_libraries() if lib.available]
-        target_lib = libs[0] if libs else ensure_library(internal_library_root(), internal=True)
+        target_lib = default_receive_library() or ensure_library(internal_library_root(), internal=True)
         mode = self._win.mode_env.default_mode
         prompt = tr(
             "game_transfer.offer_summary",
@@ -494,6 +498,7 @@ class SyncPage(QWidget):
             size=_fmt_bytes(offer.total_bytes),
             count=offer.file_count,
         )
+        prompt += "\n\n" + library_space(target_lib)
         if ask_yes_no(self, prompt):
             self._recv_controller.accept_offer(offer.session_id, target_lib, mode=mode)
             self._lbl_status.setText(tr("game_transfer.status_preparing_recv"))

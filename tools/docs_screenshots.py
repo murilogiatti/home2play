@@ -525,7 +525,7 @@ def shoot_extras(app, win, out: Path) -> None:  # type: ignore[no-untyped-def]
         _shoot_dialog(lambda: open_scan_folders_dialog(win), out / "scan_folders.png")
     win._set_scan_decision(folder_key(tools), None)
     _shoot_dialog(win._open_adopt_wizard, out / "adopt_games.png", (1000, 560), _tick_all)
-    win._show_page(ui.PAGE_SETTINGS)
+    win._show_page(ui.PAGE_MAINT)
     win.btn_maint_scan.click()
     ui._wait_for_workers(app, win, 60.0)
     pump(1.0)

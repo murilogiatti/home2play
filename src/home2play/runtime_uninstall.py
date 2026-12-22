@@ -85,29 +85,110 @@ def affected_steam_appids(paths: SteamPaths | None, tool_names: Iterable[str]) -
     ]
 
 
+def _uses_mangohud(launch_options: str) -> bool:
+    """Return True when launch options enable MangoHud (MANGOHUD=1 or mangohud wrapper)."""
+    if not launch_options or not launch_options.strip():
+        return False
+    from .launch_options import _raw_shell_tokens, split_at_command
+
+    try:
+        tokens = _raw_shell_tokens(launch_options)
+    except ValueError:
+        tokens = launch_options.split()
+    pre, _post = split_at_command(tokens)
+    for tok in pre:
+        unquoted = tok.strip().strip('"').strip("'")
+        low = unquoted.lower()
+        if low == "mangohud" or low.endswith("/mangohud"):
+            return True
+        if low.startswith("mangohud="):
+            val = low.split("=", 1)[1].strip()
+            if val not in ("", "0", "false", "no", "off"):
+                return True
+    return False
+
+
+def _steam_shortcuts_safe(paths: SteamPaths | None) -> list[object]:
+    if paths is None:
+        return []
+    try:
+        from .steam_vdf import load_shortcuts
+
+        return list(load_shortcuts(paths.shortcuts_vdf))
+    except Exception:
+        logging.debug("Could not load Steam shortcuts for runtime usage", exc_info=True)
+        return []
+
+
+def _mangohud_users(paths: SteamPaths | None, games: list[StandaloneGame]) -> tuple[str, ...]:
+    names: list[str] = []
+    seen: set[str] = set()
+    for game in games:
+        if _uses_mangohud(game.launch_options) and game.name not in seen:
+            seen.add(game.name)
+            names.append(game.name)
+    for entry in _steam_shortcuts_safe(paths):
+        opts = str(getattr(entry, "launch_options", "") or "")
+        name = str(getattr(entry, "app_name", "") or "").strip()
+        if name and _uses_mangohud(opts) and name not in seen:
+            seen.add(name)
+            names.append(name)
+    return tuple(names)
+
+
+def _optiscaler_users(paths: SteamPaths | None, games: list[StandaloneGame]) -> tuple[str, ...]:
+    from .optiscaler import inspect_optiscaler_state
+
+    names: list[str] = []
+    seen: set[str] = set()
+    for game in games:
+        try:
+            if game.exe_path.exists() and inspect_optiscaler_state(game.exe_path) is not None and game.name not in seen:
+                seen.add(game.name)
+                names.append(game.name)
+        except OSError:
+            continue
+    for entry in _steam_shortcuts_safe(paths):
+        raw_exe = str(getattr(entry, "exe", "") or "").strip().strip('"')
+        name = str(getattr(entry, "app_name", "") or "").strip()
+        if not raw_exe or not name or name in seen:
+            continue
+        try:
+            exe_path = Path(raw_exe)
+            if exe_path.is_file() and inspect_optiscaler_state(exe_path) is not None:
+                seen.add(name)
+                names.append(name)
+        except OSError:
+            continue
+    return tuple(names)
+
+
 def list_runtimes(paths: SteamPaths | None = None) -> list[RuntimeItem]:
-    """What can be uninstalled now, with its size and (for custom Protons) the games using it."""
+    """What can be uninstalled now, with its size and the games using each runtime."""
     from .standalone import list_standalone_games
 
     items: list[RuntimeItem] = []
     games = list_standalone_games()
     standalone_users = tuple(game.name for game in games)
+    optiscaler_users = _optiscaler_users(paths, games)
+    mangohud_users = _mangohud_users(paths, games)
     mh_dir = rm.get_mangohud_dir()
     fixed = (
-        (UMU, "umu-run", rm.get_umu_dir()),
-        (STEAMRT4, "Steam Runtime 4", rm.get_steamrt4_dir()),
-        (OPTISCALER, "OptiScaler", rm.get_optiscaler_dir().parent),
+        (UMU, "umu-run", rm.get_umu_dir(), standalone_users),
+        (STEAMRT4, "Steam Runtime 4", rm.get_steamrt4_dir(), standalone_users),
+        (OPTISCALER, "OptiScaler", rm.get_optiscaler_dir().parent, optiscaler_users),
     )
-    for kind, name, path in fixed:
+    for kind, name, path, users_of_runtime in fixed:
         if path.is_dir() and not path.is_symlink():
-            users_of_runtime = standalone_users if kind in (UMU, STEAMRT4) else ()
             items.append(RuntimeItem(kind, name, path, dir_size_bytes(path), users_of_runtime))
     mh_layers = _managed_mangohud_layers()
     mh_layer_bytes = sum(size for _, size in mh_layers)
     if mh_dir.is_dir() and not mh_dir.is_symlink():
-        items.append(RuntimeItem(MANGOHUD, "MangoHud", mh_dir, dir_size_bytes(mh_dir) + mh_layer_bytes))
+        items.append(
+            RuntimeItem(MANGOHUD, "MangoHud", mh_dir, dir_size_bytes(mh_dir) + mh_layer_bytes, mangohud_users)
+        )
     elif mh_layers:
-        items.append(RuntimeItem(MANGOHUD, "MangoHud", mh_layers[0][0], mh_layer_bytes))
+        items.append(RuntimeItem(MANGOHUD, "MangoHud", mh_layers[0][0], mh_layer_bytes, mangohud_users))
 
     users = _proton_users(paths, games)
     compat_dir = rm.get_compat_tools_dir()

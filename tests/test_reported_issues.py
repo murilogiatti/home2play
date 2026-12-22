@@ -184,8 +184,8 @@ class UniqueLibraryActionTests(unittest.TestCase):
                 self.assertIs(more.actions()[-1], win.act_remove_game)
                 self.assertTrue(more.actions()[-2].isSeparator())
                 self.assertEqual(win.act_remove_game.text(), tr("library.btn_uninstall"))
-                self.assertIsNone(win.btn_save_sync.menu())
-                self.assertEqual(win.stack.count(), 5)  # Settings is one page; Sync is its own tab
+                self.assertIsNone(win.sync_page.btn_sync_folder.menu())
+                self.assertEqual(win.stack.count(), 6)  # Sync and Cleanup have dedicated tabs
                 self.assertEqual(len(win.findChildren(QWidget, "Sidebar")), 1)  # the nav sidebar mirrors the tab model
                 self.assertFalse(win.nav_tabs.isVisible())
                 self.assertEqual(win.stack.currentIndex(), ui.PAGE_LIBRARY)
@@ -194,18 +194,18 @@ class UniqueLibraryActionTests(unittest.TestCase):
                 # Tabs on top replace the hub buttons and the "back" buttons.
                 self.assertEqual(
                     [win.nav_tabs.tabText(i) for i in range(win.nav_tabs.count())],
-                    [tr("nav.library"), tr("nav.install"), tr("nav.saves"), tr("nav.sync"), tr("nav.settings")],
+                    [tr("nav.library"), tr("nav.install"), tr("nav.saves"), tr("nav.sync"), tr("nav.cleanup"), tr("nav.settings")],
                 )
                 self.assertEqual(win.nav_tabs.currentIndex(), 0)
                 for tab, page in enumerate(ui.NAV_PAGES):
                     win.nav_tabs.setCurrentIndex(tab)
                     self.assertEqual(win.stack.currentIndex(), page)
-                # Updates/components and Cleanup are sections of the one Settings page.
+                # Cleanup is its own page. Updates and components stay in Settings.
                 self.assertFalse(hasattr(win, "settings_sections"))
                 win._show_page(ui.PAGE_MAINT)
-                self.assertEqual(win.stack.currentIndex(), ui.PAGE_SETTINGS)
-                self.assertEqual(win.nav_tabs.currentIndex(), ui.NAV_PAGES.index(ui.PAGE_SETTINGS))
-                self.assertTrue(win.stack.widget(ui.PAGE_SETTINGS).isAncestorOf(win.btn_maint_scan))
+                self.assertEqual(win.stack.currentIndex(), ui.PAGE_MAINT)
+                self.assertEqual(win.nav_tabs.currentIndex(), ui.NAV_PAGES.index(ui.PAGE_MAINT))
+                self.assertTrue(win.stack.widget(ui.PAGE_MAINT).isAncestorOf(win.btn_maint_scan))
                 win._show_page(ui.PAGE_INSTALL)  # code paths that jump to a page keep the tab in sync
                 self.assertEqual(win.nav_tabs.currentIndex(), ui.NAV_PAGES.index(ui.PAGE_INSTALL))
                 win._show_page(ui.PAGE_LIBRARY)

@@ -12,7 +12,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from .i18n import tr
-from .runtime_uninstall import MANGOHUD, OPTISCALER, PROTON, STEAMRT4, UMU
 from .ui_cards import section_card, section_page
 from .ui_kit import chip, set_chip
 
@@ -76,28 +75,19 @@ def _component_row(
     return name
 
 
-def build_runtimes_page(win: MainWindow) -> QWidget:
-    """Build the Runtimes section and bind its labels and buttons onto ``win``."""
-    from .ui_maintenance import open_uninstall_runtimes_dialog
-
-    page, layout = section_page()
-
-    from .ui_updates import build_updates_card
-
-    layout.addWidget(build_updates_card(win))
-
-    def _remove(kinds: set[str]) -> QPushButton:
-        btn = QPushButton(tr("runtimes.btn_remove"))
-        btn.clicked.connect(lambda: open_uninstall_runtimes_dialog(win, kinds=kinds))
-        return btn
-
+def build_components_card(
+    win: MainWindow, *, header_button: QPushButton | None = None, footer_widget: QWidget | None = None,
+) -> QWidget:
+    """Build the Components card (Proton, umu, MangoHud, OptiScaler, tools) and bind its widgets onto ``win``."""
     def _update(component: str) -> QPushButton:
-        """Only while the component is missing: updates are in the Updates card above."""
+        """Only while the component is missing: updates are in the Updates card in Settings."""
         btn = QPushButton(tr("runtimes.btn_download"))
         btn.clicked.connect(lambda: win._update_runtimes((component,)))
         return btn
 
-    card, card_lay, _top = section_card(tr("runtimes.components_title"), tr("runtimes.components_hint"))
+    card, card_lay, top = section_card(tr("runtimes.components_title"), tr("runtimes.components_hint"))
+    if header_button is not None:
+        top.addWidget(header_button)
     grid = QGridLayout()
     grid.setHorizontalSpacing(16)
     grid.setVerticalSpacing(14)
@@ -109,14 +99,13 @@ def build_runtimes_page(win: MainWindow) -> QWidget:
     win.lbl_rt_steam_proton = _status_label()
     win.lbl_rt_steam_proton.setVisible(False)  # technical detail shown in tooltip
     win.btn_rt_proton_update = _update("umu_proton")
-    win.btn_rt_proton_remove = _remove({PROTON})
     win.lbl_rt_proton_note = _note_label()
     win._rt_proton_name_lbl = _component_row(
         grid, 0, tr("settings.comp_proton_name"),
         f"{tr('runtimes.proton_title')} — {tr('runtimes.proton_about')}",
         win.chip_rt_proton,
         [win.lbl_maint_proton, win.lbl_rt_steam_proton],
-        [win.btn_rt_proton_update, win.btn_rt_proton_remove], win.lbl_rt_proton_note,
+        [win.btn_rt_proton_update], win.lbl_rt_proton_note,
     )
 
     win.chip_rt_umu = chip(tr("runtimes.loading"), "")
@@ -124,36 +113,33 @@ def build_runtimes_page(win: MainWindow) -> QWidget:
     win.lbl_maint_steamrt4 = _status_label()
     win.lbl_maint_steamrt4.setVisible(False)  # technical detail shown in tooltip
     win.btn_rt_umu_update = _update("umu")
-    win.btn_rt_umu_remove = _remove({UMU, STEAMRT4})
     win.lbl_rt_umu_note = _note_label()
     win._rt_umu_name_lbl = _component_row(
         grid, 1, tr("settings.comp_umu_name"),
         f"{tr('runtimes.umu_title')} — {tr('runtimes.umu_about')}",
         win.chip_rt_umu,
         [win.lbl_maint_umu, win.lbl_maint_steamrt4],
-        [win.btn_rt_umu_update, win.btn_rt_umu_remove], win.lbl_rt_umu_note,
+        [win.btn_rt_umu_update], win.lbl_rt_umu_note,
     )
 
     win.chip_rt_mangohud = chip(tr("runtimes.loading"), "")
     win.lbl_maint_mangohud = _status_label()
     win.btn_rt_mangohud_update = _update("mangohud")
-    win.btn_rt_mangohud_remove = _remove({MANGOHUD})
     win.lbl_rt_mangohud_note = _note_label()
     _component_row(
         grid, 2, tr("settings.comp_mangohud_name"),
         f"{tr('runtimes.mangohud_title')} — {tr('runtimes.mangohud_about')}",
         win.chip_rt_mangohud,
-        [win.lbl_maint_mangohud], [win.btn_rt_mangohud_update, win.btn_rt_mangohud_remove], win.lbl_rt_mangohud_note,
+        [win.lbl_maint_mangohud], [win.btn_rt_mangohud_update], win.lbl_rt_mangohud_note,
     )
 
     win.chip_rt_optiscaler = chip(tr("runtimes.loading"), "")
     win.lbl_rt_optiscaler = _status_label()  # downloaded with its first install in a game
-    win.btn_rt_optiscaler_remove = _remove({OPTISCALER})
     _component_row(
         grid, 3, tr("settings.comp_optiscaler_name"),
         f"{tr('runtimes.optiscaler_title')} — {tr('runtimes.optiscaler_about')}",
         win.chip_rt_optiscaler,
-        [win.lbl_rt_optiscaler], [win.btn_rt_optiscaler_remove], _note_label(),
+        [win.lbl_rt_optiscaler], [], _note_label(),
     )
 
     win.chip_rt_tools = chip(tr("runtimes.loading"), "")
@@ -164,9 +150,19 @@ def build_runtimes_page(win: MainWindow) -> QWidget:
         win.chip_rt_tools,
         [win.lbl_rt_tools], [], _note_label(),
     )
-    layout.addWidget(card)
-    layout.addStretch(1)
+    if footer_widget is not None:
+        card_lay.addWidget(footer_widget)
     apply_runtimes_mode(win)
+    return card
+
+
+def build_runtimes_page(win: MainWindow) -> QWidget:
+    """Build the Updates section for Settings (Components now lives in Cleanup)."""
+    page, layout = section_page()
+
+    from .ui_updates import build_updates_card
+
+    layout.addWidget(build_updates_card(win))
     return page
 
 
@@ -189,7 +185,9 @@ def _installed(component: str) -> bool:
 
 def apply_runtimes_mode(win: MainWindow) -> None:
     """Grey out what this system's mode does not use, and say why; one button per row (Download or Remove)."""
-    env = win.mode_env
+    env = getattr(win, "mode_env", None)
+    if env is None:
+        return
     # Remove stays on screen for every component (as before): a leftover can exist without the main file.
     for component, button, note in (
         ("umu_proton", win.btn_rt_proton_update, win.lbl_rt_proton_note),

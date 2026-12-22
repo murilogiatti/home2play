@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Any, NoReturn
 if TYPE_CHECKING:
     from .ui_kit import Banner
     from .ui_library_grid import LibraryGridView
+    from .ui_maintenance import SaveReview
+    from .ui_storage import StorageLabel
 
 from PySide6.QtCore import (
     QCoreApplication,
@@ -100,7 +102,12 @@ from .ui_flow_library import LibraryFlow
 from .ui_flow_saves import SavesFlow
 from .ui_flow_settings import SettingsFlow
 from .ui_kit import FitScrollArea, ScaleWithViewport, SideSplitter, make_elastic
-from .ui_maintenance import _update_maint_summary, build_remove_data_card, refresh_maintenance_health
+from .ui_maintenance import (
+    _update_maint_summary,
+    refresh_maint_games_list,
+    refresh_maintenance_health,
+    scan_maintenance_cleanup,
+)
 from .ui_pages import build_appearance_card, build_backup_diagnostics_card
 from .ui_runtimes import apply_runtimes_mode, build_runtimes_page
 from .ui_sidebar import NavSidebar
@@ -132,14 +139,12 @@ def _inside_any(path: Path, dirs: set[str] | list[str]) -> bool:
         cur = parent
 
 
-PAGE_INSTALL, PAGE_LIBRARY, PAGE_SAVES, PAGE_SETTINGS, PAGE_SYNC = range(5)
-# Sections of the one Settings page (not pages of their own): showing one scrolls the page to it.
-PAGE_RUNTIMES, PAGE_MAINT = 5, 6
-# Order of the tabs on top of the window (Library first); each maps to a page of the stack.
-NAV_PAGES = (PAGE_LIBRARY, PAGE_INSTALL, PAGE_SAVES, PAGE_SYNC, PAGE_SETTINGS)
+PAGE_INSTALL, PAGE_LIBRARY, PAGE_SAVES, PAGE_SETTINGS, PAGE_SYNC, PAGE_MAINT = range(6)
+PAGE_RUNTIMES = 6  # section anchor within Settings
+NAV_PAGES = (PAGE_LIBRARY, PAGE_INSTALL, PAGE_SAVES, PAGE_SYNC, PAGE_MAINT, PAGE_SETTINGS)
 # Message bar keys about one tab's action; switching tabs clears them (updates and welcome stay).
 _PAGE_MESSAGE_KEYS = ("notify", "scale")
-SETTINGS_SECTIONS = (PAGE_RUNTIMES, PAGE_MAINT)
+SETTINGS_SECTIONS = (PAGE_RUNTIMES,)
 
 
 def nav_tab_of(page: int) -> int:
@@ -163,6 +168,13 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     act_ext_import_saves: QAction
     act_ext_to_steam: QAction
     add_exe_combo: QComboBox
+    cleanup_space: StorageLabel
+    btn_maint_games: QPushButton
+    maint_games_list: QTableWidget
+    lbl_maint_no_games: QLabel
+    btn_maint_components: QPushButton
+    install_space: StorageLabel
+    library_space: StorageLabel
     add_library_combo: QComboBox
     add_name: QLineEdit
     btn_adopt_games: QPushButton
@@ -181,10 +193,12 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     btn_install_from_device: QPushButton
     btn_favorite: QToolButton
     btn_send_game: QPushButton
+    btn_move_game: QPushButton
+    btn_open_folder: QToolButton
+    act_send_game: QAction
     btn_more_actions: QToolButton
     game_detail: QFrame
     library_splitter: SideSplitter
-    saves_splitter: SideSplitter
     lbl_game_cover: QLabel
     lbl_game_name: QLabel
     chip_game_source: QLabel
@@ -259,6 +273,9 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     _maint_checked: dict[Path, bool]
     _maint_active_filter: str
     _maint_scanned: bool
+    _maint_scan_req_id: int
+    maint_saves: SaveReview
+    _maint_filter_bar: QWidget
     _maint_filter_group: QButtonGroup
     maint_list: QTableWidget
     btn_maint_scan: QPushButton
@@ -272,6 +289,8 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     lbl_maint_steamrt4: QLabel
     lbl_maint_mangohud: QLabel
     lbl_maint_disk: QLabel
+    maint_title: QLabel
+    maint_hint: QLabel
     lbl_maint_headline_size: QLabel
     lbl_maint_summary: QLabel
     maint_result_bar: QWidget
@@ -301,10 +320,6 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     btn_rt_proton_update: QPushButton
     btn_rt_umu_update: QPushButton
     btn_rt_mangohud_update: QPushButton
-    btn_rt_proton_remove: QPushButton
-    btn_rt_umu_remove: QPushButton
-    btn_rt_mangohud_remove: QPushButton
-    btn_rt_optiscaler_remove: QPushButton
     chip_rt_proton: QLabel
     chip_rt_umu: QLabel
     chip_rt_mangohud: QLabel
@@ -326,9 +341,8 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     chk_saves_orphans: QCheckBox
     btn_saves_details: QPushButton
     spin_save_keep: QSpinBox
-    btn_save_sync: QPushButton
-    btn_save_lan_sync: QPushButton
     btn_save_refresh: QPushButton
+    btn_saves_backup_missing: QPushButton
     btn_save_snapshot_now: QPushButton
     btn_save_restore_selected: QPushButton
     btn_save_open_folder: QPushButton
@@ -337,7 +351,6 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     act_save_export: QAction
     act_save_import: QAction
     btn_games_more: QToolButton
-    btn_devices_more: QToolButton
     _after_play_running: bool = False
     _steam_catchup_done: bool = False
     _save_sources_running: bool = False
@@ -811,7 +824,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             make_elastic(w)
             return sa
 
-        # Library, Install, Saves and Settings. The QTabBar is the hidden model; the sidebar shows it.
+        # The QTabBar is the hidden model; the sidebar shows it.
         self.nav_tabs = QTabBar(central)
         self.nav_tabs.setObjectName("NavTabs")
         self.nav_tabs.setExpanding(False)
@@ -819,7 +832,8 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         self.nav_tabs.setAccessibleName(tr("nav.tabs_accessible_name"))
         self.nav_tabs.setAccessibleDescription(tr("nav.tabs_accessible_desc"))
         for idx, label in enumerate(
-            (tr("nav.library"), tr("nav.install"), tr("nav.saves"), tr("nav.sync"), tr("nav.settings"))
+            (tr("nav.library"), tr("nav.install"), tr("nav.saves"), tr("nav.sync"),
+             tr("nav.cleanup"), tr("nav.settings"))
         ):
             self.nav_tabs.addTab(label)
             self.nav_tabs.setAccessibleTabName(idx, label)
@@ -847,23 +861,21 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         saves_area._scale = ScaleWithViewport(  # type: ignore[attr-defined]
             saves_area, [(self.saves_list, 0.42, 110, 330)]
         )
-        # Settings: Free up space, Appearance, Updates & Components, Backup & diagnostics, Remove data.
-        maint_section = self._build_maintenance_page()
         appearance_section = build_appearance_card(self)
         runtimes_section = build_runtimes_page(self)  # its labels are filled by the health check
         backup_section = build_backup_diagnostics_card(self)
-        remove_section = build_remove_data_card(self)
         settings_body, settings_lay = page_layout(tr("settings.page_title"), tr("settings.page_subtitle"))
-        for section in (appearance_section, runtimes_section, maint_section, backup_section, remove_section):
+        for section in (appearance_section, runtimes_section, backup_section):
             settings_lay.addWidget(section)
         settings_lay.addStretch(1)
         self._settings_scroll = _wrap_scroll(settings_body)
-        self._settings_anchors = {PAGE_RUNTIMES: runtimes_section, PAGE_MAINT: maint_section}
+        self._settings_anchors = {PAGE_RUNTIMES: runtimes_section}
         self.stack.addWidget(self._settings_scroll)  # PAGE_SETTINGS
         from .ui_sync_page import build_sync_page
 
         self.sync_page = build_sync_page(self)
         self.stack.addWidget(_wrap_scroll(self.sync_page))  # PAGE_SYNC
+        self.stack.addWidget(_wrap_scroll(self._build_maintenance_page()))  # PAGE_MAINT
         self.stack.setCurrentIndex(PAGE_LIBRARY)  # always open on the Library (no jump after the scan)
         self.nav_tabs.setCurrentIndex(NAV_PAGES.index(PAGE_LIBRARY))
         self.nav_tabs.currentChanged.connect(self._on_nav_tab_changed)
@@ -932,6 +944,11 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
                 self.sync_page.on_leave()
         if idx == PAGE_SAVES:
             self._refresh_saves_list()
+        elif idx == PAGE_MAINT:
+            refresh_maint_games_list(self)
+            refresh_maintenance_health(self)
+            if not self._maint_scanned and not self._smoke and not self._scope_busy("maint"):
+                scan_maintenance_cleanup(self, interactive=False)
         elif idx == PAGE_SETTINGS:
             refresh_maintenance_health(self)
         QTimer.singleShot(0, self, lambda i=idx: self._focus_page_panel(i))
@@ -950,9 +967,11 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         elif idx == PAGE_INSTALL:
             target = self._install_focus_target()
         elif idx == PAGE_SAVES:
-            target = getattr(self, "btn_save_sync", None)
+            target = getattr(self, "btn_save_snapshot_now", None)
         elif idx == PAGE_SYNC:
             target = getattr(self.sync_page, "btn_sync_saves", None) if hasattr(self, "sync_page") else None
+        elif idx == PAGE_MAINT:
+            target = self.btn_maint_scan
         elif idx == PAGE_SETTINGS:
             target = getattr(self, "_settings_scroll", None)
         if target is not None and target.isVisible() and target.isEnabled():
@@ -1582,6 +1601,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             self.act_all_art,
             self.btn_game_saves,
             self.btn_more_actions,
+            self.btn_open_folder,
             self.btn_all_games,
             self.act_bulk_optiscaler,
             self.act_bulk_proton,
@@ -1594,7 +1614,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             widget = getattr(self, name, None)
             if widget is not None:
                 widget.setEnabled(install_idle)
-        for w in (self.btn_save_sync, self.btn_save_refresh, self.btn_games_more, self.btn_devices_more):
+        for w in (self.btn_save_refresh, self.btn_games_more, self.btn_saves_backup_missing):
             w.setEnabled(saves_idle)
         for b in save_row_buttons(self):
             b.setEnabled(saves_idle)
@@ -1605,6 +1625,15 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             self.btn_maint_toggle_filter,
         ):
             w.setEnabled(maint_idle)
+        for action in (
+            self.maint_saves, self.maint_games_list, self.btn_maint_games,
+            self.btn_maint_components, self.btn_remove_all,
+        ):
+            action.setEnabled(maint_idle and lib_idle and install_idle and saves_idle)
+        if maint_idle and lib_idle and install_idle and saves_idle:
+            from .ui_maintenance import _update_maint_games_btn
+
+            _update_maint_games_btn(self)
         if hasattr(self, "_update_checks"):  # its buttons also depend on the selection and the check
             from .ui_updates import _sync_apply_button, _sync_check_button
 

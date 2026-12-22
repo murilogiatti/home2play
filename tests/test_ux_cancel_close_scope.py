@@ -365,7 +365,7 @@ def test_busy_scope_locks_only_active_tab() -> None:
             assert not win.btn_maint_scan.isEnabled()
             assert not win.btn_maint_delete_selected.isEnabled()
             assert win.btn_install.isEnabled()
-            assert win.btn_save_sync.isEnabled()
+            assert win.btn_save_refresh.isEnabled()
             assert win.shortcuts_list.isEnabled()
             win._end_busy("maint")
 

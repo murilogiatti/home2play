@@ -134,7 +134,7 @@ Select a game in the review and click **Preview (Dry-Run)** to inspect the files
 
 ### Free space in the sync folder
 
-**Settings → Free up space → Check now** also shows when old save versions can be removed from the local network backup or the configured sync folder. Use **Review old saves…** to see the same confirmation. No saves are removed by a scan.
+**Cleanup → Check now** also shows when old save versions can be removed from the local network backup or the configured sync folder. Use **Review…** to see the same confirmation. No saves are removed by a scan.
 
 Old shared revisions stay until you choose **Clean up old versions…** and confirm. Cleanup keeps each current revision, two generations of its ancestors, and small history markers for the older ZIPs it removes. A tool that mirrors deletions can remove those ZIPs from the other devices too.
 

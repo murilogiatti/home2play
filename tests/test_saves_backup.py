@@ -1116,11 +1116,12 @@ def test_saves_page_redesign_controls(tmp_path: Path, monkeypatch) -> None:
         for col in (1, 2, 4, 5):
             assert not win.saves_list.isColumnHidden(col)
 
-        # More menus hold Export, Network backups, and Import
+        # Local Ludusavi menu holds Import and Export; Saves page has no side sync panel
         assert win.btn_games_more.menu() is not None
         assert win.act_save_export in win.btn_games_more.menu().actions()
-        assert win.btn_devices_more.menu() is not None
-        assert win.act_save_import in win.btn_devices_more.menu().actions()
+        assert win.act_save_import in win.btn_games_more.menu().actions()
+        assert not hasattr(win, "btn_devices_more")
+        assert hasattr(win, "btn_saves_backup_missing")
 
         # The automatic copies section is always open
         collapsibles = win.stack.widget(ui.PAGE_SAVES).findChildren(Collapsible)

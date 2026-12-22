@@ -107,6 +107,7 @@ def test_page_imports_backup_of_games_not_installed(tmp_path: Path) -> None:
                         ssd.QInputDialog, "getItem", return_value=(tr("saves.import_all", count=2), True)
                     ),
                     mock.patch.object(ssd, "show_import_result") as shown,
+                    mock.patch.object(lds, "find_import_duplicates", return_value=[]) as scan_duplicates,
                 ):
                     ssd._import_to_snapshots(win, tmp_path / "ludusavi")
                     deadline = time.monotonic() + 10
@@ -114,6 +115,7 @@ def test_page_imports_backup_of_games_not_installed(tmp_path: Path) -> None:
                         app.processEvents()
                         time.sleep(0.01)
                 assert shown.called
+                scan_duplicates.assert_not_called()
                 assert [r[3] for r in shown.call_args.args[1]] == [already, already]
             assert len(list(snaps.rglob("*.zip"))) == 2
             names = {win.saves_list.item(r, 0).text() for r in range(win.saves_list.rowCount())}
@@ -253,10 +255,13 @@ def test_find_import_duplicates_keeps_the_newest(tmp_path: Path) -> None:
     older = first.parent / "20000101-000000-ludusavi-import.zip"  # an older version imported it before
     older.write_bytes(first.read_bytes())
     assert lds.find_import_duplicates(snaps) == [older]
-    assert [
-        candidate.path for candidate in cleanup.find_cleanup_candidates(home_dir=home, extra_external_roots=[])
+    duplicates = [
+        candidate for candidate in cleanup.find_cleanup_candidates(home_dir=home, extra_external_roots=[])
         if candidate.category == "Duplicate Save Snapshot"
-    ] == [older]
+    ]
+    assert [candidate.path for candidate in duplicates] == [older]
+    assert duplicates[0].group == "saves" and not cleanup.is_default_checked(duplicates[0])
+    assert older.exists() and first.exists()
 
 
 def test_reimport_of_an_older_state_becomes_the_newest(tmp_path: Path) -> None:

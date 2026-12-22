@@ -189,7 +189,10 @@ def test_remote_catalog_plan_and_pull_game_from_peer(
         )
         t.join(timeout=2)
 
-        remote_catalog, supports_saves = lgt.fetch_remote_catalog(peer_id, trusted_path=client)
+        remote_catalog, supports_saves, space = lgt.fetch_remote_plan(peer_id, trusted_path=client)
+        assert isinstance(space.free, int) and space.free > 0
+        with mock.patch.object(lgt, "default_receive_library", side_effect=OSError):
+            assert lgt.fetch_remote_plan(peer_id, trusted_path=client) == (remote_catalog, supports_saves, lgt.DestinationSpace())
         assert supports_saves is True
         assert [g.name for g in remote_catalog] == ["Remote Quest", "Shared RPG"]
 

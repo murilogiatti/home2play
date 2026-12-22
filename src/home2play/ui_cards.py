@@ -528,6 +528,7 @@ def _format_cleanup_candidate_label(cand: CleanupCandidate) -> str:
         "Orphan Shadercache": tr("cleanup.cat_shadercache"),
         "Orphan Game Cache": tr("cleanup.cat_game_cache"),
         "GPU Shader Cache": tr("maint.cat_gpu_shader"),
+        "Prefix Cache": tr("cleanup.cat_prefix_cache"),
         "Steam Logs": tr("cleanup.cat_logs"),
         "Trash": tr("cleanup.cat_trash"),
         "App Cache": tr("cleanup.cat_cache"),

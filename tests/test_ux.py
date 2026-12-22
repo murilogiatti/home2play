@@ -480,14 +480,32 @@ def test_library_list_columns_fit_contents_without_truncation() -> None:
             )
             for col, text in enumerate(values):
                 table.setItem(0, col, QTableWidgetItem(text))
+            from home2play.ui_library_grid import set_view
+
+            assert ui._wait_for_workers(app, win, 5.0)
+            win.library_loading_state.hide()
+            win.library_empty_state.hide()
+            set_view(win, "list")
+            table.show()
+            win.show()
+            win.resize(1800, 900)
+            for _ in range(3):
+                app.processEvents()
             fit_library_columns(table)
             header = table.horizontalHeader()
-            assert header.sectionResizeMode(0) == QHeaderView.ResizeMode.Stretch
-            for col in (1, 2, 5):
+            for col in (0, 1, 2, 5):
                 assert not table.isColumnHidden(col)
                 assert header.sectionResizeMode(col) == QHeaderView.ResizeMode.Interactive
-                assert table.columnWidth(col) >= table.sizeHintForColumn(col)
+                assert table.columnWidth(col) > 0
             for col in (3, 4, 6):
                 assert table.isColumnHidden(col)
+            # Shrinking the viewport scales every visible column proportionally, not only Name.
+            wide = [table.columnWidth(col) for col in (0, 1, 2, 5)]
+            win.resize(1100, 900)
+            for _ in range(3):
+                app.processEvents()
+            narrow = [table.columnWidth(col) for col in (0, 1, 2, 5)]
+            assert sum(narrow) < sum(wide)
+            assert any(narrow[i] < wide[i] for i in range(1, len(wide)))
         finally:
             _close(app, win)

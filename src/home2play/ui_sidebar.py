@@ -54,13 +54,27 @@ def _saves(p: QPainter) -> None:  # a shield: the saves are protected
     p.drawPolyline([QPointF(7, 10), QPointF(9.2, 12.2), QPointF(13, 8)])
 
 
+def _sync(p: QPainter) -> None:
+    p.drawPolyline([QPointF(3, 6), QPointF(17, 6), QPointF(13, 2)])
+    p.drawPolyline([QPointF(17, 14), QPointF(3, 14), QPointF(7, 18)])
+
+
+def _cleanup(p: QPainter) -> None:
+    p.drawLine(QPointF(16, 2), QPointF(10, 9))
+    p.drawPolyline([QPointF(8, 7), QPointF(13, 11), QPointF(10, 18),
+                    QPointF(2, 12), QPointF(8, 7)])
+    p.drawLine(QPointF(6, 15), QPointF(8, 13))
+
+
 def _settings(p: QPainter) -> None:  # three sliders
     for y, knob in ((5.0, 7.0), (10.0, 13.0), (15.0, 8.5)):
         p.drawLine(QPointF(3, y), QPointF(17, y))
         p.drawEllipse(QPointF(knob, y), 2.0, 2.0)
 
 
-_DRAWERS: tuple[Callable[[QPainter], None], ...] = (_library, _install, _saves, _settings)
+_DRAWERS: tuple[Callable[[QPainter], None], ...] = (
+    _library, _install, _saves, _sync, _cleanup, _settings,
+)
 
 
 def nav_icon(index: int, normal: QColor) -> QIcon:
@@ -124,6 +138,13 @@ class NavSidebar(QFrame):
         tabs.currentChanged.connect(self.sync)
         tabs.installEventFilter(self)  # the model is disabled while a background operation runs
         self.sync()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange:
+            color = self.palette().windowText().color()
+            for idx, button in enumerate(getattr(self, "_buttons", ())):
+                button.setIcon(nav_icon(idx, color))
 
     def _on_clicked(self, idx: int) -> None:
         if self._tabs.isEnabled():

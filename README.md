@@ -86,7 +86,7 @@ For help, choose **Settings → Backup and diagnostics → Copy diagnostics** an
 
 ### Cleanup and recovery
 
-home2play lists the files before it cleans up or removes anything, and the last 100 receipts are under **Settings → Free up space → History**. After an interruption, check the installation and any recovery notices before you retry. Third-party patches can affect compatibility.
+home2play lists the files before it cleans up or removes anything, and the last 100 receipts are under **Cleanup → History**. After an interruption, check the installation and any recovery notices before you retry. Third-party patches can affect compatibility.
 
 ## Screenshots
 

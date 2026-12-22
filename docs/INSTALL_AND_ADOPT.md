@@ -82,7 +82,7 @@ home2play also detects OnlineFix, Goldberg and CODEX and sets the DLL overrides 
 
 When home2play starts again, it removes the temporary workspaces it created for an interrupted Windows installer. For a game that was being registered, home2play checks for the new manifest in the destination. If the manifest was never written successfully, it restores moved files to their original location and removes the integration files it created. If the manifest is valid, it finishes the library registration and creates the requested application menu and desktop shortcuts. A pending recovery is retried the next time you open home2play with the affected disks connected.
 
-Completed installations and adoptions appear under **Settings → Free up space → History**.
+Completed installations and adoptions appear under **Cleanup → History**.
 
 ### What a new install inherits
 

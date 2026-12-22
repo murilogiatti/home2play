@@ -716,10 +716,13 @@ class LibraryFlow:
             note_act.setEnabled(bool(row_key) and not self._steam_busy)
 
         open_menu: QMenu | None = getattr(self, "menu_open_in", None)
+        btn_open = getattr(self, "btn_open_folder", None)
         if open_menu is not None:
             open_menu.clear()
             if sel is None:
                 open_menu.setEnabled(False)
+                if btn_open is not None:
+                    btn_open.setEnabled(False)
                 return
             kind, obj = sel
             row = self.shortcuts_list.currentRow()
@@ -728,6 +731,8 @@ class LibraryFlow:
             appid = self._steam_appid_for_item(kind, obj)
             links = game_links.build_game_links(name, appid)
             open_menu.setEnabled(bool(links))
+            if btn_open is not None:
+                btn_open.setEnabled(bool(links) and not self._steam_busy)
             for link in links:
                 act = open_menu.addAction(link.label)
                 act.triggered.connect(
@@ -862,10 +867,22 @@ class LibraryFlow:
         self._update_play_button(sel)
         row_key = self._selected_row_key()
         self.act_favorite.setEnabled(idle and bool(row_key))
-        self.act_game_art.setEnabled(bool(row_key) and not self._steam_busy)
+        can_art = bool(row_key) and (is_standalone or (is_steam and self.paths is not None))
+        self.act_game_art.setVisible(can_art)
+        self.act_game_art.setEnabled(can_art and not self._steam_busy)
+        if is_steam:
+            self.act_game_art.setText(tr("art.btn_selected_steam"))
+            self.act_game_art.setToolTip(tr("art.btn_selected_steam_desc"))
+        else:
+            self.act_game_art.setText(tr("art.btn_selected"))
+            self.act_game_art.setToolTip(tr("art.btn_selected_desc"))
         self.act_favorite.setChecked(bool(row_key) and row_key in library_extras.favorites(self.settings))
         managed = self._managed_library_game(sel[1]) if sel is not None else None
         self.act_move_game.setEnabled(managed is not None and not self._steam_busy)
+        act_send = getattr(self, "act_send_game", None)
+        if act_send is not None:
+            act_send.setVisible(managed is not None)
+            act_send.setEnabled(managed is not None and not self._steam_busy)
         btn_send = getattr(self, "btn_send_game", None)
         if btn_send is not None:
             btn_send.setEnabled(managed is not None and not self._steam_busy)
@@ -1929,8 +1946,10 @@ class LibraryFlow:
         sel = self._selected_library_item()
         if not sel:
             return
-        kind, obj = sel
-        if kind == "external":
+        self._review_game_removal(*sel)
+
+    def _review_game_removal(self, kind: str, obj: object) -> None:
+        if self._steam_busy or self._closing_pending or kind == "external":
             return
         if kind == "standalone":
             if isinstance(obj, StandaloneGame):

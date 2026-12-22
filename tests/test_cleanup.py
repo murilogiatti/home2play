@@ -35,7 +35,7 @@ def _scan(home: Path, roots: list[Path] | None = None, deep: bool = True) -> lis
 
 
 def test_registry_covers_every_group_and_system_is_unchecked() -> None:
-    assert set(GROUP_ORDER) == {"games", "runtimes", "launchers", "system"}
+    assert set(GROUP_ORDER) == {"games", "runtimes", "launchers", "system", "shaders", "saves"}
     assert {rule.group for rule in RULES} == set(GROUP_ORDER)
     ids = [rule.id for rule in RULES]
     assert len(ids) == len(set(ids))
@@ -359,12 +359,19 @@ class TestCleanupNewFeatures(unittest.TestCase):
             temp_dir.mkdir(parents=True)
             junk = temp_dir / "shader_junk.tmp"
             junk.write_bytes(b"1234567890")
+            shaders = [temp_dir.parent / sub for sub in ("NVIDIA/DXCache", "AMD/DxCache", "D3DSCache")]
+            for directory in shaders:
+                directory.mkdir(parents=True)
+                (directory / "shader.bin").write_bytes(b"cache")
 
             home_dir = tmp_path / "home"
             home_dir.mkdir()
 
             candidates = find_cleanup_candidates(paths, include_system_caches=True, home_dir=home_dir)
+            self.assertEqual({c.path for c in candidates if c.group == "shaders"}, set(shaders))
+            self.assertFalse(any(is_default_checked(c) for c in candidates if c.group == "shaders"))
             prefix_caches = [c for c in candidates if c.category == "Prefix Cache"]
+            self.assertEqual(prefix_caches[0].group, "system")
             self.assertEqual(len(prefix_caches), 1)
             self.assertEqual(prefix_caches[0].path, temp_dir)
             self.assertEqual(prefix_caches[0].size_bytes, 10)
@@ -948,6 +955,7 @@ def test_rotated_logs_and_shader_cache_cleanup_protects_active_games(tmp_path: P
     found = scan()
     assert set(found) == {rotated, mesa, dxvk}
     assert is_default_checked(found[rotated])
+    assert found[mesa].group == found[dxvk].group == "shaders"
     assert not is_default_checked(found[mesa])
     assert set(scan(deep=False)) == {rotated}
 
@@ -980,7 +988,7 @@ def test_safe_cleanup_uses_only_selected_recommended_candidates(tmp_path: Path, 
 
     safe = CleanupCandidate("App Logs", "rotated log", tmp_path / "rotated", 64, False, group="games")
     unchecked = CleanupCandidate("App Logs", "unchecked log", tmp_path / "opt-out", 32, False, group="games")
-    cache = CleanupCandidate("GPU Shader Cache", "cache", tmp_path / "shader", 128, False, group="system")
+    cache = CleanupCandidate("GPU Shader Cache", "cache", tmp_path / "shader", 128, False, group="shaders")
     win = SimpleNamespace(
         _maint_active_filter="all",
         _maint_candidates=[safe, unchecked, cache],
