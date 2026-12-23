@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.64.1
+
+- **Fix Random `none_dealloc` Crashes in AppImage**: upgraded the AppImage build from Python 3.11 + `PySide6`/`shiboken6` `6.12.0` (which leaked a `None` refcount on every null-returning Qt call on Python `< 3.12`) to **Python 3.13**, `PySide6`/`shiboken6` `6.12.1` (blocking `6.12.0` in `pyproject.toml`), and `Nuitka` `4.4.4`, with a regression test.
+- **Smoother LAN Game Hashing Progress**: throttled `scan_game_files` hashing progress signals to ~20 Hz (while always emitting start and completion) to avoid flooding the Qt event queue on games with thousands of small files.
+- **Tooling & Minimum Python Modernization**: raised `requires-python` to `>=3.11` (Python 3.10 EOL), updated CI `uv` to `0.14.0`, refreshed `urllib3`/`idna` build pins, and enabled `pytest` 9 / `mypy` 2 support.
+
 ## 0.64.0
 
 - **Dedicated Cleanup Tab**: moved file cleanup, old save version review, expanded game uninstallation, components management (Proton, umu, Steam Runtime, MangoHud, OptiScaler, tools), and app removal into a top-level **Cleanup** tab that auto-scans on first open, shows item counts on filter pills, keeps installed game shader caches and saves out of automatic selection, and breaks down old save versions by origin (`Local network backup` vs `Sync folder`).

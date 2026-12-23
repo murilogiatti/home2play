@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
-  NUITKA_VERSION: "4.3.5"
+  NUITKA_VERSION: "4.4.4"
   APPIMAGE_ARTIFACT: home2play-AppImage
 
 jobs:
@@ -87,7 +87,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.13"]  # oldest supported, the AppImage build, newest
+        python-version: ["3.11", "3.13"]  # oldest supported, the AppImage build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -95,7 +95,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.5"
+          version: "0.14.0"
           enable-cache: false
       - name: Cache uv downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -111,7 +111,7 @@ jobs:
           if [ -n "$missing" ]; then sudo apt-get -o Acquire::Languages=none update -qq && sudo apt-get install -y --no-install-recommends $missing; fi
           uv pip install --system -e '.[dev]'
       - name: Lint and check types
-        if: matrix.python-version == '3.11'
+        if: matrix.python-version == '3.13'
         run: |
           ruff check .
           mypy src
@@ -131,10 +131,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Set up Python 3.11
+      - name: Set up Python 3.13
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: "3.11"
+          python-version: "3.13"
 
       - name: Install system graphics and build dependencies
         run: |
@@ -145,7 +145,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.5"
+          version: "0.14.0"
           enable-cache: false
 
       # Caches written from the default branch are readable by tag and manual runs.
@@ -155,17 +155,17 @@ jobs:
           path: |
             ~/.cache/ccache-nuitka
             ~/.cache/Nuitka
-          key: nuitka-${{ runner.os }}-${{ env.NUITKA_VERSION }}-${{ github.sha }}
+          key: nuitka-${{ runner.os }}-py313-${{ env.NUITKA_VERSION }}-${{ github.sha }}
           restore-keys: |
-            nuitka-${{ runner.os }}-${{ env.NUITKA_VERSION }}-
+            nuitka-${{ runner.os }}-py313-${{ env.NUITKA_VERSION }}-
 
       - name: Cache uv downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/uv
-          key: uv-${{ runner.os }}-build-${{ hashFiles('pyproject.toml', 'requirements-build.txt') }}
+          key: uv-${{ runner.os }}-build-py313-${{ hashFiles('pyproject.toml', 'requirements-build.txt') }}
           restore-keys: |
-            uv-${{ runner.os }}-build-
+            uv-${{ runner.os }}-build-py313-
 
       - name: Cache compiled OpenSSL LTS and appimagetool
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

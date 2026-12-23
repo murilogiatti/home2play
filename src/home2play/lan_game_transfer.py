@@ -1594,8 +1594,15 @@ def send_game_to_peer(
             time.sleep(OFFER_POLL_SECS)
 
         # 3. Hash game files and exchange manifest (gets missing list for resume).
+        last_hash_emit = 0.0
+
         def _hash_prog(done: int, tot: int, rel: str) -> None:
-            if on_progress is not None:
+            nonlocal last_hash_emit
+            if on_progress is None:
+                return
+            now = time.monotonic()
+            if done == 0 or rel == "" or done >= tot or (now - last_hash_emit) >= 0.05:
+                last_hash_emit = now
                 on_progress(GameTransferProgress("hashing", done, tot, 0, file_count, rel))
 
         entries, exact_total = scan_game_files(game, cancelled=cancelled, on_progress=_hash_prog)

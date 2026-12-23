@@ -732,3 +732,22 @@ class UiUxSimplificationTests(unittest.TestCase):
                     app.processEvents()
                     win.close()
                     app.processEvents()
+
+    def test_pyside6_null_widget_calls_do_not_drop_none_refcount(self) -> None:
+        """PySide6/shiboken6 6.12.0 leaked a None refcount per null-widget call on Python <3.12."""
+        import gc
+        import sys
+
+        import PySide6
+        from PySide6.QtWidgets import QApplication
+
+        self.assertNotEqual(PySide6.__version__, "6.12.0")
+        _app = QApplication.instance() or QApplication([])
+        if sys.version_info < (3, 12):
+            gc.collect()
+            before = sys.getrefcount(None)
+            for _ in range(500):
+                QApplication.activeModalWidget()
+            gc.collect()
+            after = sys.getrefcount(None)
+            self.assertGreaterEqual(after, before)
