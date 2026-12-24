@@ -403,13 +403,13 @@ def open_devices_dialog(win: MainWindow, *, parent: QWidget | None = None) -> No
                 local_ips = ips
                 _show_local_addresses()
                 _fit_height()
-            w = SteamOpWorker(lambda: discover_peers(interfaces=interfaces))
+            w = SteamOpWorker(lambda: discover_peers(interfaces=interfaces), read_only=True)
             win._track_worker(w)
             w.finished_ok.connect(_show_discovered)
             w.failed.connect(lambda _err: _show_discovered([]))
             w.start()
 
-        w = SteamOpWorker(_read_addrs)
+        w = SteamOpWorker(_read_addrs, read_only=True)
         win._track_worker(w)
         w.finished_ok.connect(_ready)
         w.failed.connect(lambda _err: _ready(([], [])))
@@ -445,7 +445,8 @@ def open_devices_dialog(win: MainWindow, *, parent: QWidget | None = None) -> No
 
     dlg.finished.connect(_on_finished)
     _load_peers()
-    QTimer.singleShot(0, _start)
+    QTimer.singleShot(0, dlg, _start)
     _refresh_discovery()
     discovery_timer.start()
     dlg.exec()
+    dlg.deleteLater()

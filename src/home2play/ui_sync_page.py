@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QCheckBox,
+    QDialog,
     QFormLayout,
     QHBoxLayout,
     QInputDialog,
@@ -16,6 +20,9 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
+    QMessageBox,
+    QProgressBar,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -24,7 +31,13 @@ from PySide6.QtWidgets import (
 from . import library_extras
 from .app_paths import saves_dir
 from .i18n import tr
-from .lan_game_transfer import GameReceiveController, GameTransferOffer, default_receive_library
+from .lan_game_transfer import (
+    GamePullRequest,
+    GameReceiveController,
+    GameTransferOffer,
+    GameTransferProgress,
+    default_receive_library,
+)
 from .lan_service import LanService, LanServiceLease
 from .lan_sync import (
     DEFAULT_PORT,
@@ -48,8 +61,8 @@ from .mode_switch import STEAM
 from .save_sync import get_skip_device_configs, set_skip_device_configs
 from .standalone import StandaloneGame, list_standalone_games
 from .steam_paths import is_gamescope_session, is_steam_running
-from .ui_cards import FlowLayout, PlainMessageBox, ask_yes_no, note_label, page_layout, section_card
-from .ui_dialogs.game_transfer_dialog import _apply_received_extras, _fmt_bytes
+from .ui_cards import FlowLayout, PlainMessageBox, ask_yes_no, clamp_dialog_size, note_label, page_layout, section_card
+from .ui_dialogs.game_transfer_dialog import _apply_received_extras, _fmt_bytes, _fmt_speed_eta, _pause_button
 from .ui_dialogs.lan_sync_dialog import _ClientPairPrompt, _DiscoveryList, _PairPrompt
 from .ui_storage import StorageLabel, library_space
 from .ui_workers import SteamOpWorker
@@ -59,10 +72,145 @@ if TYPE_CHECKING:
     from .ui import MainWindow
 
 
+class _ActiveTransferDialog(QDialog):
+    """Dedicated dialog showing an active incoming or outgoing LAN game transfer."""
+
+    def __init__(
+        self,
+        parent: QWidget,
+        *,
+        on_pause_toggled: Callable[[bool], None],
+        on_cancel: Callable[[], None],
+    ) -> None:
+        super().__init__(parent)
+        self._on_cancel = on_cancel
+        self._running = False
+        self.setWindowTitle(tr("game_transfer.card_active_transfer"))
+        self.setModal(False)
+        clamp_dialog_size(self, 540, 230, parent)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+
+        self._lbl_header = QLabel("")
+        self._lbl_header.setWordWrap(True)
+        lay.addWidget(self._lbl_header)
+
+        self._prog = QProgressBar()
+        self._prog.setRange(0, 1000)
+        lay.addWidget(self._prog)
+
+        self._lbl_status = note_label("")
+        self._lbl_status.setTextFormat(Qt.TextFormat.PlainText)
+        lay.addWidget(self._lbl_status)
+
+        foot = QHBoxLayout()
+        foot.addStretch(1)
+        self.btn_pause = _pause_button()
+        self.btn_pause.toggled.connect(on_pause_toggled)
+        foot.addWidget(self.btn_pause)
+        self.btn_action = QPushButton(tr("install.btn_cancel"))
+        self.btn_action.setAutoDefault(False)
+        self.btn_action.clicked.connect(self._on_action_clicked)
+        foot.addWidget(self.btn_action)
+        lay.addLayout(foot)
+
+    @property
+    def is_running(self) -> bool:
+        return self._running
+
+    def _on_action_clicked(self) -> None:
+        if self._running:
+            if not ask_yes_no(self, tr("game_transfer.cancel_confirm")):
+                return
+            self._lbl_status.setText(tr("game_transfer.status_cancelling"))
+            self._on_cancel()
+        else:
+            self.hide()
+
+    def closeEvent(self, event: object) -> None:
+        if self._running:
+            self._running = False
+            self._lbl_status.setText(tr("game_transfer.status_cancelling"))
+            self._on_cancel()
+        super().closeEvent(event)  # type: ignore[arg-type]
+
+    def show_progress(self, p: GameTransferProgress) -> None:
+        self._running = True
+        self.btn_action.setText(tr("install.btn_cancel"))
+        title_name = p.game_name or "…"
+        peer = p.peer_device or "peer"
+        if p.direction == "send":
+            self.setWindowTitle(tr("sync_all.sending_game", name=title_name))
+            self._lbl_header.setText(f"{tr('sync_all.sending_game', name=title_name)} → {peer}")
+        else:
+            self.setWindowTitle(tr("sync_all.pulling_game", name=title_name))
+            self._lbl_header.setText(f"{tr('sync_all.pulling_game', name=title_name)} ← {peer}")
+        self.btn_pause.setVisible(
+            p.pausable and p.phase in ("transferring", "remote_pause", "low_battery_pause")
+        )
+        if p.phase == "low_battery_pause":
+            self._lbl_status.setText(tr("game_transfer.low_battery_pause"))
+        elif p.phase == "remote_pause":
+            self._lbl_status.setText(tr("game_transfer.remote_pause"))
+        elif p.phase == "hashing":
+            if p.bytes_total > 0:
+                self._prog.setRange(0, 1000)
+                pct = int(1000 * p.bytes_done / max(1, p.bytes_total))
+                self._prog.setValue(min(1000, pct))
+                self._lbl_status.setText(
+                    tr("game_transfer.status_hashing", done=_fmt_bytes(p.bytes_done), total=_fmt_bytes(p.bytes_total))
+                )
+            else:
+                self._prog.setRange(0, 0)
+                self._lbl_status.setText(tr("game_transfer.status_preparing_recv"))
+        elif p.phase == "committing":
+            self._prog.setRange(0, 0)
+            self._lbl_status.setText(tr("game_transfer.status_committing"))
+        elif p.phase == "transferring":
+            if p.bytes_total > 0:
+                self._prog.setRange(0, 1000)
+                pct = int(1000 * p.bytes_done / max(1, p.bytes_total))
+                self._prog.setValue(min(1000, pct))
+            else:
+                self._prog.setRange(0, 0)
+            extra = _fmt_speed_eta(p)
+            fname = p.current_file.rsplit("/", 1)[-1] if p.current_file else ""
+            key = "game_transfer.status_sending_to" if p.direction == "send" else "game_transfer.status_receiving_from"
+            msg = tr(
+                key,
+                name=title_name,
+                device=peer,
+                done=_fmt_bytes(p.bytes_done),
+                total=_fmt_bytes(p.bytes_total),
+                files=p.files_done,
+                total_files=p.files_total,
+                extra=f" · {extra}" if extra else "",
+            )
+            self._lbl_status.setText(f"{msg}\n{fname}" if fname else msg)
+        if not self.isVisible():
+            self.show()
+            self.raise_()
+
+    def show_finished(self, message: str, *, complete: bool = False) -> None:
+        self._running = False
+        with QSignalBlocker(self.btn_pause):
+            self.btn_pause.setChecked(False)
+        self.btn_pause.hide()
+        self.btn_action.setText(tr("configure.btn_close"))
+        if complete:
+            self._prog.setRange(0, 1000)
+            self._prog.setValue(1000)
+        self._lbl_status.setText(message)
+
+
 class SyncPage(QWidget):
     """Unified LAN Sync tab (pairing, saved devices, save sync, game transfer and config filter)."""
 
     _incoming_offer = Signal(object)
+    _incoming_pull_request = Signal(object)
+    _incoming_progress = Signal(object)
     _incoming_committed = Signal(object, object, str)
 
     def __init__(self, win: MainWindow) -> None:
@@ -75,6 +223,9 @@ class SyncPage(QWidget):
         self._local_ips: list[str] | None = None
         self._displayed_pair = ("", "", False)
         self._discovered: list[DiscoveredPeer] = []
+        self._transfer_last_ts = 0.0
+        self._transfer_paused = False
+        self._transfer_dlg: _ActiveTransferDialog | None = None
 
         body, lay = page_layout(tr("sync_page.title"), tr("sync_page.subtitle"))
         outer = QVBoxLayout(self)
@@ -185,39 +336,56 @@ class SyncPage(QWidget):
         self.btn_sync_all = QPushButton(tr("sync_page.btn_sync_all"))
         self.btn_sync_all.setObjectName("primaryBtn")
         self.btn_sync_all.setAutoDefault(False)
-        self.btn_sync_saves = QPushButton(tr("sync_page.btn_sync_saves"))
-        self.btn_sync_saves.setAutoDefault(False)
         self.btn_send_game = QPushButton(tr("sync_page.btn_send_game"))
         self.btn_send_game.setAutoDefault(False)
-        self.btn_receive_game = QPushButton(tr("sync_page.btn_receive_game"))
-        self.btn_receive_game.setAutoDefault(False)
-        self.btn_network_backups = QPushButton(tr("saves.btn_network_backups"))
-        self.btn_network_backups.setAutoDefault(False)
-        self.btn_sync_folder = QPushButton(tr("saves.btn_sync"))
-        self.btn_sync_folder.setAutoDefault(False)
-        self.btn_sync_folder.clicked.connect(win._open_save_sync_dialog)
-        for btn in (
-            self.btn_sync_all, self.btn_sync_saves, self.btn_send_game,
-            self.btn_receive_game, self.btn_network_backups, self.btn_sync_folder,
-        ):
+        self.btn_more = QPushButton(tr("sync_page.btn_more"))
+        self.btn_more.setAutoDefault(False)
+        more_menu = QMenu(self.btn_more)
+        self.act_sync_folder = QAction(tr("saves.btn_sync"), more_menu)
+        self.act_sync_folder.triggered.connect(win._open_save_sync_dialog)
+        self.act_network_backups = QAction(tr("saves.btn_network_backups"), more_menu)
+        self.act_network_backups.triggered.connect(self._open_network_backups)
+        more_menu.addAction(self.act_sync_folder)
+        more_menu.addAction(self.act_network_backups)
+        self.btn_more.setMenu(more_menu)
+        for btn in (self.btn_sync_all, self.btn_send_game, self.btn_more):
             actions_row.addWidget(btn)
         a_lay.addLayout(actions_row)
         lay.addWidget(actions_card)
         lay.addStretch(1)
 
+        settings_file = win.settings.fileName()
+        settings_fmt = win.settings.format()
+
+        def _thread_safe_extras(g: StandaloneGame) -> tuple[str, str]:
+            from PySide6.QtCore import QSettings
+
+            # QSettings is reentrant (not thread-safe on one shared instance): open a local view on the HTTP thread.
+            local_settings = QSettings(settings_file, settings_fmt)
+            key = f"standalone:{g.game_dir}"
+            return (
+                library_extras.game_note(local_settings, key),
+                library_extras.game_status(local_settings, key),
+            )
+
+        def _thread_safe_artwork(g: StandaloneGame) -> dict[str, Path]:
+            paths = win.paths
+            return collect_game_artwork(
+                "standalone", g.game_dir, paths.grid_dir if paths else None, f"standalone:{g.game_dir}",
+            )
+
         self._recv_controller = GameReceiveController(
             on_offer=self._incoming_offer.emit,
+            on_pull_request=self._incoming_pull_request.emit,
+            on_progress=self._incoming_progress.emit,
             on_committed=self._incoming_committed.emit,
             catalog_provider=list_standalone_games,
-            artwork_provider=lambda g: collect_game_artwork(
-                "standalone", g.game_dir, win.paths.grid_dir if win.paths else None, f"standalone:{g.game_dir}",
-            ),
-            extras_provider=lambda g: (
-                library_extras.game_note(win.settings, f"standalone:{g.game_dir}"),
-                library_extras.game_status(win.settings, f"standalone:{g.game_dir}"),
-            ),
+            artwork_provider=_thread_safe_artwork,
+            extras_provider=_thread_safe_extras,
         )
         self._incoming_offer.connect(self._on_incoming_offer, Qt.ConnectionType.QueuedConnection)
+        self._incoming_pull_request.connect(self._on_incoming_pull_request, Qt.ConnectionType.QueuedConnection)
+        self._incoming_progress.connect(self._on_incoming_progress, Qt.ConnectionType.QueuedConnection)
         self._incoming_committed.connect(self._on_incoming_committed, Qt.ConnectionType.QueuedConnection)
 
         self._poll_timer = QTimer(self)
@@ -241,10 +409,7 @@ class SyncPage(QWidget):
         self.discovery_list.itemDoubleClicked.connect(self._pair_discovered)
         self.discovery_list.pair_requested.connect(self._pair_discovered)
         self.btn_sync_all.clicked.connect(self._open_sync_all)
-        self.btn_sync_saves.clicked.connect(self._open_sync_saves)
         self.btn_send_game.clicked.connect(self._open_send_game)
-        self.btn_receive_game.clicked.connect(self._open_receive_game)
-        self.btn_network_backups.clicked.connect(self._open_network_backups)
 
         self._load_peers()
 
@@ -270,7 +435,13 @@ class SyncPage(QWidget):
             self._refresh_discovery()
 
     def _update_buttons(self) -> None:
-        has_sel = bool(self._selected_peer_id())
+        peer_id = self._selected_peer_id()
+        has_sel = bool(peer_id)
+        peer = list_trusted_peers().get(peer_id) if has_sel else None
+        if peer is not None and peer.get("device"):
+            self.btn_sync_all.setText(tr("sync_page.btn_sync_with", device=peer["device"]))
+        else:
+            self.btn_sync_all.setText(tr("sync_page.btn_sync_all"))
         self.btn_edit.setEnabled(not self._busy and has_sel)
         self.btn_forget.setEnabled(not self._busy and has_sel)
         self.btn_sync_all.setEnabled(not self._busy and has_sel)
@@ -324,6 +495,20 @@ class SyncPage(QWidget):
             else:
                 self._host_prompt.hide()
                 self._load_peers()
+        # Guard against stale transfer dialog if the peer disconnected abruptly without /cancel.
+        last_seen = max(self._transfer_last_ts, self._recv_controller.last_activity)
+        if (
+            self._transfer_dlg is not None
+            and self._transfer_dlg.isVisible()
+            and self._transfer_dlg.is_running
+            and not self._transfer_paused
+            and act.active_requests == 0
+            and last_seen > 0.0
+            and (time.monotonic() - last_seen) > 65.0
+        ):
+            self._transfer_last_ts = 0.0
+            self._recv_controller.cancel_active()
+            self._transfer_dlg.show_finished(tr("game_transfer.status_disconnected"))
 
     def _decide_host_pair(self, accepted: bool) -> None:
         pair_id, _sas, _acc = self._displayed_pair
@@ -456,13 +641,13 @@ class SyncPage(QWidget):
             if not self._pair_section.isVisible():
                 self._discovering = False
                 return
-            w = SteamOpWorker(lambda: discover_peers(interfaces=interfaces))
+            w = SteamOpWorker(lambda: discover_peers(interfaces=interfaces), read_only=True)
             self._win._track_worker(w)
             w.finished_ok.connect(self._show_discovered)
             w.failed.connect(lambda _err: self._show_discovered([]))
             w.start()
 
-        w = SteamOpWorker(_read_addrs)
+        w = SteamOpWorker(_read_addrs, read_only=True)
         self._win._track_worker(w)
         w.finished_ok.connect(_ready)
         w.failed.connect(lambda _err: _ready(([], [])))
@@ -485,6 +670,78 @@ class SyncPage(QWidget):
             return
         open_sync_all_dialog(self._win, peer_id, parent=self)
 
+    def _ensure_transfer_dialog(self) -> _ActiveTransferDialog:
+        if self._transfer_dlg is None:
+            self._transfer_dlg = _ActiveTransferDialog(
+                self._win,
+                on_pause_toggled=self._on_transfer_pause_toggled,
+                on_cancel=self._cancel_active_transfer,
+            )
+        return self._transfer_dlg
+
+    def _on_transfer_pause_toggled(self, checked: bool) -> None:
+        self._transfer_paused = checked
+        self._recv_controller.set_paused(checked)
+
+    def _cancel_active_transfer(self) -> None:
+        self._recv_controller.cancel_active()
+
+    def _on_incoming_progress(self, p: GameTransferProgress) -> None:
+        if not self._active:
+            return
+        self._transfer_last_ts = time.monotonic()
+        dlg = self._ensure_transfer_dialog()
+        if p.phase == "cancelled":
+            self._transfer_paused = False
+            dlg.show_finished(tr("game_transfer.status_cancelled"))
+            self._lbl_status.clear()
+            return
+        if p.phase == "done":
+            self._transfer_paused = False
+            if p.direction == "send" and p.game_name:
+                msg = tr("game_transfer.status_pull_done", name=p.game_name, device=p.peer_device or "peer")
+                self._lbl_status.setText(msg)
+                dlg.show_finished(msg, complete=True)
+            else:
+                dlg.show_finished(tr("game_transfer.recv_done", name=p.game_name or "…"), complete=True)
+            return
+        if p.phase in ("low_battery_pause", "remote_pause"):
+            self._transfer_paused = True
+        else:
+            self._transfer_paused = dlg.btn_pause.isChecked()
+        dlg.show_progress(p)
+
+    def _on_incoming_pull_request(self, req: GamePullRequest) -> None:
+        if not self._active:
+            self._recv_controller.decline_pull(req.session_id)
+            return
+        prompt = tr(
+            "game_transfer.pull_request_confirm",
+            device=req.peer_device or "peer",
+            name=req.game_name,
+            size=_fmt_bytes(req.total_bytes),
+            count=req.file_count,
+        )
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle(tr("sync_page.title"))
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(prompt)
+        btn_once = box.addButton(tr("game_transfer.btn_allow_once"), QMessageBox.ButtonRole.AcceptRole)
+        btn_session = box.addButton(tr("game_transfer.btn_allow_session"), QMessageBox.ButtonRole.YesRole)
+        btn_decline = box.addButton(tr("game_transfer.btn_decline"), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(btn_once)
+        box.setEscapeButton(btn_decline)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked == btn_session:
+            self._recv_controller.approve_peer_pulls(req.peer_id)
+            self._recv_controller.accept_pull(req.session_id)
+        elif clicked == btn_once:
+            self._recv_controller.accept_pull(req.session_id)
+        else:
+            self._recv_controller.decline_pull(req.session_id)
+
     def _on_incoming_offer(self, offer: GameTransferOffer) -> None:
         if not self._active:
             self._recv_controller.decline_offer(offer.session_id)
@@ -506,34 +763,69 @@ class SyncPage(QWidget):
             self._recv_controller.decline_offer(offer.session_id)
 
     def _on_incoming_committed(self, game: StandaloneGame, offer: GameTransferOffer, target_mode: str) -> None:
+        if self._win._closed or self._win._closing_pending:
+            return
         _apply_received_extras(self._win, game, offer)
-        if target_mode == STEAM and self._win.paths is not None and not self._win._vdf_corrupt:
-            if is_gamescope_session() or (
-                is_steam_running() and not ask_yes_no(self, tr("game_transfer.close_steam_confirm", name=game.name))
-            ):
-                self._win.enqueue_vdf_edit(
-                    QueuedVdfEdit(
-                        f"add_installed_game:{game.uid}",
-                        "add_installed_game",
-                        0,
-                        game.name,
-                        {"game_dir": str(game.game_dir), "uid": game.uid},
+        replica_root = saves_dir() / "lan_sync_replica"
+
+        def _apply_save_job() -> bool:
+            from .save_sync import SyncGameTarget, apply_lan_saves_auto
+
+            auto_res = apply_lan_saves_auto(
+                [SyncGameTarget(game.name, game.prefix_dir, game.game_dir, game.steam_appid)],
+                replica_root,
+            )
+            return bool(auto_res.applied)
+
+        def _after_save(save_applied_obj: object) -> None:
+            if self._win._closed or self._win._closing_pending:
+                return
+            save_applied = bool(save_applied_obj)
+            if target_mode == STEAM and self._win.paths is not None and not self._win._vdf_corrupt:
+                if (
+                    not self._active
+                    or is_gamescope_session()
+                    or (
+                        is_steam_running()
+                        and not ask_yes_no(self, tr("game_transfer.close_steam_confirm", name=game.name))
                     )
-                )
-            else:
-                paths = self._win.paths
-                w = SteamOpWorker(
-                    lambda: __import__("home2play.mode_switch", fromlist=["switch_to_steam"]).switch_to_steam(
-                        paths, game,
-                    ),
-                    need_steam_closed=is_steam_running(),
-                    restart_if_was_running=True,
-                )
-                self._win._track_worker(w)
-                w.finished_ok.connect(lambda _r: self._win._refresh_shortcuts())
-                w.start()
-        self._lbl_status.setText(tr("game_transfer.recv_done", name=game.name))
-        self._win._refresh_shortcuts()
+                ):
+                    self._win.enqueue_vdf_edit(
+                        QueuedVdfEdit(
+                            f"add_installed_game:{game.uid}",
+                            "add_installed_game",
+                            0,
+                            game.name,
+                            {"game_dir": str(game.game_dir), "uid": game.uid},
+                        )
+                    )
+                else:
+                    paths = self._win.paths
+                    w = SteamOpWorker(
+                        lambda: __import__("home2play.mode_switch", fromlist=["switch_to_steam"]).switch_to_steam(
+                            paths, game,
+                        ),
+                        need_steam_closed=is_steam_running(),
+                        restart_if_was_running=True,
+                    )
+                    self._win._track_worker(w)
+                    w.finished_ok.connect(lambda _r: self._win._refresh_shortcuts())
+                    w.failed.connect(self._win._on_background_failed)
+                    w.start()
+            self._lbl_status.setText(
+                tr("game_transfer.recv_done_with_save" if save_applied else "game_transfer.recv_done", name=game.name)
+            )
+            self._win._refresh_shortcuts()
+
+        def _save_failed(err: str) -> None:
+            logging.debug("Auto-applying received save for %s skipped: %s", game.name, err)
+            _after_save(False)
+
+        save_worker = SteamOpWorker(_apply_save_job)
+        self._win._track_worker(save_worker)
+        save_worker.finished_ok.connect(_after_save)
+        save_worker.failed.connect(_save_failed)
+        save_worker.start()
 
     def _open_sync_saves(self) -> None:
         from .ui_dialogs.lan_sync_dialog import open_lan_sync_dialog
@@ -541,28 +833,23 @@ class SyncPage(QWidget):
         peer_id = self._selected_peer_id()
         self._run_with_released_lease(lambda: open_lan_sync_dialog(self._win, initial_peer_id=peer_id))
 
-    def _open_receive_game(self) -> None:
-        from .ui_dialogs.game_transfer_dialog import open_receive_game_dialog
-
-        self._run_with_released_lease(lambda: open_receive_game_dialog(self._win))
-
     def _open_send_game(self) -> None:
         from .standalone import list_standalone_games
         from .ui_dialogs.game_transfer_dialog import open_send_game_dialog
 
-        games = sorted(list_standalone_games(), key=lambda g: g.name.casefold())
+        raw_games = (
+            list(self._win._standalone_games)
+            if getattr(self._win, "_library_loaded", False) and self._win._standalone_games
+            else list_standalone_games()
+        )
+        games = sorted(raw_games, key=lambda g: g.name.casefold())
         if not games:
             PlainMessageBox.information(self, tr("sync_page.title"), tr("sync_page.no_games_to_send"))
             return
-        names = [g.name for g in games]
-        picked, ok = QInputDialog.getItem(
-            self, tr("sync_page.btn_send_game"), tr("sync_page.pick_game_to_send"), names, 0, False,
+        peer_id = self._selected_peer_id()
+        self._run_with_released_lease(
+            lambda: open_send_game_dialog(self._win, None, games=games, initial_peer_id=peer_id)
         )
-        if not ok or not picked:
-            return
-        game = games[names.index(picked)]
-        row_key = f"standalone:{game.game_dir}"
-        self._run_with_released_lease(lambda: open_send_game_dialog(self._win, game, row_key=row_key))
 
     def _open_network_backups(self) -> None:
         from .ui_dialogs.save_sync_dialog import open_save_sync_dialog
@@ -573,6 +860,7 @@ class SyncPage(QWidget):
         if self._win._closing_pending:
             return
         self._active = True
+        self._client_prompt.reset()
         with QSignalBlocker(self.chk_skip_configs):
             self.chk_skip_configs.setChecked(get_skip_device_configs(self._win.settings))
         self._load_peers()
@@ -598,6 +886,12 @@ class SyncPage(QWidget):
 
     def on_leave(self) -> None:
         self._active = False
+        self._recv_controller.clear_approved_pull_peers()
+        self._recv_controller.cancel_active()
+        if self._transfer_dlg is not None:
+            self._transfer_dlg._running = False
+            if self._transfer_dlg.isVisible():
+                self._transfer_dlg.hide()
         self._poll_timer.stop()
         self._discovery_timer.stop()
         self._client_prompt.cancel_on_close()

@@ -1210,8 +1210,7 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
         return
     win._begin_busy("maint")
     win.status_label.setText(tr("runtime.uninstall_loading"))
-    loader = SteamOpWorker(lambda: list_runtimes(win.paths))
-    loader.read_only = True  # type: ignore[attr-defined]
+    loader = SteamOpWorker(lambda: list_runtimes(win.paths), read_only=True)
     win._track_worker(loader)
 
     def _show(res: object) -> None:

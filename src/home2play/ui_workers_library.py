@@ -525,6 +525,7 @@ class LaunchPrepWorker(QThread):
 class SteamRunningWorker(QThread):
     """Check whether Steam is currently running."""
 
+    read_only = True
     ready = Signal(bool)
     failed = Signal(str)
 
@@ -571,6 +572,7 @@ class RemoveShortcutWorker(QThread):
 class DirStatsWorker(QThread):
     """Compute item count and byte size for a game directory."""
 
+    read_only = True
     ready = Signal(int, object)  # byte size as object: a Qt int is 32-bit and games pass 2 GiB
 
     def __init__(

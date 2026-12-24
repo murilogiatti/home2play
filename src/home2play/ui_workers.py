@@ -132,7 +132,9 @@ class ExtractWorker(QThread):
                 self.folder_name = classify.suggest_install_name(info)
             if info.installer is not None and info.kind in (classify.GOG_SETUP, classify.REPACK, classify.INSTALLER):
                 target = self.dest_root / sanitize_folder_name(self.folder_name)
-                if info.installer.resolve().is_relative_to(target.resolve()):
+                in_target = info.installer.resolve().is_relative_to(target.resolve())
+                non_empty_existing = target.exists() and (not target.is_dir() or any(target.iterdir()))
+                if in_target or (info.kind != classify.GOG_SETUP and non_empty_existing):
                     index = 2
                     while True:
                         candidate = target.with_name(f"{target.name} ({index})")
@@ -271,12 +273,14 @@ class SteamOpWorker(QThread):
         restart_if_was_running: bool = True,
         *,
         op_name: str = "",
+        read_only: bool = False,
     ) -> None:
         super().__init__()
         self.fn = fn
         self.need_steam_closed = need_steam_closed
         self.restart_if_was_running = restart_if_was_running
         self.op_name = op_name
+        self.read_only = read_only
         self.closed_steam = False  # True once this worker shut Steam down (the window may offer a restart)
         self.restart_failed = False
         self._cancel_event = threading.Event()

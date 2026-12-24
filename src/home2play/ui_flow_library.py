@@ -240,6 +240,7 @@ class LibraryFlow:
             QTimer.singleShot(0, cast("MainWindow", self), self._report_interrupted_moves)
             QTimer.singleShot(0, cast("MainWindow", self), self._start_mount_poll)
         self._library_loaded = True
+        self._library_loaded_at = time.monotonic()
         self._library_size_timer.stop()
         if self._library_size_worker is not None:
             self._library_size_worker.requestInterruption()
@@ -408,10 +409,12 @@ class LibraryFlow:
         self, entries: list[ShortcutEntry], games: list[StandaloneGame],
         external: list[ExternalLauncherGame], paths: SteamPaths | None,
     ) -> None:
-        worker = SteamOpWorker(lambda: compute_library_sizes(
-            entries, games, external, paths, cancelled=worker.isInterruptionRequested,
-        ))
-        worker.read_only = True  # type: ignore[attr-defined]  # closing never waits for it on screen
+        worker = SteamOpWorker(
+            lambda: compute_library_sizes(
+                entries, games, external, paths, cancelled=worker.isInterruptionRequested,
+            ),
+            read_only=True,
+        )  # closing never waits for it on screen
         self._library_size_worker = worker
         self._track_worker(worker)
 
@@ -433,6 +436,7 @@ class LibraryFlow:
                     cell = _SortableTableItem(text, size if size is not None else -1)
                     cell.setToolTip(tr("library.size_hint"))
                     table.setItem(row, 5, cell)
+                    name.setData(Qt.ItemDataRole.UserRole + 3, None)
                 table.setSortingEnabled(True)
             finally:
                 table.blockSignals(False)
@@ -567,11 +571,18 @@ class LibraryFlow:
                 else:
                     source_ok = source_filter == "all" or kind == source_filter
                 status_ok = status_filter == "all" or statuses.get(row_key, "") == status_filter
-                query_ok = not query or any(
-                    query in cell.text().lower()
-                    for column in range(col_count)
-                    if (cell := table.item(i, column)) is not None
-                )
+                if not query:
+                    query_ok = True
+                else:
+                    haystack = item.data(Qt.ItemDataRole.UserRole + 3)
+                    if not isinstance(haystack, str):
+                        haystack = "\n".join(
+                            cell.text().lower()
+                            for column in range(col_count)
+                            if (cell := table.item(i, column)) is not None
+                        )
+                        item.setData(Qt.ItemDataRole.UserRole + 3, haystack)
+                    query_ok = query in haystack
                 visible = source_ok and status_ok and query_ok
                 table.setRowHidden(i, not visible)
                 if visible:
@@ -779,7 +790,7 @@ class LibraryFlow:
                 batch, cancelled=lambda: self._closing_pending or self._closed or worker.isInterruptionRequested(),
             )
         )
-        worker.read_only = True  # type: ignore[attr-defined]
+        worker.read_only = True
         self._protondb_worker = worker
         self._track_worker(worker)
 
@@ -985,6 +996,8 @@ class LibraryFlow:
         """Coming back to the window reloads the Library (there is no Refresh button), at most every 30 s."""
         from .ui import PAGE_LIBRARY
 
+        if self._closed or self._closing_pending:
+            return
         if state != Qt.ApplicationState.ApplicationActive or not self.isVisible():
             return
         if self._steam_busy or self.stack.currentIndex() != PAGE_LIBRARY:

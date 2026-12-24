@@ -29,7 +29,7 @@ class LanServiceLease:
         if self._released:
             return
         self._released = True
-        self._manager._release(self._services)
+        self._manager._release(self, self._services)
 
     def __enter__(self) -> LanServiceLease:
         return self
@@ -56,6 +56,8 @@ class LanService:
         self._lock = threading.Lock()
         self._server: LanSyncServer | None = None
         self._counts: dict[str, int] = {}
+        self._saves_stack: list[tuple[LanServiceLease, Path | None, Any, Any]] = []
+        self._game_transfer_stack: list[tuple[LanServiceLease, Any]] = []
 
     @property
     def server(self) -> LanSyncServer | None:
@@ -101,18 +103,37 @@ class LanService:
                     srv.configure_game_transfer(game_transfer_handler)
                 for svc in unique:
                     srv.set_service_enabled(svc, True)
+            lease = LanServiceLease(self, srv, unique)
+            if "saves" in unique:
+                self._saves_stack.append((lease, repo_root, running_slugs, refresh_replica))
+            if "game_receive" in unique:
+                self._game_transfer_stack.append((lease, game_transfer_handler))
             for svc in unique:
                 self._counts[svc] = self._counts.get(svc, 0) + 1
-            return LanServiceLease(self, srv, unique)
+            return lease
 
-    def _release(self, services: tuple[str, ...]) -> None:
+    def _release(self, lease: LanServiceLease, services: tuple[str, ...]) -> None:
         to_stop: LanSyncServer | None = None
         with self._lock:
             srv = self._server
+            if "saves" in services:
+                self._saves_stack = [entry for entry in self._saves_stack if entry[0] is not lease]
+            if "game_receive" in services:
+                self._game_transfer_stack = [entry for entry in self._game_transfer_stack if entry[0] is not lease]
             for svc in services:
                 rem = self._counts.get(svc, 0) - 1
                 if rem > 0:
                     self._counts[svc] = rem
+                    if srv is not None:
+                        if svc == "game_receive" and self._game_transfer_stack:
+                            srv.configure_game_transfer(self._game_transfer_stack[-1][1])
+                        elif svc == "saves" and self._saves_stack:
+                            _, prev_root, prev_running, prev_refresh = self._saves_stack[-1]
+                            srv.configure_saves(
+                                prev_root or srv.repo_root,
+                                running_slugs=prev_running,
+                                refresh_replica=prev_refresh,
+                            )
                 else:
                     self._counts.pop(svc, None)
                     if srv is not None:
@@ -137,6 +158,8 @@ class LanService:
     def stop_all(self) -> None:
         with self._lock:
             self._counts.clear()
+            self._saves_stack.clear()
+            self._game_transfer_stack.clear()
             srv = self._server
             self._server = None
         if srv is not None:

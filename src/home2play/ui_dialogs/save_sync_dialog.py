@@ -2326,16 +2326,24 @@ def open_save_sync_dialog(
                 if dlg_alive["open"]:
                     lbl_status.setText(tr("save_sync.cleanup_done", freed=format_size_bytes(released)))
 
+            def _cleanup_err(err: str) -> None:
+                if dlg_alive["open"]:
+                    lbl_status.setText(tr("worker.failed", err=err))
+
             worker2 = SteamOpWorker(_apply)
             win._track_worker(worker2)
             worker2.finished_ok.connect(_finished)
-            worker2.failed.connect(lambda err: lbl_status.setText(tr("worker.failed", err=err)))
+            worker2.failed.connect(_cleanup_err)
             worker2.start()
+
+        def _plan_err(err: str) -> None:
+            if dlg_alive["open"]:
+                lbl_status.setText(tr("worker.failed", err=err))
 
         worker = SteamOpWorker(_plan)
         win._track_worker(worker)
         worker.finished_ok.connect(_planned)
-        worker.failed.connect(lambda err: lbl_status.setText(tr("worker.failed", err=err)))
+        worker.failed.connect(_plan_err)
         worker.start()
 
     btn_cleanup.clicked.connect(_cleanup_old_versions)

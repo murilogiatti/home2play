@@ -121,10 +121,15 @@ def test_sync_dialog_updates_both_directions(tmp_path: Path) -> None:
         assert "Peer" in send.text() and "Insufficient" in send.text()
         assert send.warning and send.fraction == 1
         assert "This device" in receive.text() and "2.0 GB" in receive.text()
+        app.processEvents()
+        list_height_all = items.height()
+        assert list_height_all >= 180
         items.item(0).setCheckState(Qt.CheckState.Unchecked)
         assert send.isHidden() and not receive.isHidden()
         items.item(1).setCheckState(Qt.CheckState.Unchecked)
         assert receive.isHidden()
+        app.processEvents()
+        assert items.height() == list_height_all
         dlg.reject()
         return 0
 

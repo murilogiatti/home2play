@@ -758,14 +758,19 @@ def _find_orphan_compatdata(ctx: _ScanContext) -> Iterator[_Found]:
     paths = ctx.paths
     if paths is None or not ctx.shortcuts_readable:
         return
-    if ctx.unavailable_games or ctx.unmounted_steam_library:
+    if ctx.unavailable_games or ctx.unmounted_steam_library or ctx.external_scan_failed:
         return
+    protected_prefixes = ctx.standalone_prefix_paths | ctx.active_external_prefixes
     for child in _compatdata_children(ctx):
         if _is_active_appid_dir(ctx, child) is not False:
             continue
         try:
             child_resolved = child.resolve()
             if _is_prefix_referenced_by_shortcuts(child_resolved, ctx.all_user_entries):
+                continue
+            if child_resolved in protected_prefixes or any(
+                p.is_relative_to(child_resolved) for p in protected_prefixes
+            ):
                 continue
         except OSError:
             continue
@@ -1131,10 +1136,71 @@ def _managed_leftover_name(folder: Path, live_ids: set[str]) -> bool:
         return False
 
 
+def _find_lan_transfer_leftovers(ctx: _ScanContext) -> Iterator[_Found]:
+    """Detect interrupted LAN game staging folders and orphan LAN save sync temp files."""
+    from . import library as lib
+    from .lan_game_transfer import STAGING_MARKER, STAGING_PREFIX
+    from .lan_sync import LAN_TEMP_RE
+    from .standalone import get_games_dir
+
+    cutoff = time.time() - 60.0
+    roots = {item.root for item in ctx.libraries if item.available}
+    if ctx._custom_home:
+        roots.add(ctx.home / LIBRARY_DIRNAME)
+    else:
+        roots.add(lib.internal_library_root())
+
+    game_roots = {r / lib.GAMES for r in roots}
+    if not ctx._custom_home:
+        game_roots.add(get_games_dir())
+
+    for games_root in game_roots:
+        if not _safe_scan_root(games_root):
+            continue
+        for folder in games_root.iterdir():
+            if not folder.name.startswith(STAGING_PREFIX) or folder.is_symlink() or not folder.is_dir():
+                continue
+            marker = folder / STAGING_MARKER
+            if marker.is_symlink() or not marker.is_file():
+                continue
+            # Skip active transfers (folder or any .part-*.tmp modified within the last 60s).
+            try:
+                if folder.lstat().st_mtime >= cutoff:
+                    continue
+                active = any(
+                    not p.is_symlink() and p.lstat().st_mtime >= cutoff
+                    for p in folder.rglob(".part-*.tmp")
+                )
+                if active:
+                    continue
+            except OSError:
+                continue
+            yield _plain("Incomplete LAN Transfer", folder.name, folder), 0
+
+    from .app_paths import saves_dir
+
+    replica_dir = (saves_dir(home=ctx.home) if ctx._custom_home else saves_dir()) / "lan_sync_replica"
+    if _safe_scan_root(replica_dir):
+        for root_str, _dirs, files in os.walk(replica_dir, followlinks=False):
+            cur = Path(root_str)
+            for fname in files:
+                if not LAN_TEMP_RE.search(fname):
+                    continue
+                fpath = cur / fname
+                try:
+                    st = fpath.lstat()
+                    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or st.st_mtime >= cutoff:
+                        continue
+                    yield _plain("LAN Sync Temp File", fpath.name, fpath, size_bytes=st.st_size), None
+                except OSError:
+                    continue
+
+
 RULES: tuple[CleanupRule, ...] = (
     CleanupRule("launcher_prefixes", "launchers", _find_launcher_prefixes),
     CleanupRule("imported_save_backups", "saves", _find_imported_save_backups),
     CleanupRule("duplicate_save_snapshots", "saves", _find_duplicate_save_snapshots),
+    CleanupRule("lan_transfer_leftovers", "games", _find_lan_transfer_leftovers),
     CleanupRule("library_leftovers", "games", _find_library_leftovers),
     CleanupRule("library_prefixes", "games", _find_library_prefixes),
     CleanupRule("compatdata_backups", "games", _find_compatdata_backups),
@@ -1212,7 +1278,12 @@ def find_cleanup_candidates(
 
 def is_default_checked(cand: CleanupCandidate) -> bool:
     """Return True if a candidate is safe to pre-select for the 1-click clean."""
-    if cand.review_only or cand.category in ("Orphan Game Prefix", "Imported Save Backup", "Duplicate Save Snapshot"):
+    if cand.review_only or cand.category in (
+        "Orphan Game Prefix",
+        "Imported Save Backup",
+        "Duplicate Save Snapshot",
+        "Incomplete LAN Transfer",
+    ):
         return False
     if not GROUP_DEFAULT_CHECKED.get(cand.group, True):
         return False

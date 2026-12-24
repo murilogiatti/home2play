@@ -656,7 +656,7 @@ def test_saves_can_open_existing_network_backups_without_starting_a_share(tmp_pa
     share = mock.Mock()
     monkeypatch.setattr("home2play.ui_dialogs.lan_sync_dialog.open_lan_sync_dialog", share)
     try:
-        win.sync_page.btn_network_backups.click()
+        win.sync_page.act_network_backups.trigger()
         open_review.assert_called_once_with(win, folder_override=tmp_path / "lan_sync_replica")
         share.assert_not_called()
         assert not (tmp_path / "lan_sync_replica").exists()

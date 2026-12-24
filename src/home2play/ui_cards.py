@@ -118,8 +118,11 @@ def collect_log_for_clipboard(
         lines = extra_text.splitlines()
         text = "\n".join(lines[-max_lines:]).strip()
     if not text:
-        fallback = data_dir(home=home) / "logs" / "home2play.log"
-        text = _read_tail_lines(fallback, max_lines)
+        primary = data_dir(home=home) / "home2play.log"
+        text = _read_tail_lines(primary, max_lines)
+        if not text:
+            legacy = data_dir(home=home) / "logs" / "home2play.log"
+            text = _read_tail_lines(legacy, max_lines)
     return mask_home_path(text, home=home)
 
 
@@ -152,16 +155,19 @@ class PlainMessageBox:
             if copy_log is not None
             else None
         )
-        while True:
-            res = box.exec()
-            if copy_btn is not None and box.clickedButton() is copy_btn:
-                payload = copy_log() if callable(copy_log) else copy_log
-                if (cb := QApplication.clipboard()) is not None:
-                    cb.setText(payload or "")
-                copy_btn.setText(tr("common.log_copied"))
-                copy_btn.setEnabled(False)
-                continue
-            return QMessageBox.StandardButton(res)
+        try:
+            while True:
+                res = box.exec()
+                if copy_btn is not None and box.clickedButton() is copy_btn:
+                    payload = copy_log() if callable(copy_log) else copy_log
+                    if (cb := QApplication.clipboard()) is not None:
+                        cb.setText(payload or "")
+                    copy_btn.setText(tr("common.log_copied"))
+                    copy_btn.setEnabled(False)
+                    continue
+                return QMessageBox.StandardButton(res)
+        finally:
+            box.deleteLater()
 
     @staticmethod
     def information(
@@ -217,7 +223,10 @@ def ask_yes_no(
     box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
     box.setDefaultButton(QMessageBox.StandardButton.No)
     box.setEscapeButton(QMessageBox.StandardButton.No)
-    return box.exec() == int(QMessageBox.StandardButton.Yes)
+    try:
+        return box.exec() == int(QMessageBox.StandardButton.Yes)
+    finally:
+        box.deleteLater()
 
 
 class _BusyGuardedDialog(QDialog):
@@ -534,6 +543,8 @@ def _format_cleanup_candidate_label(cand: CleanupCandidate) -> str:
         "App Cache": tr("cleanup.cat_cache"),
         "Old Proton/Runtime": tr("cleanup.cat_runtime"),
         "Empty Game Folder": tr("cleanup.cat_empty_game"),
+        "Incomplete LAN Transfer": tr("cleanup.cat_lan_staging"),
+        "LAN Sync Temp File": tr("cleanup.cat_lan_temp"),
         "Unregistered Game Folder": tr("cleanup.cat_unknown_game"),
         "Orphan Game Prefix": tr("cleanup.cat_game_prefix"),
         "Orphan Game Logs": tr("cleanup.cat_game_logs"),

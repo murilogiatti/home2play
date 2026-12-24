@@ -83,8 +83,7 @@ def refresh_hardware_card(win: MainWindow) -> None:
     """Fill the card in the background (vulkaninfo, for the Mesa version, takes about half a second)."""
     from .ui_workers import SteamOpWorker
 
-    worker = SteamOpWorker(lambda: (hardware(), mesa_version()))
-    worker.read_only = True  # type: ignore[attr-defined]
+    worker = SteamOpWorker(lambda: (hardware(), mesa_version()), read_only=True)
     win._track_worker(worker)
 
     def _done(result: object) -> None:

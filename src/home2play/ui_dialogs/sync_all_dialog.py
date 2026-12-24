@@ -10,7 +10,6 @@ from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
-    QFormLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -40,14 +39,14 @@ from ..lan_sync import LanSyncResult, list_trusted_peers, prepare_lan_replica, s
 from ..library import Library, discover_libraries, ensure_library, internal_library_root
 from ..library_art import collect_game_artwork
 from ..mode_switch import STEAM
-from ..save_sync import SyncGameTarget
+from ..save_sync import SyncGameTarget, apply_lan_saves_auto
 from ..standalone import StandaloneGame, list_standalone_games
 from ..steam_paths import is_gamescope_session, is_steam_running
 from ..ui_cards import _dialog_parent, ask_yes_no, clamp_dialog_size, note_label, section_card
 from ..ui_storage import CapacityMeter, library_space
 from ..ui_workers import SteamOpWorker
 from ..vdf_queue import QueuedVdfEdit
-from .game_transfer_dialog import _apply_received_extras, _fmt_bytes, _fmt_speed_eta, _space_summary
+from .game_transfer_dialog import _apply_received_extras, _fmt_bytes, _fmt_speed_eta, _pause_button, _space_summary
 
 if TYPE_CHECKING:
     from ..ui import MainWindow
@@ -60,11 +59,14 @@ class _SyncAllSummary:
     pulled_items: tuple[tuple[StandaloneGame, object], ...]
     saves_result: LanSyncResult | None
     errors: tuple[str, ...]
+    saves_applied: int = 0
+    save_conflicts: int = 0
 
 
 class _SyncAllBridge(QWidget):
     status = Signal(str)
     progress = Signal(int, int)
+    pausable = Signal(bool)
 
 
 def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | None = None) -> None:
@@ -76,7 +78,7 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
 
     dlg = QDialog(parent or _dialog_parent(win))
     dlg.setWindowTitle(tr("sync_all.title", device=peer_name))
-    clamp_dialog_size(dlg, 660, 560, win)
+    clamp_dialog_size(dlg, 680, 600, win)
 
     lay = QVBoxLayout(dlg)
     lay.setContentsMargins(16, 14, 16, 14)
@@ -98,22 +100,28 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
     items_list.setObjectName("sync_all_items")
     items_list.setWordWrap(True)
     items_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    items_list.setMinimumHeight(180)
     i_lay.addWidget(items_list, 1)
 
     lbl_summary = note_label(tr("sync_all.comparing", device=peer_name))
     i_lay.addWidget(lbl_summary)
+    meters_row = QHBoxLayout()
+    meters_row.setContentsMargins(0, 0, 0, 0)
+    meters_row.setSpacing(12)
     sending, receiving = CapacityMeter(), CapacityMeter()
     for meter in (sending, receiving):
         meter.hide()
         meter.setToolTip(tr("storage.plan_tip"))
-        i_lay.addWidget(meter)
+        meters_row.addWidget(meter, 1)
+    i_lay.addLayout(meters_row)
     remote_space = DestinationSpace()
     send_sizes: dict[str, int | None] = {}
 
     # Destination options (only shown when there are remote games available to pull)
     dest_box = QWidget()
-    dest_form = QFormLayout(dest_box)
-    dest_form.setContentsMargins(0, 4, 0, 0)
+    dest_row = QHBoxLayout(dest_box)
+    dest_row.setContentsMargins(0, 4, 0, 0)
+    dest_row.setSpacing(8)
     cmb_lib = QComboBox()
     cmb_mode = QComboBox()
     if not win.mode_env.steamos:
@@ -123,8 +131,10 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
     default_mode = win.mode_env.default_mode
     if (idx := cmb_mode.findData(default_mode)) >= 0:
         cmb_mode.setCurrentIndex(idx)
-    dest_form.addRow(tr("game_transfer.target_library"), cmb_lib)
-    dest_form.addRow(tr("game_transfer.target_mode"), cmb_mode)
+    dest_row.addWidget(QLabel(tr("game_transfer.target_library")))
+    dest_row.addWidget(cmb_lib, 1)
+    dest_row.addWidget(QLabel(tr("game_transfer.target_mode")))
+    dest_row.addWidget(cmb_mode)
     dest_box.hide()
     i_lay.addWidget(dest_box)
     lay.addWidget(items_card, 1)
@@ -144,6 +154,8 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
     btn_apply_saves.hide()
     foot.addWidget(btn_apply_saves)
     foot.addStretch(1)
+    btn_pause = _pause_button()
+    foot.addWidget(btn_pause)
     btn_run = QPushButton(tr("sync_all.btn_sync_selected"))
     btn_run.setObjectName("primaryBtn")
     btn_run.setEnabled(False)
@@ -155,6 +167,8 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
 
     bridge = _SyncAllBridge(dlg)
     cancel_ev = threading.Event()
+    pause_ev = threading.Event()
+    btn_pause.toggled.connect(lambda checked: pause_ev.set() if checked else pause_ev.clear())
     state = {"open": True, "running": False, "loaded": False}
     libraries_list: list[Library] = []
     send_map: dict[str, StandaloneGame] = {}
@@ -230,13 +244,24 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
             if maximum > 0:
                 prog_bar.setValue(min(maximum, val))
 
+    def _on_pausable(can_pause: bool) -> None:
+        if state["open"]:
+            btn_pause.setVisible(can_pause and state["running"])
+
     bridge.status.connect(_on_status, Qt.ConnectionType.QueuedConnection)
     bridge.progress.connect(_on_progress, Qt.ConnectionType.QueuedConnection)
+    bridge.pausable.connect(_on_pausable, Qt.ConnectionType.QueuedConnection)
+
+    def _set_retain_hidden(widget: QWidget, retain: bool) -> None:
+        policy = widget.sizePolicy()
+        policy.setRetainSizeWhenHidden(retain)
+        widget.setSizePolicy(policy)
 
     def _load_plan() -> None:
         state["loaded"] = False
-        sending.hide()
-        receiving.hide()
+        for w_opt in (sending, receiving, dest_box):
+            _set_retain_hidden(w_opt, False)
+            w_opt.hide()
         btn_run.setEnabled(False)
         prog_bar.setRange(0, 0)
         prog_bar.show()
@@ -254,7 +279,7 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
                 sized_send.append((g, sz))
             return sized_send, to_pull, supports_saves, space
 
-        w = SteamOpWorker(_fetch)
+        w = SteamOpWorker(_fetch, read_only=True)
         win._track_worker(w)
 
         def _ok(res: object) -> None:
@@ -299,6 +324,11 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
                     tr("sync_all.plan_summary", send=len(sized_send), pull=len(to_pull))
                 )
             _populate_libraries()
+            # Reserve space for widgets that belong to this plan so toggling checkboxes
+            # never shifts or resizes the games list.
+            _set_retain_hidden(sending, bool(sized_send))
+            _set_retain_hidden(receiving, bool(to_pull))
+            _set_retain_hidden(dest_box, bool(to_pull))
             state["loaded"] = True
             btn_select_all.setEnabled(items_list.count() > 0)
             btn_select_none.setEnabled(items_list.count() > 0)
@@ -399,6 +429,9 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
         target_mode = str(cmb_mode.currentData() or "standalone")
 
         cancel_ev.clear()
+        pause_ev.clear()
+        btn_pause.setChecked(False)
+        btn_pause.hide()
         state["running"] = True
         dest_box.setEnabled(False)
         sending.hide()
@@ -437,18 +470,54 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
             pulled_items: list[tuple[StandaloneGame, object]] = []
             errors: list[str] = []
 
+            def _emit_safe(sig: object, *args: object) -> None:
+                if cancel_ev.is_set() or not state["open"]:
+                    return
+                try:
+                    sig.emit(*args)  # type: ignore[attr-defined]
+                except RuntimeError:
+                    pass
+
             def _emit_game_prog(prefix: str, p: GameTransferProgress) -> None:
+                _emit_safe(
+                    bridge.pausable,
+                    p.pausable and p.phase in ("transferring", "remote_pause", "low_battery_pause"),
+                )
+                if p.phase == "reconnecting":
+                    _emit_safe(bridge.progress, 0, 0)
+                    _emit_safe(bridge.status, tr("game_transfer.reconnecting"))
+                    return
+                if p.phase == "remote_pause":
+                    _emit_safe(bridge.status, tr("game_transfer.remote_pause"))
+                    return
+                if p.phase == "low_battery_pause":
+                    _emit_safe(bridge.status, tr("game_transfer.low_battery_pause"))
+                    return
                 if p.phase == "transferring" and p.bytes_total > 0:
                     pct = int(1000 * p.bytes_done / p.bytes_total)
-                    bridge.progress.emit(pct, 1000)
+                    _emit_safe(bridge.progress, pct, 1000)
                     extra = _fmt_speed_eta(p)
-                    bridge.status.emit(
+                    fname = p.current_file.rsplit("/", 1)[-1] if p.current_file else ""
+                    line = (
                         f"{prefix}: {_fmt_bytes(p.bytes_done)} / {_fmt_bytes(p.bytes_total)}"
+                        + (f" ({p.files_done}/{p.files_total})" if p.files_total else "")
                         + (f" · {extra}" if extra else "")
                     )
+                    if fname:
+                        line += f"\n{fname}"
+                    _emit_safe(bridge.status, line)
+                elif p.phase == "waiting_approval":
+                    _emit_safe(bridge.progress, 0, 0)
+                    _emit_safe(bridge.status, tr("sync_all.status_waiting_approval", prefix=prefix))
+                elif p.phase == "hashing":
+                    _emit_safe(bridge.progress, 0, 0)
+                    _emit_safe(bridge.status, tr("sync_all.status_hashing", prefix=prefix))
+                elif p.phase == "committing":
+                    _emit_safe(bridge.progress, 0, 0)
+                    _emit_safe(bridge.status, tr("sync_all.status_committing", prefix=prefix))
                 else:
-                    bridge.progress.emit(0, 0)
-                    bridge.status.emit(f"{prefix}…")
+                    _emit_safe(bridge.progress, 0, 0)
+                    _emit_safe(bridge.status, f"{prefix}…")
 
             def _make_prog_cb(prefix: str):
                 return lambda p: _emit_game_prog(prefix, p)
@@ -465,6 +534,7 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
                         cover_file=art_files.get("p"),
                         artwork_files=art_files,
                         cancelled=cancel_ev.is_set,
+                        paused=pause_ev.is_set,
                         on_progress=_make_prog_cb(tr("sync_all.sending_game", name=game.name)),
                     )
                     sent_count += 1
@@ -483,22 +553,38 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
                             rg,
                             target_lib,
                             cancelled=cancel_ev.is_set,
+                            paused=pause_ev.is_set,
                             on_progress=_make_prog_cb(tr("sync_all.pulling_game", name=rg.name)),
                         )
                         pulled_items.append((installed, offer))
+                        if do_saves:
+                            save_targets.append(
+                                SyncGameTarget(
+                                    installed.name,
+                                    installed.prefix_dir,
+                                    installed.game_dir,
+                                    installed.steam_appid,
+                                )
+                            )
                     except GameTransferCancelled:
                         break
                     except Exception as exc:
                         errors.append(f"{rg.name}: {exc}")
 
             saves_res: LanSyncResult | None = None
+            saves_applied = 0
+            save_conflicts = 0
             if do_saves and not cancel_ev.is_set():
-                bridge.progress.emit(0, 0)
-                bridge.status.emit(tr("sync_all.syncing_saves"))
+                _emit_safe(bridge.progress, 0, 0)
+                _emit_safe(bridge.status, tr("sync_all.syncing_saves"))
                 try:
                     replica_dir = saves_dir() / "lan_sync_replica"
                     prepare_lan_replica(save_targets, replica_dir)
                     saves_res = sync_with_peer(peer_id, replica_dir)
+                    auto_res = apply_lan_saves_auto(save_targets, replica_dir)
+                    saves_applied = len(auto_res.applied)
+                    save_conflicts = len(auto_res.conflicts)
+                    errors.extend(auto_res.errors)
                 except Exception as exc:
                     errors.append(f"Saves: {exc}")
 
@@ -508,6 +594,8 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
                 pulled_items=tuple(pulled_items),
                 saves_result=saves_res,
                 errors=tuple(errors),
+                saves_applied=saves_applied,
+                save_conflicts=save_conflicts,
             )
 
         worker = SteamOpWorker(_job)
@@ -515,6 +603,10 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
 
         def _done(res: object) -> None:
             state["running"] = False
+            if not state["open"]:
+                return
+            btn_pause.hide()
+            btn_pause.setChecked(False)
             dest_box.setEnabled(True)
             btn_close.setText(tr("configure.btn_close"))
             items_list.setEnabled(True)
@@ -522,39 +614,49 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
             btn_select_none.setEnabled(True)
             prog_bar.setRange(0, 1000)
             prog_bar.setValue(1000)
-            if not state["open"] or not isinstance(res, _SyncAllSummary):
+            if not isinstance(res, _SyncAllSummary):
                 return
             pulled_games: list[StandaloneGame] = []
             for installed, offer in res.pulled_items:
                 _apply_received_extras(win, installed, offer)  # type: ignore[arg-type]
                 pulled_games.append(installed)
-            saves_pulled = res.saves_result.pulled if res.saves_result else 0
             saves_pushed = res.saves_result.pushed if res.saves_result else 0
             msg = tr(
-                "sync_all.done_summary",
+                "sync_all.done_summary_applied",
                 sent=res.games_sent,
                 pulled=res.games_pulled,
                 saves_pushed=saves_pushed,
-                saves_pulled=saves_pulled,
+                saves_applied=res.saves_applied,
             )
+            if res.save_conflicts > 0:
+                msg += "\n" + tr("sync_all.conflicts_note", count=res.save_conflicts)
+                btn_apply_saves.setText(tr("sync_all.btn_resolve_conflicts", count=res.save_conflicts))
+                btn_apply_saves.show()
+            else:
+                btn_apply_saves.hide()
+            if res.saves_applied > 0 and hasattr(win, "saves_list"):
+                from .save_sync_dialog import refresh_saves_page
+
+                refresh_saves_page(win, after_play=False, scan_sources=False)
             if res.errors:
                 msg += "\n" + "\n".join(res.errors[:5])
-            if saves_pulled > 0:
-                btn_apply_saves.show()
             _finish_batch_steam(pulled_games, target_mode, msg)
             _load_plan()
 
         def _fail(err: str) -> None:
             state["running"] = False
+            if not state["open"]:
+                return
+            btn_pause.hide()
+            btn_pause.setChecked(False)
             dest_box.setEnabled(True)
             btn_close.setText(tr("configure.btn_close"))
             items_list.setEnabled(True)
             btn_select_all.setEnabled(True)
             btn_select_none.setEnabled(True)
             prog_bar.hide()
-            if state["open"]:
-                lbl_status.setText(err)
-                _update_run_btn()
+            lbl_status.setText(err)
+            _update_run_btn()
 
         worker.finished_ok.connect(_done)
         worker.failed.connect(_fail)
@@ -562,6 +664,8 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
 
     def _on_close_or_cancel() -> None:
         if state["running"]:
+            if not ask_yes_no(dlg, tr("game_transfer.cancel_confirm")):
+                return
             cancel_ev.set()
             lbl_status.setText(tr("game_transfer.status_cancelling"))
         else:
@@ -581,5 +685,6 @@ def open_sync_all_dialog(win: MainWindow, peer_id: str, *, parent: QWidget | Non
         cancel_ev.set()
 
     dlg.finished.connect(_on_finished)
-    QTimer.singleShot(0, _load_plan)
+    QTimer.singleShot(0, dlg, _load_plan)
     dlg.exec()
+    dlg.deleteLater()

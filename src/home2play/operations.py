@@ -205,6 +205,7 @@ def _recover_extraction(journal: Path) -> bool:
 
 def reconcile_operations() -> tuple[int, list[Path]]:
     from .cleanup import reconcile_cleanup
+    from .lan_game_transfer import reconcile_lan_transfer
     from .runtime_manager import reconcile_runtime_publish
     from .save_sync import reconcile_save_restore
     from .standalone import reconcile_install
@@ -216,6 +217,7 @@ def reconcile_operations() -> tuple[int, list[Path]]:
         ("cleanup", reconcile_cleanup),
         ("save_restore", reconcile_save_restore),
         ("runtime_publish", reconcile_runtime_publish),
+        ("lan_transfer", reconcile_lan_transfer),
     ):
         folder = journal_dir(kind)
         if not any(folder.glob("*.json")):

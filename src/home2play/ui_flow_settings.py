@@ -445,7 +445,10 @@ class SettingsFlow:
         from .operations import journal_dir, reconcile_operations
         from .relocate import interrupted_moves
 
-        if any(any(journal_dir(kind).glob("*.json")) for kind in ("install", "cleanup", "extract")):
+        if any(
+            any(journal_dir(kind).glob("*.json"))
+            for kind in ("install", "cleanup", "save_restore", "runtime_publish", "lan_transfer", "extract")
+        ):
             self._begin_busy()
             worker = SteamOpWorker(reconcile_operations)
             self._track_worker(worker)

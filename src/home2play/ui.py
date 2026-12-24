@@ -770,6 +770,20 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         search_timer = getattr(self, "_library_search_timer", None)
         if search_timer is not None:
             search_timer.stop()
+        lib_size_timer = getattr(self, "_library_size_timer", None)
+        if lib_size_timer is not None:
+            lib_size_timer.stop()
+        match_timer = getattr(self, "_match_install_timer", None)
+        if match_timer is not None:
+            match_timer.stop()
+        if getattr(self, "_app_state_connected", False):
+            self._app_state_connected = False
+            app_inst = QApplication.instance()
+            if app_inst is not None:
+                try:
+                    app_inst.applicationStateChanged.disconnect(self._on_app_state_changed)  # type: ignore[attr-defined]
+                except (RuntimeError, TypeError):
+                    pass
         if hasattr(self, "sync_page"):
             self.sync_page.on_leave()
         self.lan_service.stop_all()
@@ -880,6 +894,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         self.nav_tabs.setCurrentIndex(NAV_PAGES.index(PAGE_LIBRARY))
         self.nav_tabs.currentChanged.connect(self._on_nav_tab_changed)
         QApplication.instance().applicationStateChanged.connect(self._on_app_state_changed)  # type: ignore[union-attr]
+        self._app_state_connected = True
         # Ctrl+Tab / Ctrl+Shift+Tab: next / previous tab, in a loop (after the last comes the first).
         for keys, step in ((QKeySequence.StandardKey.NextChild, 1), (QKeySequence.StandardKey.PreviousChild, -1)):
             shortcut = QShortcut(keys, self)  # every binding of the platform (Ctrl+Tab, Ctrl+F6…)
@@ -923,7 +938,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         anchor = self._settings_anchors.get(idx)
         if anchor is not None:  # a section of Settings: scroll the page to it
             bar = self._settings_scroll.verticalScrollBar()
-            QTimer.singleShot(0, lambda: bar.setValue(anchor.y()))  # a direct child of the page body
+            QTimer.singleShot(0, self, lambda: bar.setValue(anchor.y()))  # a direct child of the page body
 
     def _cycle_nav_tab(self, step: int) -> None:
         if self.nav_tabs.isEnabled():
@@ -969,7 +984,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         elif idx == PAGE_SAVES:
             target = getattr(self, "btn_save_snapshot_now", None)
         elif idx == PAGE_SYNC:
-            target = getattr(self.sync_page, "btn_sync_saves", None) if hasattr(self, "sync_page") else None
+            target = getattr(self.sync_page, "btn_sync_all", None) if hasattr(self, "sync_page") else None
         elif idx == PAGE_MAINT:
             target = self.btn_maint_scan
         elif idx == PAGE_SETTINGS:
@@ -1135,8 +1150,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         def _finished() -> None:
             self._mount_poll_worker = None
 
-        worker = SteamOpWorker(_snapshot)
-        worker.read_only = True  # type: ignore[attr-defined]
+        worker = SteamOpWorker(_snapshot, read_only=True)
         self._mount_poll_worker = worker
         self._track_worker(worker)
         worker.finished_ok.connect(_apply)

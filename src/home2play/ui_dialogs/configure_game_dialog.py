@@ -957,6 +957,7 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     paths_snap = win.paths
 
     class _ConfigureLoadWorker(QThread):
+        read_only = True
         ready = Signal(str, object, bool, bool, str, str, object, list, str)
 
         def __init__(self, pending_proton: str | None) -> None:
@@ -1370,9 +1371,15 @@ def open_configure_game_dialog(win: MainWindow) -> None:
 
         proton_combo.currentIndexChanged.connect(_proton_draft_changed)
         if btn_previous_proton is not None:
-            btn_previous_proton.clicked.connect(
-                lambda: _on_proton_combo_activated(proton_combo.currentIndex(), use_previous=True)
-            )
+            def _apply_previous_proton() -> None:
+                _set_saving(True)
+                _on_proton_combo_activated(
+                    proton_combo.currentIndex(),
+                    use_previous=True,
+                    after_saved=lambda: _set_saving(False),
+                )
+
+            btn_previous_proton.clicked.connect(_apply_previous_proton)
 
     if btn_compat_migrate is not None and isinstance(obj, ShortcutEntry) and paths_snap is not None:
         paths_local = paths_snap

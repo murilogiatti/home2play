@@ -68,8 +68,7 @@ def add_game_recommendations(
         if isValid(parent):
             status.setText(tr("rec.error", err=err))
 
-    worker = SteamOpWorker(lambda: gather(exe, game_dir))
-    worker.read_only = True  # type: ignore[attr-defined]
+    worker = SteamOpWorker(lambda: gather(exe, game_dir), read_only=True)
     win._track_worker(worker)
     worker.finished_ok.connect(loaded)
     worker.failed.connect(failed)

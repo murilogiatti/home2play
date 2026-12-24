@@ -213,6 +213,12 @@ class _ClientPairPrompt(_PairPrompt):
         self._closed.set()
         self._finish_request(False)
 
+    def reset(self) -> None:
+        """Re-enable the prompt for a persistent tab after a previous on_leave()."""
+        self._closed.clear()
+        self._decision = None
+        self.hide()
+
 
 def open_lan_sync_dialog(
     win: MainWindow, *, initial_peer_id: str = "", from_game_transfer: bool = False,
@@ -906,13 +912,13 @@ def open_lan_sync_dialog(
             if not pair_section.isVisible():
                 discovering = False
                 return
-            worker = SteamOpWorker(lambda: discover_peers(interfaces=interfaces))
+            worker = SteamOpWorker(lambda: discover_peers(interfaces=interfaces), read_only=True)
             win._track_worker(worker)
             worker.finished_ok.connect(_show_discovered)
             worker.failed.connect(lambda _err: _show_discovered([]))
             worker.start()
 
-        worker = SteamOpWorker(_read_addresses)
+        worker = SteamOpWorker(_read_addresses, read_only=True)
         win._track_worker(worker)
         worker.finished_ok.connect(_addresses_ready)
         worker.failed.connect(lambda _err: _addresses_ready(([], [])))
@@ -1034,13 +1040,20 @@ def open_lan_sync_dialog(
         recv = srv.stats[1] if srv is not None else 0
         _stop_server()
         if recv > state["reviewed_received"] and not state["review_open"] and not win._closing_pending:
-            QTimer.singleShot(0, lambda: open_save_sync_dialog(
-                win, folder_override=replica_dir, peer_running=peer_running,
-            ))
+            QTimer.singleShot(
+                0,
+                win,
+                lambda: (
+                    open_save_sync_dialog(win, folder_override=replica_dir, peer_running=peer_running)
+                    if not win._closing_pending and not win._closed
+                    else None
+                ),
+            )
 
     dlg.finished.connect(_on_finished)
-    QTimer.singleShot(0, _start_share)
+    QTimer.singleShot(0, dlg, _start_share)
     _load_peers(initial_peer_id)
     _refresh_discovery()
     discovery_timer.start()
     dlg.exec()
+    dlg.deleteLater()

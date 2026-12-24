@@ -111,6 +111,28 @@ def empty_state_art(dpr: float = 1.0, *, faded: bool = False) -> QPixmap:
     return pix
 
 
+_NOISE_PIXMAPS: dict[tuple[int, int], QPixmap] = {}
+
+
+def _noise_overlay(size: QSize) -> QPixmap:
+    key = (size.width(), size.height())
+    cached = _NOISE_PIXMAPS.get(key)
+    if cached is not None:
+        return cached
+    pix = QPixmap(size)
+    pix.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pix)
+    rnd = random.Random(0x483250)  # fixed dither pattern generated once per cover size
+    light, dark = QColor(255, 255, 255, 22), QColor(0, 0, 0, 22)
+    for y in range(0, size.height(), 2):
+        for x in range(0, size.width(), 2):
+            if rnd.random() < 0.10:
+                painter.fillRect(x, y, 2, 2, light if rnd.random() < 0.5 else dark)
+    painter.end()
+    _NOISE_PIXMAPS[key] = pix
+    return pix
+
+
 def _initials_tile(name: str) -> QPixmap:
     """Cover for a game without artwork: one of the gradient papers (always the same for a name),
     a 2 px dither, the initials on the top color in white or black, whichever reads better."""
@@ -126,12 +148,7 @@ def _initials_tile(name: str) -> QPixmap:
     for i, color in enumerate(stops):
         gradient.setColorAt(i / (len(stops) - 1), QColor(color))
     painter.fillRect(pix.rect(), gradient)
-    rnd = random.Random(seed)
-    light, dark = QColor(255, 255, 255, 22), QColor(0, 0, 0, 22)
-    for y in range(0, COVER.height(), 2):
-        for x in range(0, COVER.width(), 2):
-            if rnd.random() < 0.10:
-                painter.fillRect(x, y, 2, 2, light if rnd.random() < 0.5 else dark)
+    painter.drawPixmap(0, 0, _noise_overlay(COVER))
     painter.setPen(QColor(0, 0, 0, 40))  # keeps the pale end of a paper apart from a light page
     painter.drawRect(pix.rect().adjusted(0, 0, -1, -1))
     top = QColor(stops[0])
@@ -455,6 +472,14 @@ def _select_row(win: MainWindow, index: QModelIndex) -> None:
         return
     key = index.data(_KEY_ROLE)
     table = win.shortcuts_list
+    row_by_key: dict[object, int] = getattr(win, "_library_row_by_key", {})
+    cached_row = row_by_key.get(key)
+    if cached_row is not None and 0 <= cached_row < table.rowCount():
+        cell = table.item(cached_row, 0)
+        if cell is not None and cell.data(_KEY_ROLE) == key:
+            if table.currentRow() != cached_row:
+                table.setCurrentCell(cached_row, 0)
+            return
     for row in range(table.rowCount()):
         cell = table.item(row, 0)
         if cell is not None and cell.data(_KEY_ROLE) == key:
@@ -497,10 +522,13 @@ def rebuild_grid(win: MainWindow) -> None:
         raw_key = cur.data(_KEY_ROLE)
         current_key = str(raw_key) if raw_key is not None else None
     entries: list[_GridEntry] = []
+    row_by_key: dict[object, int] = {}
     for row in range(table.rowCount()):
+        cell = table.item(row, 0)
+        if cell is not None:
+            row_by_key[cell.data(_KEY_ROLE)] = row
         if table.isRowHidden(row):
             continue
-        cell = table.item(row, 0)
         if cell is None:
             continue
         data = cell.data(Qt.ItemDataRole.UserRole)
@@ -514,6 +542,7 @@ def rebuild_grid(win: MainWindow) -> None:
                 obj=obj,
             )
         )
+    win._library_row_by_key = row_by_key  # type: ignore[attr-defined]
     sel_model = grid.selectionModel()
     sel_model.blockSignals(True)
     try:

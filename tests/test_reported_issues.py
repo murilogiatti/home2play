@@ -184,7 +184,10 @@ class UniqueLibraryActionTests(unittest.TestCase):
                 self.assertIs(more.actions()[-1], win.act_remove_game)
                 self.assertTrue(more.actions()[-2].isSeparator())
                 self.assertEqual(win.act_remove_game.text(), tr("library.btn_uninstall"))
-                self.assertIsNone(win.sync_page.btn_sync_folder.menu())
+                sync_more = win.sync_page.btn_more.menu()
+                self.assertIsNotNone(sync_more)
+                self.assertIn(win.sync_page.act_sync_folder, sync_more.actions())
+                self.assertIn(win.sync_page.act_network_backups, sync_more.actions())
                 self.assertEqual(win.stack.count(), 6)  # Sync and Cleanup have dedicated tabs
                 self.assertEqual(len(win.findChildren(QWidget, "Sidebar")), 1)  # the nav sidebar mirrors the tab model
                 self.assertFalse(win.nav_tabs.isVisible())

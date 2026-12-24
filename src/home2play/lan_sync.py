@@ -91,12 +91,14 @@ MAX_ANON_CONNS = 4  # connections without a trusted client certificate, after th
 # many addresses as before to stall new handshakes; afterwards they can only fill MAX_ANON_CONNS.
 MAX_HANDSHAKES = MAX_CONCURRENT_CONNS
 MAX_CONNS_PER_IP = 4
+MAX_TRUSTED_CONNS_PER_IP = 8
 MAX_PREAUTH_CONNS = 8
 HEADER_DEADLINE_SECS = 30.0
 MIN_FREE_DISK_BYTES = 1 * 1024 * 1024 * 1024  # 1 GiB minimum free space after PUT
 MAX_PEER_SESSION_BYTES = 8 * 1024 * 1024 * 1024
 _TRUSTED_PEERS_FILENAME = "lan_trusted_peers.json"
-DEFAULT_TRUSTED_PEERS_PATH = config_dir() / _TRUSTED_PEERS_FILENAME
+_INITIAL_TRUSTED_PEERS_PATH = config_dir() / _TRUSTED_PEERS_FILENAME
+DEFAULT_TRUSTED_PEERS_PATH = _INITIAL_TRUSTED_PEERS_PATH
 
 
 class LanSyncError(RuntimeError):
@@ -267,7 +269,11 @@ def _pair_json(body: bytes) -> dict[str, Any]:
 
 
 def _trusted_path(path: Path | None = None) -> Path:
-    return path if path is not None else DEFAULT_TRUSTED_PEERS_PATH
+    if path is not None:
+        return path
+    if DEFAULT_TRUSTED_PEERS_PATH != _INITIAL_TRUSTED_PEERS_PATH:
+        return DEFAULT_TRUSTED_PEERS_PATH
+    return config_dir() / _TRUSTED_PEERS_FILENAME
 
 
 def _load_trusted_state(path: Path | None = None) -> dict[str, Any]:
@@ -816,6 +822,7 @@ def _discovery_source_allowed(host: str) -> bool:
         return False
     return (
         not ip.is_unspecified and not ip.is_multicast and ip != ipaddress.IPv4Address("255.255.255.255")
+        and ip not in _DISCOVERY_CGNAT
         and (ip.is_private or ip.is_link_local or ip.is_loopback)
     )
 
@@ -1143,6 +1150,7 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         self.active_ip_conns: dict[str, int] = {}
         self.active_tls_sockets: set[ssl.SSLSocket] = set()
         self.peer_bytes_uploaded: dict[str, int] = {}
+        self.peer_upload_quota_expires: dict[str, float] = {}
         self._ssl_context()
         super().__init__(addr, _SyncRequestHandler)
 
@@ -1285,13 +1293,21 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
             try:
                 with self.lock:
                     cur_ip = self.active_ip_conns.get(client_ip, 0)
-                    if self.stopped or cur_ip >= MAX_CONNS_PER_IP:
+                    ip_cap = MAX_TRUSTED_CONNS_PER_IP if self.trusted_peers else MAX_CONNS_PER_IP
+                    if self.stopped or cur_ip >= ip_cap:
                         return
                     self.active_ip_conns[client_ip] = cur_ip + 1
                     ip_counted = True
                 request.settimeout(10.0)
                 try:
                     request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    request.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                    if hasattr(socket, "TCP_KEEPIDLE"):
+                        request.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 15)
+                    if hasattr(socket, "TCP_KEEPINTVL"):
+                        request.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 5)
+                    if hasattr(socket, "TCP_KEEPCNT"):
+                        request.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
                 except OSError:
                     pass
                 tls_sock = self._ssl_context().wrap_socket(request, server_side=True, do_handshake_on_connect=False)
@@ -1316,6 +1332,8 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
                     (pair is not None and fingerprint == pair.cert_fp)
                     or any(fingerprint == peer["cert_fp"] for peer in self.trusted_peers.values())
                 )
+                if not trusted and self.active_ip_conns.get(client_ip, 0) > MAX_CONNS_PER_IP:
+                    return
                 pool = self.conn_sem if trusted else self.anon_sem
                 if not pool.acquire(blocking=False):
                     return
@@ -1725,6 +1743,15 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
 
         quota_key = self._peer_quota_key
         with self.server.lock:
+            now_q = time.monotonic()
+            exp = self.server.peer_upload_quota_expires.get(quota_key, 0.0)
+            if exp <= now_q:
+                for k_exp, ts_exp in list(self.server.peer_upload_quota_expires.items()):
+                    if ts_exp <= now_q:
+                        self.server.peer_upload_quota_expires.pop(k_exp, None)
+                        self.server.peer_bytes_uploaded.pop(k_exp, None)
+                self.server.peer_upload_quota_expires[quota_key] = now_q + PULL_QUOTA_WINDOW_SECS
+                self.server.peer_bytes_uploaded[quota_key] = 0
             used = self.server.peer_bytes_uploaded.get(quota_key, 0)
             reserved = used + length <= MAX_PEER_SESSION_BYTES
             if reserved:
@@ -1745,7 +1772,8 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
         finally:
             if not created:
                 with self.server.lock:
-                    self.server.peer_bytes_uploaded[quota_key] -= length
+                    cur_used = self.server.peer_bytes_uploaded.get(quota_key, 0)
+                    self.server.peer_bytes_uploaded[quota_key] = max(0, cur_used - length)
         if reason:
             self._reject_revision(game, reason)
             return
@@ -1863,7 +1891,9 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             pair_id = msg.get("pair_id")
             completed = srv.completed_pair
             if (
-                completed is not None and pair_id == completed.pair_id
+                completed is not None
+                and isinstance(pair_id, str)
+                and hmac.compare_digest(pair_id.encode("utf-8"), completed.pair_id.encode("utf-8"))
                 and msg.get("accepted") is True and self._client_fingerprint() == completed.cert_fp
                 and now < srv.completed_until
                 and srv.trusted_peers.get(completed.peer_id, {}).get("cert_fp") == completed.cert_fp
@@ -1878,7 +1908,12 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
                 if pair is not None:
                     return 409, {"error": "pair_busy"}
                 return self._pair_offer(msg, now)
-            if pair is None or pair.pair_id != pair_id or self._client_fingerprint() != pair.cert_fp:
+            if (
+                pair is None
+                or not isinstance(pair_id, str)
+                or not hmac.compare_digest(pair.pair_id.encode("utf-8"), pair_id.encode("utf-8"))
+                or self._client_fingerprint() != pair.cert_fp
+            ):
                 return 403, {}
             if msg.get("accepted") is False:
                 logging.info("LAN pairing declined by %s (%s)", pair.device, pair.ip)

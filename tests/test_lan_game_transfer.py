@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 
@@ -118,13 +117,8 @@ def test_resume_skips_already_staged_files_and_idempotent_commit(
 
     # Pre-populate staging with data.pak already downloaded from an interrupted run.
     entries, _ = lgt.scan_game_files(src_game)
-    manifest_canonical = json.dumps(
-        [[e.rel_path, e.size, e.sha256] for e in sorted(entries, key=lambda x: x.rel_path)],
-        separators=(",", ":"),
-    ).encode("utf-8")
-    manifest_sha = hashlib.sha256(manifest_canonical).hexdigest()
     _, _, client_fp = lan_sync._ensure_device_tls(client_trusted)
-    token = hashlib.sha256(f"{client_fp}:{manifest_sha}".encode()).hexdigest()[:16]
+    token = lgt._staging_token(client_fp, entries)
     staging = dst_lib.games_dir / f"{lgt.STAGING_PREFIX}{token}"
     staging.mkdir(parents=True)
     (staging / "data.pak").write_bytes(b"PAKDATA" * 10000)
@@ -428,3 +422,550 @@ def test_receiver_speed_excludes_resumed_bytes_after_cancel(
         assert controller._session is not None
         assert controller._session.bytes_transferred == result.bytes_sent
         assert controller._session.bytes_received == result.bytes_total
+
+
+def test_parallel_small_files_push_and_pull(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(lgt, "PAUSE_BLOCK_BYTES", 8192)
+    monkeypatch.setattr(lgt, "SMALL_FILE_THRESHOLD", 4096)
+
+    src_root = tmp_path / "src" / "ManyFiles"
+    (src_root / "assets").mkdir(parents=True)
+    exe = src_root / "game.exe"
+    exe.write_bytes(b"MZ" + b"\x00" * 512)
+    expected: dict[str, bytes] = {"game.exe": exe.read_bytes()}
+    for i in range(24):
+        rel = f"assets/item_{i:02d}.dat"
+        data = f"payload-{i}-".encode() * 64
+        (src_root / rel).write_bytes(data)
+        expected[rel] = data
+    big = b"BIGBLOCK" * 3000  # 24,000 bytes (> PAUSE_BLOCK_BYTES)
+    (src_root / "big.pak").write_bytes(big)
+    expected["big.pak"] = big
+
+    game = StandaloneGame(
+        name="ManyFiles",
+        game_dir=src_root,
+        exe_path=exe,
+        prefix_dir=src_root / "prefix",
+        launch_script=src_root / "launch.sh",
+        proton_name="",
+        steam_appid=None,
+        winedlloverrides="",
+        launch_options="",
+        desktop_file=None,
+        uid="many-files-uid",
+    )
+    dest_push = ensure_library(tmp_path / "dest_push", internal=True)
+    dest_pull = ensure_library(tmp_path / "dest_pull", internal=True)
+    host, client = tmp_path / "host.json", tmp_path / "client.json"
+
+    controller = lgt.GameReceiveController(
+        on_offer=lambda offer: controller.accept_offer(offer.session_id, dest_push),
+        catalog_provider=lambda: [game],
+    )
+    svc = LanService(bind_host="127.0.0.1", port=0, discovery_port=None, trusted_path=host)
+    with svc.acquire("game_receive", "pairing", game_transfer_handler=controller) as lease:
+        peer = _pair_devices(lease.server, client)
+        push_res = lgt.send_game_to_peer(peer, game, trusted_path=client)
+        assert push_res.files_sent == len(expected)
+        for rel, data in expected.items():
+            assert (Path(push_res.installed_dir) / rel).read_bytes() == data
+
+        remote_games, _ = lgt.fetch_remote_catalog(peer, trusted_path=client)
+        assert len(remote_games) == 1
+        installed, _offer, pull_res = lgt.pull_game_from_peer(
+            peer, remote_games[0], dest_pull, trusted_path=client,
+        )
+        assert pull_res.files_sent == len(expected)
+        for rel, data in expected.items():
+            assert (installed.game_dir / rel).read_bytes() == data
+
+
+def test_streaming_block_rollback_on_mid_block_disconnect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(lgt, "PAUSE_BLOCK_BYTES", 8192)
+    monkeypatch.setattr(lgt, "TRANSFER_CHUNK_BYTES", 2048)
+
+    game = _make_source_game(tmp_path / "src")
+    dest = ensure_library(tmp_path / "dest", internal=True)
+    host, client = tmp_path / "host.json", tmp_path / "client.json"
+
+    # Drop the TCP connection mid-way through the second block of data.pak (offset=8192).
+    # The server must roll back the partial file offset + rolling SHA-256 so the automatic
+    # client retry succeeds with exact bytes and hash.
+    orig_send = lgt.http.client.HTTPSConnection.send
+    dropped = {"done": False, "seen_chunks": 0}
+
+    def flaky_send(self, data):
+        if not dropped["done"] and isinstance(data, (bytes, bytearray)) and len(data) == 2048:
+            dropped["seen_chunks"] += 1
+            # First block (8192) = 4 chunks of 2048; fail on chunk 6 (midway through block 2)
+            if dropped["seen_chunks"] == 6:
+                dropped["done"] = True
+                self.close()
+                raise ConnectionResetError("Simulated mid-block drop")
+        return orig_send(self, data)
+
+    monkeypatch.setattr(lgt.http.client.HTTPSConnection, "send", flaky_send)
+    controller = lgt.GameReceiveController(on_offer=lambda offer: controller.accept_offer(offer.session_id, dest))
+    svc = LanService(bind_host="127.0.0.1", port=0, discovery_port=None, trusted_path=host)
+    with svc.acquire("game_receive", "pairing", game_transfer_handler=controller) as lease:
+        peer = _pair_devices(lease.server, client)
+        res = lgt.send_game_to_peer(peer, game, trusted_path=client)
+        assert dropped["done"]
+        assert res.bytes_total == 74098
+        assert (Path(res.installed_dir) / "data.pak").read_bytes() == b"PAKDATA" * 10000
+
+
+def test_stream_hash_pull_skips_prehash_and_reports_server_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+
+    game = _make_source_game(tmp_path / "src")
+    dest_pull = ensure_library(tmp_path / "dest_pull", internal=True)
+    host, client = tmp_path / "host.json", tmp_path / "client.json"
+
+    def _forbid_prehash(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("stream_hash pull must not pre-hash files in pull-manifest")
+
+    monkeypatch.setattr(lgt, "scan_game_files", _forbid_prehash)
+    server_events: list[lgt.GameTransferProgress] = []
+    controller = lgt.GameReceiveController(
+        on_progress=server_events.append,
+        catalog_provider=lambda: [game],
+    )
+    svc = LanService(bind_host="127.0.0.1", port=0, discovery_port=None, trusted_path=host)
+    with svc.acquire("game_receive", "pairing", game_transfer_handler=controller) as lease:
+        peer = _pair_devices(lease.server, client)
+        remote_games, _ = lgt.fetch_remote_catalog(peer, trusted_path=client)
+        installed, _offer, pull_res = lgt.pull_game_from_peer(
+            peer, remote_games[0], dest_pull, trusted_path=client,
+        )
+        assert pull_res.bytes_total == 74098
+        assert (installed.game_dir / "data.pak").read_bytes() == b"PAKDATA" * 10000
+        assert any(e.direction == "send" and e.phase == "transferring" and e.game_name == game.name for e in server_events)
+        assert any(e.direction == "send" and e.phase == "done" and e.bytes_done == 74098 for e in server_events)
+
+
+def test_pull_requires_approval_when_callback_configured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+
+    game = _make_source_game(tmp_path / "src")
+    dest_pull = ensure_library(tmp_path / "dest_pull", internal=True)
+    host, client = tmp_path / "host.json", tmp_path / "client.json"
+    decision = {"accept": False}
+    seen_reqs: list[lgt.GamePullRequest] = []
+
+    def on_pull(req: lgt.GamePullRequest) -> None:
+        seen_reqs.append(req)
+        if decision["accept"]:
+            controller.accept_pull(req.session_id)
+        else:
+            controller.decline_pull(req.session_id)
+
+    controller = lgt.GameReceiveController(
+        on_pull_request=on_pull,
+        catalog_provider=lambda: [game],
+    )
+    svc = LanService(bind_host="127.0.0.1", port=0, discovery_port=None, trusted_path=host)
+    with svc.acquire("game_receive", "pairing", game_transfer_handler=controller) as lease:
+        peer = _pair_devices(lease.server, client)
+        remote_games, _ = lgt.fetch_remote_catalog(peer, trusted_path=client)
+        with pytest.raises(lgt.GameTransferError):
+            lgt.pull_game_from_peer(peer, remote_games[0], dest_pull, trusted_path=client)
+        assert len(seen_reqs) == 1 and seen_reqs[0].game_name == game.name
+
+        decision["accept"] = True
+        installed, _offer, pull_res = lgt.pull_game_from_peer(
+            peer, remote_games[0], dest_pull, trusted_path=client,
+        )
+        assert len(seen_reqs) == 2
+        assert pull_res.bytes_total == 74098
+        assert (installed.game_dir / "data.pak").read_bytes() == b"PAKDATA" * 10000
+
+
+def test_pull_pause_resume_and_session_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import TimeoutError as FuturesTimeoutError
+    from threading import Event
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(lgt, "PAUSE_BLOCK_BYTES", 8192)
+    monkeypatch.setattr(lgt, "SMALL_FILE_THRESHOLD", 4096)
+
+    game = _make_source_game(tmp_path / "src")
+    dest1 = ensure_library(tmp_path / "dest1", internal=True)
+    dest2 = ensure_library(tmp_path / "dest2", internal=True)
+    host, client = tmp_path / "host.json", tmp_path / "client.json"
+
+    pause_ev, stopped_ev = Event(), Event()
+    pull_reqs: list[lgt.GamePullRequest] = []
+
+    def on_pull(req: lgt.GamePullRequest) -> None:
+        pull_reqs.append(req)
+        controller.approve_peer_pulls(req.peer_id)
+        controller.accept_pull(req.session_id)
+
+    def on_client_prog(p: lgt.GameTransferProgress) -> None:
+        if p.phase == "transferring" and p.bytes_done > 0 and not stopped_ev.is_set():
+            pause_ev.set()
+
+    def on_server_prog(p: lgt.GameTransferProgress) -> None:
+        if p.phase == "remote_pause":
+            stopped_ev.set()
+
+    controller = lgt.GameReceiveController(
+        on_pull_request=on_pull,
+        on_progress=on_server_prog,
+        catalog_provider=lambda: [game],
+    )
+    svc = LanService(bind_host="127.0.0.1", port=0, discovery_port=None, trusted_path=host)
+    with svc.acquire("game_receive", "pairing", game_transfer_handler=controller) as lease:
+        peer = _pair_devices(lease.server, client)
+        remote_games, _ = lgt.fetch_remote_catalog(peer, trusted_path=client)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            job = pool.submit(
+                lgt.pull_game_from_peer,
+                peer,
+                remote_games[0],
+                dest1,
+                trusted_path=client,
+                paused=pause_ev.is_set,
+                on_progress=on_client_prog,
+            )
+            assert stopped_ev.wait(5)
+            with pytest.raises(FuturesTimeoutError):
+                job.result(timeout=0.3)
+            pause_ev.clear()
+            installed, _offer, res = job.result(timeout=10)
+            assert res.bytes_total == 74098
+            assert (installed.game_dir / "data.pak").read_bytes() == b"PAKDATA" * 10000
+
+        # Second pull from the same peer must be auto-approved for this session (no new prompt).
+        installed2, _offer2, res2 = lgt.pull_game_from_peer(
+            peer, remote_games[0], dest2, trusted_path=client,
+        )
+        assert len(pull_reqs) == 1
+        assert res2.bytes_total == 74098
+        assert (installed2.game_dir / "data.pak").read_bytes() == b"PAKDATA" * 10000
+
+
+def test_battery_low_and_speed_meter(tmp_path: Path) -> None:
+    from home2play.fsutil import battery_percent_discharging, is_battery_low
+
+    bat = tmp_path / "BAT0"
+    bat.mkdir()
+    (bat / "status").write_text("Discharging\n", encoding="utf-8")
+    (bat / "capacity").write_text("19\n", encoding="utf-8")
+    assert battery_percent_discharging(tmp_path) == 19
+    assert is_battery_low(20, tmp_path)
+
+    (bat / "status").write_text("Charging\n", encoding="utf-8")
+    assert battery_percent_discharging(tmp_path) is None
+    assert not is_battery_low(20, tmp_path)
+
+    meter = lgt._SpeedMeter(window_secs=5.0)
+    meter.add(1000, now=10.0)
+    meter.add(4000, now=12.0)
+    assert meter.rate(now=12.0) == pytest.approx(2500.0)
+    # Sample at 10.0 expires after 15.0; only the 4000 bytes remain.
+    assert meter.rate(now=16.0) == pytest.approx(1000.0)
+
+
+def test_cleanup_detects_lan_staging_and_temp_leftovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    import time
+
+    from home2play.cleanup import find_cleanup_candidates, is_default_checked
+
+    home = tmp_path / "home"
+    games_dir = home / "home2play" / "Games"
+    monkeypatch.setenv("XDG_DATA_HOME", str(home / ".local" / "share"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+
+    old_ts = time.time() - 300.0
+    stale = games_dir / f"{lgt.STAGING_PREFIX}deadbeef00001111"
+    stale.mkdir(parents=True)
+    (stale / lgt.STAGING_MARKER).write_text("home2play-lan-staging\n", encoding="utf-8")
+    (stale / "big.pak").write_bytes(b"X" * 4096)
+    os.utime(stale, (old_ts, old_ts))
+
+    active = games_dir / f"{lgt.STAGING_PREFIX}feedface00002222"
+    active.mkdir(parents=True)
+    (active / lgt.STAGING_MARKER).write_text("home2play-lan-staging\n", encoding="utf-8")
+    (active / ".part-abc.tmp").write_bytes(b"Y" * 1024)
+
+    replica = home / "home2play" / "saves" / "lan_sync_replica" / "game-a"
+    replica.mkdir(parents=True)
+    tmp_sync = replica / "rev.lan-abcd1234.tmp"
+    tmp_sync.write_bytes(b"Z" * 512)
+    os.utime(tmp_sync, (old_ts, old_ts))
+
+    cands = find_cleanup_candidates(home_dir=home)
+    by_path = {c.path: c for c in cands}
+    assert stale in by_path
+    assert by_path[stale].category == "Incomplete LAN Transfer"
+    assert by_path[stale].size_bytes >= 4096
+    assert not is_default_checked(by_path[stale])
+    assert active not in by_path
+    assert tmp_sync in by_path
+    assert by_path[tmp_sync].category == "LAN Sync Temp File"
+    assert is_default_checked(by_path[tmp_sync])
+
+
+def test_persistent_intra_file_resume_pull_and_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(lgt, "PAUSE_BLOCK_BYTES", 8192)
+    monkeypatch.setattr(lgt, "TRANSFER_CHUNK_BYTES", 4096)
+    monkeypatch.setattr(lgt, "SMALL_FILE_THRESHOLD", 4096)
+    monkeypatch.setattr(lgt, "PERSIST_PART_MIN_BYTES", 8192)
+
+    game = _make_source_game(tmp_path / "src")
+    dest_pull = ensure_library(tmp_path / "dest_pull", internal=True)
+    dest_push = ensure_library(tmp_path / "dest_push", internal=True)
+    host, client = tmp_path / "host.json", tmp_path / "client.json"
+
+    controller = lgt.GameReceiveController(
+        on_offer=lambda offer: controller.accept_offer(offer.session_id, dest_push),
+        catalog_provider=lambda: [game],
+    )
+    svc = LanService(bind_host="127.0.0.1", port=0, discovery_port=None, trusted_path=host)
+    with svc.acquire("game_receive", "pairing", game_transfer_handler=controller) as lease:
+        peer = _pair_devices(lease.server, client)
+        remote_games, _ = lgt.fetch_remote_catalog(peer, trusted_path=client)
+
+        # 1. PULL: cancel mid-way through data.pak (70,000 bytes) after >= 20,000 bytes
+        cancel_ev = threading.Event()
+
+        def on_pull_prog(p: lgt.GameTransferProgress) -> None:
+            if p.phase == "transferring" and p.current_file == "data.pak" and p.bytes_done >= 24000:
+                cancel_ev.set()
+
+        with pytest.raises(lgt.GameTransferCancelled):
+            lgt.pull_game_from_peer(
+                peer, remote_games[0], dest_pull, trusted_path=client,
+                cancelled=cancel_ev.is_set, on_progress=on_pull_prog,
+            )
+        part_files = list(dest_pull.games_dir.rglob(".part-data.pak.tmp"))
+        assert len(part_files) == 1 and part_files[0].stat().st_size >= 8192
+
+        # Resume pull: must download strictly fewer bytes than data.pak's full 70,000 bytes
+        installed, _offer, pull_res = lgt.pull_game_from_peer(
+            peer, remote_games[0], dest_pull, trusted_path=client,
+        )
+        assert pull_res.bytes_sent < 62000
+        assert (installed.game_dir / "data.pak").read_bytes() == b"PAKDATA" * 10000
+
+        # 2. PUSH: cancel mid-way through data.pak after >= 24,000 bytes
+        cancel_push = threading.Event()
+
+        def on_push_prog(p: lgt.GameTransferProgress) -> None:
+            if p.phase == "transferring" and p.current_file == "data.pak" and p.bytes_done >= 24000:
+                cancel_push.set()
+
+        with pytest.raises(lgt.GameTransferCancelled):
+            lgt.send_game_to_peer(
+                peer, game, trusted_path=client,
+                cancelled=cancel_push.is_set, on_progress=on_push_prog,
+            )
+        push_parts = list(dest_push.games_dir.rglob(".part-data.pak.tmp"))
+        assert len(push_parts) == 1 and push_parts[0].stat().st_size >= 8192
+
+        # Resume push: must send strictly fewer bytes than data.pak's full 70,000 bytes
+        push_res = lgt.send_game_to_peer(peer, game, trusted_path=client)
+        assert push_res.bytes_sent < 62000
+        assert (Path(push_res.installed_dir) / "data.pak").read_bytes() == b"PAKDATA" * 10000
+
+
+def test_cross_flow_staging_reuse_and_stream_hash_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A transfer started via pull and cancelled must be resumable via push (same staging token)."""
+    import threading
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(lgt, "PAUSE_BLOCK_BYTES", 8192)
+    monkeypatch.setattr(lgt, "TRANSFER_CHUNK_BYTES", 4096)
+    monkeypatch.setattr(lgt, "SMALL_FILE_THRESHOLD", 4096)
+    monkeypatch.setattr(lgt, "PERSIST_PART_MIN_BYTES", 8192)
+
+    game = _make_source_game(tmp_path / "src")
+    dest_shared = ensure_library(tmp_path / "dest_shared", internal=True)
+    # Use the same device identity on both sides so peer_fp matches across pull->push test.
+    host, client = tmp_path / "host.json", tmp_path / "client.json"
+
+    def _forbid_prehash(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("stream_hash push must not pre-hash files")
+
+    monkeypatch.setattr(lgt, "scan_game_files", _forbid_prehash)
+    controller = lgt.GameReceiveController(
+        on_offer=lambda offer: controller.accept_offer(offer.session_id, dest_shared),
+        catalog_provider=lambda: [game],
+    )
+    svc = LanService(bind_host="127.0.0.1", port=0, discovery_port=None, trusted_path=host)
+    with svc.acquire("game_receive", "pairing", game_transfer_handler=controller) as lease:
+        peer = _pair_devices(lease.server, client)
+        # First: start push and cancel mid-way through data.pak (without pre-hashing!)
+        cancel_ev = threading.Event()
+
+        def on_prog(p: lgt.GameTransferProgress) -> None:
+            if p.phase == "transferring" and p.current_file == "data.pak" and p.bytes_done >= 24000:
+                cancel_ev.set()
+
+        with pytest.raises(lgt.GameTransferCancelled):
+            lgt.send_game_to_peer(
+                peer, game, trusted_path=client, cancelled=cancel_ev.is_set, on_progress=on_prog,
+            )
+        # Verify the staging folder uses the unified _staging_token
+        staging_dirs = list(dest_shared.games_dir.glob(f"{lgt.STAGING_PREFIX}*"))
+        assert len(staging_dirs) == 1
+        entries, _ = lgt.scan_game_files_fast(game)
+        _, _, client_fp = lan_sync._ensure_device_tls(client)
+        assert staging_dirs[0].name == f"{lgt.STAGING_PREFIX}{lgt._staging_token(client_fp, entries)}"
+
+        # Resume via push without pre-hashing: must reuse staged files + partial data.pak
+        res = lgt.send_game_to_peer(peer, game, trusted_path=client)
+        assert res.bytes_sent < 62000
+        assert (Path(res.installed_dir) / "data.pak").read_bytes() == b"PAKDATA" * 10000
+
+
+def test_strip_received_optiscaler_restores_backup_and_cleans_override(tmp_path: Path) -> None:
+    """Receiving a game with OptiScaler strips mod files, restores backups, and removes its DLL override."""
+    from home2play.optiscaler import OPTISCALER_MANIFEST
+
+    exe_dir = tmp_path / "Game" / "Binaries" / "Win64"
+    exe_dir.mkdir(parents=True)
+    exe = exe_dir / "Game.exe"
+    exe.write_bytes(b"MZ")
+    (exe_dir / "dxgi.dll").write_bytes(b"optiscaler-proxy")
+    (exe_dir / "fakenvapi.dll").write_bytes(b"fake-nvapi")
+    (exe_dir / "fakenvapi.log").write_text("log", encoding="utf-8")
+    (exe_dir / "amd_fidelityfx_dx12.dll").write_bytes(b"optiscaler-fsr")
+    (exe_dir / "amd_fidelityfx_dx12.dll.deckinstall.bak").write_bytes(b"orig-fsr")
+    (exe_dir / OPTISCALER_MANIFEST).write_text(
+        json.dumps(
+            {
+                "version": "v0.9.5",
+                "proxy_dll": "dxgi",
+                "backend": "dlss",
+                "exe_dir": str(exe_dir),
+                "installed_files": ["dxgi.dll", "fakenvapi.dll", "amd_fidelityfx_dx12.dll"],
+                "backed_up_files": ["amd_fidelityfx_dx12.dll"],
+                "added_override": "dxgi=n,b",
+                "complete": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    cleaned = lgt._strip_received_optiscaler(exe, "dinput8=n,b;dxgi=n,b")
+    assert "dxgi" not in cleaned
+    assert "dinput8=n,b" in cleaned
+    assert not (exe_dir / "dxgi.dll").exists()
+    assert not (exe_dir / "fakenvapi.dll").exists()
+    assert not (exe_dir / "fakenvapi.log").exists()
+    assert not (exe_dir / OPTISCALER_MANIFEST).exists()
+    assert (exe_dir / "amd_fidelityfx_dx12.dll").read_bytes() == b"orig-fsr"
+
+
+def test_apply_received_extras_registers_game_for_save_targets(tmp_path: Path) -> None:
+    """_apply_received_extras immediately adds the received game to win._standalone_games."""
+    from types import SimpleNamespace
+
+    from home2play.ui_dialogs.game_transfer_dialog import _apply_received_extras
+    from home2play.ui_dialogs.save_sync_dialog import collect_save_targets
+
+    game_dir = tmp_path / "Games" / "Atomic Heart"
+    pfx_dir = tmp_path / "Prefixes" / "uid-1"
+    game_dir.mkdir(parents=True)
+    pfx_dir.mkdir(parents=True)
+    game = StandaloneGame(
+        uid="uid-1",
+        name="Atomic Heart",
+        game_dir=game_dir,
+        exe_path=game_dir / "AtomicHeart.exe",
+        launch_script=game_dir / "launch.sh",
+        prefix_dir=pfx_dir,
+        proton_name="",
+        winedlloverrides="",
+        launch_options="",
+        desktop_file=None,
+        steam_appid=668580,
+    )
+    offer = lgt.GameTransferOffer(
+        session_id="s1",
+        peer_id="p1",
+        peer_device="deck",
+        peer_fp="fp1",
+        name="Atomic Heart",
+        exe_rel="AtomicHeart.exe",
+        total_bytes=100,
+        file_count=1,
+        steam_appid=668580,
+        winedlloverrides="",
+        note="",
+        status="",
+    )
+    fake_win = SimpleNamespace(
+        _standalone_games=[],
+        _steam_shortcuts=[],
+        _external_games=[],
+        _external_save_targets=[],
+        paths=None,
+        settings=SimpleNamespace(),
+    )
+    _apply_received_extras(fake_win, game, offer)  # type: ignore[arg-type]
+    targets = collect_save_targets(fake_win)  # type: ignore[arg-type]
+    assert [t.name for t in targets] == ["Atomic Heart"]
+
+
+def test_apply_lan_saves_auto_applies_pull_without_prompt(tmp_path: Path) -> None:
+    """apply_lan_saves_auto restores non-conflicting remote saves into a fresh game prefix."""
+    from home2play.save_sync import SyncGameTarget, apply_lan_saves_auto, push_game_saves
+
+    sync_root = tmp_path / "lan_sync_replica"
+    src_pfx = tmp_path / "src_pfx"
+    dst_pfx = tmp_path / "dst_pfx"
+    save_rel = Path("pfx/drive_c/users/steamuser/AppData/Local/DemoGame/Saved/SaveGames/slot1.sav")
+    (src_pfx / save_rel).parent.mkdir(parents=True)
+    (src_pfx / save_rel).write_bytes(b"PROGRESS-100%")
+    (dst_pfx / "pfx/drive_c/users/steamuser/AppData/Local").mkdir(parents=True)
+
+    push_game_saves("DemoGame", src_pfx, sync_root)
+    res = apply_lan_saves_auto([SyncGameTarget("DemoGame", dst_pfx, None, None)], sync_root)
+    assert res.applied == ("DemoGame",)
+    assert res.conflicts == ()
+    assert res.errors == ()
+    assert (dst_pfx / save_rel).read_bytes() == b"PROGRESS-100%"
+
+
+
+
+
+
+
+
+
