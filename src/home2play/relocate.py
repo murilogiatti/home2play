@@ -27,7 +27,15 @@ from . import save_sync
 from . import standalone as _sa
 from .adopt import SnapshotFn, _move_back, _move_tree
 from .app_paths import state_dir
-from .fsutil import CopyCancelledError, atomic_write_text, is_within, move_dir_safely, symlink_points_to, unique_dir
+from .fsutil import (
+    CopyCancelledError,
+    SleepInhibitor,
+    atomic_write_text,
+    is_within,
+    move_dir_safely,
+    symlink_points_to,
+    unique_dir,
+)
 from .library import Library, find_library_root
 from .manifest import decode_path, encode_path, find_manifest, read_manifest_fields
 from .standalone import StandaloneGame
@@ -377,10 +385,20 @@ def interrupted_moves() -> list[InterruptedMove]:
         cache_settled = (
             new_cache is None or old_cache is None or (new_cache.exists() and not old_cache.exists())
         )
+        step_val = str(raw.get("step") or "")
+        prefix_matches = new_pfx is None or (fields is not None and fields.get("prefix_dir") == new_pfx)
+        cache_matches = new_cache is None or (fields is not None and fields.get("cache_dir") == new_cache)
+        integration_settled = (
+            step_val == "committed"
+            or (step_val != "integration" and prefix_matches and cache_matches)
+        )
         all_moved = (
-            fields is not None and fields.get("game_dir") == new_dir and not old_dir.exists()
+            fields is not None
+            and fields.get("game_dir") == new_dir
+            and not old_dir.exists()
             and (new_pfx is None or old_pfx is None or (new_pfx.exists() and not old_pfx.exists()))
             and cache_settled
+            and integration_settled
         )
         if nothing_moved or all_moved:
             path.unlink(missing_ok=True)
@@ -479,6 +497,8 @@ def relocate_game(
         if _dev(src) != _dev(dst.parent):
             copied_base += part_bytes
 
+    inhibitor = SleepInhibitor("Moving game")
+    inhibitor.acquire()
     try:
         # Files rewritten below keep their old content and modes so a failure restores them.
         index_old = _sa._library_index_path(old_dir)
@@ -579,6 +599,7 @@ def relocate_game(
         if src_root is not None:
             _lib.forget_game(src_root, game.uid)
             undo.append(("record in source", lambda: _lib.record_game(src_root, game.uid, game.name, old_dir)))
+        step("committed")
         journal.unlink(missing_ok=True)
         return moved
     except Exception as exc:
@@ -595,4 +616,6 @@ def relocate_game(
         if isinstance(exc, CopyCancelledError):
             raise RelocateCancelledError(str(exc), problems) from exc
         raise RelocateError(str(exc), problems) from exc
+    finally:
+        inhibitor.release()
 

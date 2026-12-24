@@ -2488,7 +2488,11 @@ def _adopt_steam_prefix(src_compat: Path, prefix_dir: Path) -> None:
                 if cur_dst.is_dir() and not cur_dst.is_symlink():
                     move_dir_safely(cur_dst, orig_src)
                 elif cur_dst.is_symlink():
-                    os.rename(cur_dst, orig_src)
+                    try:
+                        os.rename(cur_dst, orig_src)
+                    except OSError:
+                        orig_src.symlink_to(os.readlink(cur_dst))
+                        cur_dst.unlink()
                 elif cur_dst.exists():
                     try:
                         os.rename(cur_dst, orig_src)

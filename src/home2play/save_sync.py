@@ -1100,10 +1100,19 @@ def snapshot_prefix_saves(
     with _snapshot_dir_lock(snap_dir):
         if not prefix_dir.is_dir() and not extra_dirs and not (game_dir and game_dir.is_dir()):
             return None
+        safe_reason = _slugify(reason, fallback="op")
+        protected_req = max_keep <= 0 or bool(_PROTECTED_SNAPSHOT_RE.search(f"-{safe_reason}.zip"))
         index = _read_snapshot_index(snap_dir)
         if dedup:
             last_zip = snap_dir / Path(str(index.get("zip") or "")).name
-            if last_zip.suffix == ".zip" and last_zip.is_file() and not last_zip.is_symlink() and index.get("digest"):
+            can_reuse = not protected_req or bool(_PROTECTED_SNAPSHOT_RE.search(last_zip.name))
+            if (
+                can_reuse
+                and last_zip.suffix == ".zip"
+                and last_zip.is_file()
+                and not last_zip.is_symlink()
+                and index.get("digest")
+            ):
                 count, pre_digest = _write_saves_zip_atomic(
                     prefix_dir, None, key_prefix, game_name=game_name,
                     game_dir=game_dir, steam_appid=steam_appid, extra_dirs=extra_dirs,
@@ -1118,7 +1127,6 @@ def snapshot_prefix_saves(
                     rejected = index.get("rejected")
                     index["rejected"] = [*(rejected if isinstance(rejected, list) else []), last_zip.name]
                     logging.warning("Previous save snapshot failed verification: %s", last_zip)
-        safe_reason = _slugify(reason, fallback="op")
         stamp = time.strftime("%Y%m%d-%H%M%S")
         target_zip = _reserve_snapshot_zip(snap_dir, f"{stamp}-{safe_reason}")
         try:
@@ -2830,6 +2838,67 @@ def list_unlinked_sync_copies(sync_root: Path, plan: Sequence[SyncPlanItem]) -> 
         name = "".join(ch for ch in heads[-1].game_name[:160] if ch.isprintable()).strip() or slug
         copies.append(StoredSyncCopy(name, heads))
     return copies
+
+
+@dataclass(frozen=True)
+class AutoApplySavesResult:
+    """Outcome of automatically applying non-conflicting saves from a sync root."""
+
+    applied: tuple[str, ...]
+    conflicts: tuple[SyncPlanItem, ...]
+    errors: tuple[str, ...]
+
+
+def apply_lan_saves_auto(
+    targets: Sequence[SyncGameTarget],
+    sync_root: Path,
+    *,
+    max_keep: int = SNAPSHOT_KEEP_DEFAULT,
+) -> AutoApplySavesResult:
+    """Apply every non-conflicting PULL from *sync_root* into local game prefixes.
+
+    - Only touches games whose plan action is ``PULL`` (remote is newer or local
+      has no saves yet). Never overwrites games in ``CONFLICT``.
+    - Skips any game whose prefix is currently running.
+    - Always takes a safety snapshot before restoring (via ``pull_game_saves``).
+    """
+    if not targets or not sync_root.is_dir() or sync_root.is_symlink():
+        return AutoApplySavesResult(applied=(), conflicts=(), errors=())
+    from .play_monitor import running_game_prefixes
+
+    running = running_game_prefixes(t.prefix_dir for t in targets)
+    eligible = [t for t in targets if t.prefix_dir not in running]
+    if not eligible:
+        return AutoApplySavesResult(applied=(), conflicts=(), errors=())
+    plan = plan_sync_all(eligible, sync_root)
+    applied: list[str] = []
+    conflicts: list[SyncPlanItem] = []
+    errors: list[str] = []
+    for item in plan:
+        if item.action == "CONFLICT":
+            conflicts.append(item)
+            continue
+        if item.action != "PULL":
+            continue
+        try:
+            restored, _snap = pull_game_saves(
+                item.game_name,
+                item.prefix_dir,
+                sync_root,
+                game_dir=item.game_dir,
+                steam_appid=item.steam_appid,
+                max_keep=max_keep,
+                extra_dirs=item.extra_dirs,
+            )
+            if restored > 0:
+                applied.append(item.game_name)
+        except Exception as exc:
+            errors.append(f"{item.game_name}: {exc}")
+    return AutoApplySavesResult(
+        applied=tuple(applied),
+        conflicts=tuple(conflicts),
+        errors=tuple(errors),
+    )
 
 
 def _ancestry_still_arriving(state: repo.RepoState, ids: Iterable[str]) -> bool:

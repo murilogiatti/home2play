@@ -156,13 +156,20 @@ class VdfEditQueue:
             with self._lock, self._store_lock():
                 self._queue = self._load()
 
+    def _apply_lock_ctx(self) -> Any:
+        return (
+            _file_lock(self._store_path.with_suffix(".apply.lock"))
+            if self._store_path is not None
+            else self._apply_lock
+        )
+
     def enqueue(self, edit: QueuedVdfEdit) -> None:
         """Add an edit to the queue, coalescing set_proton/set_launch_options by (op, appid_u32).
 
         Raises VdfQueueSaveError when the queue file cannot be written; the edit is then not
         pending and the in-memory queue is left as it was on disk.
         """
-        with self._lock, self._store_lock():
+        with self._apply_lock_ctx(), self._lock, self._store_lock():
             if self._store_path is not None:
                 self._queue = self._load()
             before = list(self._queue)
@@ -203,7 +210,7 @@ class VdfEditQueue:
 
         Raises VdfQueueSaveError when the removal could not be saved (the edit stays pending).
         """
-        with self._lock, self._store_lock():
+        with self._apply_lock_ctx(), self._lock, self._store_lock():
             if self._store_path is not None:
                 self._queue = self._load()
             before = list(self._queue)
@@ -219,7 +226,7 @@ class VdfEditQueue:
 
     def clear(self) -> None:
         """Discard all pending edits. Raises VdfQueueSaveError when the file cannot be removed."""
-        with self._lock, self._store_lock():
+        with self._apply_lock_ctx(), self._lock, self._store_lock():
             if self._store_path is not None:
                 self._queue = self._load()
             before = list(self._queue)
@@ -248,12 +255,7 @@ class VdfEditQueue:
         ``steam_running`` is checked again once the locks are held, right before the first
         write: when it returns True nothing is written and ``steam_running`` is set in the result.
         """
-        apply_lock = (
-            _file_lock(self._store_path.with_suffix(".apply.lock"))
-            if self._store_path is not None
-            else self._apply_lock
-        )
-        with apply_lock:
+        with self._apply_lock_ctx():
             return self._apply_batch(paths, steam_running)
 
     def _apply_batch(self, paths: SteamPaths, steam_running: Callable[[], bool] | None = None) -> BatchApplyResult:
@@ -270,12 +272,18 @@ class VdfEditQueue:
         succeeded: list[QueuedVdfEdit] = []
 
         anchors = {paths.shortcuts_vdf, paths.config_vdf}
+        localconfigs: set[Path] = set()
         if any(e.op == "set_app_launch_options" for e in batch):
             anchors.add(paths.localconfig_vdf)
+            localconfigs.add(paths.localconfig_vdf)
         for edit in batch:
             if "user_id" in edit.payload or "steam_root" in edit.payload:
                 try:
-                    anchors.add(self._resolve_edit_paths(paths, edit.payload).shortcuts_vdf)
+                    resolved = self._resolve_edit_paths(paths, edit.payload)
+                    anchors.add(resolved.shortcuts_vdf)
+                    if edit.op == "set_app_launch_options":
+                        anchors.add(resolved.localconfig_vdf)
+                        localconfigs.add(resolved.localconfig_vdf)
                 except (KeyError, OSError, ValueError):
                     pass  # Dispatch reports invalid edits and keeps them in the queue.
         with ExitStack() as locks:
@@ -290,8 +298,8 @@ class VdfEditQueue:
             locks.enter_context(_vdf_batch_backup_scope())
             _backup_file(paths.shortcuts_vdf)
             _backup_file(paths.config_vdf)
-            if any(e.op == "set_app_launch_options" for e in batch) and getattr(paths, "localconfig_vdf", None):
-                _backup_file(paths.localconfig_vdf)
+            for lcfg in sorted(localconfigs):
+                _backup_file(lcfg)
 
             from .steam_vdf import LaunchOptionsConflictError
 

@@ -194,6 +194,7 @@ def test_app_update_download_cancel_deletes_partial_tmp(tmp_path: Path, monkeypa
             yield b"67890"
 
     monkeypatch.setattr(app_updater, "_request_github_with_validated_redirects", lambda *_a, **_k: _FakeResp())
+    monkeypatch.setattr(app_updater, "_verify_release_signature", lambda *_: "")
     info = app_updater.AppUpdateInfo(
         current_version="1.0.0",
         latest_version="1.1.0",

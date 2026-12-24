@@ -77,7 +77,14 @@ class SingleInstanceGuard(QObject):
             if not lock.tryLock(100):
                 if self._notify_existing(ack_timeout_ms=ack_timeout_ms):
                     return False
-                # Fail open if runtime dir is broken/unwritable and no live instance answered
+                if lock.error() == QLockFile.LockError.LockFailedError:
+                    # A live primary instance holds the lock (e.g. still initializing its event loop).
+                    logging.info(
+                        "SingleInstanceGuard: live primary instance holds %s; refusing duplicate launch",
+                        self._lock_path,
+                    )
+                    return False
+                # Fail open only if runtime dir is broken/unwritable (PermissionError / UnknownError).
                 logging.warning(
                     "SingleInstanceGuard: could not lock %s (err=%s) and no active instance answered; continuing",
                     self._lock_path,

@@ -1038,6 +1038,12 @@ def uninstall_optiscaler_for_game(exe_path: Path) -> OptiScalerResult:
         removed, restored = _remove_state_files(state)
         removed_count += removed
         restored_count += restored
+        try:
+            for orphan in state.exe_dir.iterdir():
+                if orphan.name.startswith(".deckinstall-optiscaler-") and orphan.is_dir() and not orphan.is_symlink():
+                    shutil.rmtree(orphan, ignore_errors=True)
+        except OSError:
+            pass
     _record_in_game_manifest(exe_dir, None)
     return OptiScalerResult(state=states[0], removed_count=removed_count, restored_count=restored_count)
 

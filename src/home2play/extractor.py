@@ -24,7 +24,15 @@ from requests.exceptions import HTTPError, SSLError, Timeout
 
 from . import library, runtime_manager
 from .app_paths import data_dir
-from .fsutil import _safe_chmod, atomic_copy_file, clean_child_env, copy_dir_no_symlinks, move_dir_safely
+from .fsutil import (
+    SleepInhibitor,
+    _safe_chmod,
+    atomic_copy_file,
+    clean_child_env,
+    copy_dir_no_symlinks,
+    move_dir_safely,
+    unique_dir,
+)
 from .i18n import tr
 from .operations import extraction_workspace
 from .scanner import clean_game_name
@@ -104,7 +112,9 @@ def suggest_target_name(source: Path) -> str:
 
 
 def sanitize_folder_name(name: str) -> str:
-    """Ensure folder_name is a single safe directory name without path traversal."""
+    """Ensure folder_name is a single safe directory name without path traversal or control chars."""
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        raise ValueError(f"Invalid folder name (control characters): {name!r}")
     cleaned = name.strip().strip("/\\")
     if not cleaned or cleaned in (".", "..") or "/" in cleaned or "\\" in cleaned:
         raise ValueError(f"Invalid folder name: {name!r}")
@@ -309,6 +319,7 @@ def _precheck_7z_archive(seven_z_bin: str, archive: Path) -> int:
     listing_lines = 0
     line_bytes = 0
     in_entries = False
+    after_path = False
     entry_count = 0
     total_bytes = 0
     detail = ""
@@ -329,7 +340,7 @@ def _precheck_7z_archive(seven_z_bin: str, archive: Path) -> int:
             raise RuntimeError(tr("archive.listing_limit", name=archive.name))
 
     def inspect_line(raw_line: str) -> None:
-        nonlocal in_entries, entry_count, total_bytes, detail, diagnostics
+        nonlocal in_entries, after_path, entry_count, total_bytes, detail, diagnostics
         detail = raw_line.strip()[:300]
         if len(diagnostics) < 300 and re.search(r"\berror\b|\bcan ?not open\b", detail, re.IGNORECASE):
             diagnostics = "\n".join(filter(None, (diagnostics, detail)))[:300]
@@ -337,11 +348,17 @@ def _precheck_7z_archive(seven_z_bin: str, archive: Path) -> int:
             if raw_line.strip().startswith("----------"):
                 in_entries = True
             return
+        if not raw_line.strip():
+            after_path = False
+            return
         if "=" not in raw_line:
+            if after_path:
+                raise RuntimeError(f"Malformed 7z listing entry in {archive.name}")
             return
         key, _, val = raw_line.partition("=")
         key_low = key.strip().lower()
         val_str = val.strip()
+        after_path = key_low == "path"
         if key_low == "path":
             entry_count += 1
             if entry_count > _MAX_ARCHIVE_ENTRIES:
@@ -462,10 +479,13 @@ def extract_game_archive(
     target_dir = dest_root / sanitize_folder_name(folder_name or archive.stem)
     if target_dir.is_symlink():
         raise RuntimeError(f"Destination folder cannot be a symlink: {target_dir}")
+    if target_dir.exists() and (not target_dir.is_dir() or any(target_dir.iterdir())):
+        target_dir = unique_dir(target_dir)
     if on_progress is not None:
         on_progress(15, tr("install.archive_extracting", name=archive.name))
-    with tempfile.TemporaryDirectory(prefix=".deckinstall_stage_", dir=str(dest_root)) as tmp_str:
-        stage_dir = Path(tmp_str)
+    with SleepInhibitor("Extracting game archive"), extraction_workspace(
+        dest_root, ".deckinstall_stage_"
+    ) as stage_dir:
         extract_archive_to_dir(archive, stage_dir)
         if cancel_flag is not None and cancel_flag():
             raise RuntimeError(tr("install.cancelled"))
@@ -1175,7 +1195,10 @@ def _adopt_from_drive_c(drive_c: Path, target_dir: Path) -> bool:
             while (target_dir / f"{cand.name} ({idx})").exists():
                 idx += 1
             dest = target_dir / f"{cand.name} ({idx})"
-        if dest.exists() or dest.is_symlink():
+        _strip_symlinks_and_specials(cand)
+        if dest.is_symlink():
+            dest.unlink(missing_ok=True)
+        if dest.exists():
             copy_dir_no_symlinks(cand, dest)  # merge into the folder that was already there
         else:
             move_dir_safely(cand, dest)
@@ -1215,6 +1238,7 @@ def _adopt_installed_elsewhere(
         return False
     if on_log:
         on_log(tr("install.moving_installed", source=str(found), target=str(target_dir)))
+    _strip_symlinks_and_specials(found)
     target_dir.rmdir()
     move_dir_safely(found, target_dir)
     return True
@@ -1505,7 +1529,7 @@ def extract_gog_installer(
     with extraction_workspace(dest_root, "deckinstall_gog_") as tmp_path:
         if on_progress:
             on_progress(5, tr("install.inno_unpacking", name=installer.name))
-        cmd = [tool, "--gog", "--exclude-temp", "--silent", "--output-dir", str(tmp_path), str(installer)]
+        cmd = [tool, "--gog", "--exclude-temp", "--silent", "--output-dir", str(tmp_path), str(installer.resolve())]
         proc = subprocess.Popen(
             cmd,
             cwd=str(installer.parent),

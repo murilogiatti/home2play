@@ -759,9 +759,11 @@ def _content_fingerprint(items: list[tuple[str, str, int]]) -> str:
 
 def _zip_fingerprint(zip_path: Path) -> str | None:
     """The content fingerprint of an existing snapshot zip (None when unreadable or too large)."""
+    from .save_sync_repo import _open_revision_zip
+
     items: list[tuple[str, str, int]] = []
     try:
-        with zipfile.ZipFile(zip_path) as zf:
+        with _open_revision_zip(zip_path) as zf:
             infos = [i for i in zf.infolist() if not i.is_dir()]
             if len(infos) > _RESTORE_MAX_ENTRIES or sum(i.file_size for i in infos) > _RESTORE_MAX_TOTAL_BYTES:
                 return None
@@ -929,16 +931,20 @@ def import_ludusavi_to_snapshot(
         fd, tmp_name = tempfile.mkstemp(prefix=".ludusavi-", suffix=".zip.tmp", dir=str(snap_dir))
         os.close(fd)
         tmp = Path(tmp_name)
+        from contextlib import ExitStack
+
         zips: dict[Path, zipfile.ZipFile] = {}
         total = 0
         try:
-            with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as out:
+            with ExitStack() as zip_stack, zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as out:
                 for src, parts in usable:
                     total += src.size
                     if src.size > _RESTORE_MAX_FILE_BYTES or total > _RESTORE_MAX_TOTAL_BYTES:
                         raise LudusaviError(f"Backup too large: {src.original}")
                     if src.zip_path is not None and src.zip_path not in zips:
-                        zips[src.zip_path] = zipfile.ZipFile(src.zip_path)
+                        from .save_sync_repo import _open_revision_zip
+
+                        zips[src.zip_path] = zip_stack.enter_context(_open_revision_zip(src.zip_path))
                     with out.open("snap/" + "/".join(parts), "w", force_zip64=needs_zip64(src.size)) as dst:
                         for chunk in _verified_chunks(src, zips):
                             dst.write(chunk)
@@ -947,9 +953,6 @@ def import_ludusavi_to_snapshot(
             tmp.unlink(missing_ok=True)
             target.unlink(missing_ok=True)
             raise
-        finally:
-            for zf in zips.values():
-                zf.close()
         save_sync.remember_snapshot_name(snap_dir, name)
         save_sync.remember_import_fingerprint(snap_dir, target.name, fingerprint)
         if appid:
@@ -978,13 +981,18 @@ def import_ludusavi(
         partial(_target_for, home=home, prefix_user=prefix_user),
     )
     save_sync.check_save_limits(((src.original, src.size) for src, _, _ in plan), error_cls=LudusaviError)
+    from contextlib import ExitStack
+
     zips: dict[Path, zipfile.ZipFile] = {}
+    zip_stack = ExitStack()
     staged_temps: list[Path] = []
     snapshot: Path | None = None
     try:
         for src, _, _ in plan:
             if src.zip_path is not None and src.zip_path not in zips:
-                zips[src.zip_path] = zipfile.ZipFile(src.zip_path)
+                from .save_sync_repo import _open_revision_zip
+
+                zips[src.zip_path] = zip_stack.enter_context(_open_revision_zip(src.zip_path))
 
         # 2. Every file must match its recorded sha1 and size.
         total = 0
@@ -1077,6 +1085,5 @@ def import_ludusavi(
                 raise save_sync._wrap_restore_error(exc, snapshot) from exc
             raise
     finally:
-        for zf in zips.values():
-            zf.close()
+        zip_stack.close()
     return ImportResult(restored, unchanged, kept, skipped, label, snapshot)

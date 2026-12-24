@@ -1255,10 +1255,13 @@ def interrupted_adoptions() -> list[InterruptedAdoption]:
         )
         m = find_manifest(game_dir) if game_dir.is_dir() else None
         fields = read_manifest_fields(m) if m is not None else None
+        step_val = str(raw.get("step") or "")
+        needs_commit = bool(raw.get("has_post_install_steps")) or step_val in (STEP_SAVES, STEP_STEAM)
         all_done = (
             fields is not None
             and (not uid or fields.get("uid") == uid)
             and all(not src.exists() for _, src, _ in moves)
+            and (not needs_commit or step_val == "committed")
         )
         if nothing_moved or all_done:
             path.unlink(missing_ok=True)
@@ -1311,6 +1314,11 @@ def adopt(
             raise AdoptionError(f"Save snapshot failed, nothing was changed: {exc}") from exc
 
     journal = _adoption_journal_path(plan)
+    has_post_install = (
+        (plan.prefix_action == "copy_saves" and src_prefix is not None)
+        or bool(c.extra_save_prefixes)
+        or (c.shortcut_appid is not None and paths is not None)
+    )
     record: dict[str, Any] = {
         "schema": 1,
         "name": plan.name,
@@ -1321,6 +1329,7 @@ def adopt(
         "prefix_dir": str(plan.prefix_dir),
         "snapshot": str(snapshot) if snapshot is not None else "",
         "step": "started",
+        "has_post_install_steps": has_post_install,
         "moves": [{"what": m.what, "src": str(m.src), "dst": str(m.dst)} for m in plan.moves],
     }
     _write_adoption_journal(journal, record, required=True)
@@ -1411,7 +1420,7 @@ def adopt(
         saves_copied = 0
         seen_save_srcs: set[Path] = set()
         if plan.prefix_action == "copy_saves" and src_prefix is not None:
-            progress(STEP_SAVES)
+            _step(STEP_SAVES)
             seen_save_srcs.add(_resolved(src_prefix))
             saves_copied += import_prefix_saves(src_prefix, game.prefix_dir, game.name)
         for extra_pfx in c.extra_save_prefixes:
@@ -1421,7 +1430,7 @@ def adopt(
             if res_extra in seen_save_srcs or res_extra == _resolved(game.prefix_dir):
                 continue
             seen_save_srcs.add(res_extra)
-            progress(STEP_SAVES)
+            _step(STEP_SAVES)
             saves_copied += import_prefix_saves(extra_pfx, game.prefix_dir, game.name)
 
         # 6. Steam: keep the shortcut on the same prefix, or remove it (last step, never undone).
@@ -1434,7 +1443,7 @@ def adopt(
             and (game_move is not None or plan.exe != c.exe)
         )
         if c.shortcut_appid is not None and paths is not None:
-            progress(STEP_STEAM)
+            _step(STEP_STEAM)
             if not opts.remove_from_steam:
                 compat = paths.compatdata_dir / str(c.shortcut_appid)
                 compat_points_elsewhere = False
@@ -1513,6 +1522,8 @@ def adopt(
         msg = str(exc) if not problems else f"{exc} (undo problems: {'; '.join(problems)})"
         raise AdoptionError(msg, rolled_back=not problems, problems=problems) from exc
 
+    record["step"] = "committed"
+    _write_adoption_journal(journal, record)
     journal.unlink(missing_ok=True)
     try:
         items = [ReceiptItem(path=str(move.dst), action="moved", bytes=move.size_bytes) for move in plan.moves]

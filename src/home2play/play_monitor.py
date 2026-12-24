@@ -496,6 +496,7 @@ class _Run:
     stopping: bool = False
     misses: int = 0
     pids: set[int] = field(default_factory=set)
+    pid_epochs: dict[int, float] = field(default_factory=dict)
     exe_name: str = ""
     zombie_since: float | None = None
     hung: bool = False
@@ -683,8 +684,14 @@ class PlayMonitor(QObject):
         self._terminate(run)
 
     def _terminate(self, run: _Run) -> None:
-        """SIGTERM to our session and to every process found for the game."""
-        pids = set(run.pids) | self.scan(run.watch)
+        """SIGTERM to our session and to every currently live process found for the game."""
+        pids = self.scan(run.watch)
+        for pid in run.pids:
+            if pid in pids:
+                continue
+            expected_epoch = run.pid_epochs.get(pid)
+            if expected_epoch is not None and process_start_epoch(pid) == expected_epoch:
+                pids.add(pid)
         if run.proc is not None and run.proc.state() != QProcess.ProcessState.NotRunning:
             pid = int(run.proc.processId())
             if pid > 0:
@@ -888,6 +895,8 @@ class PlayMonitor(QObject):
         runs = dict(self._runs)
         if self.scan is not find_game_pids or self.exe_state is not exe_process_state or self.exe_pids is not exe_pids:
             for key, run in runs.items():
+                if self._runs.get(key) is not run:
+                    continue
                 self._tick_run(key, run, now)
             return
         if self._proc_poll is not None and self._proc_poll.done():
@@ -900,6 +909,8 @@ class PlayMonitor(QObject):
                 self._proc_snapshot = None
         try:
             for key, run in runs.items():
+                if self._runs.get(key) is not run:
+                    continue
                 needs_proc = not run.preparing and run.state != ERROR and (
                     (run.proc is None and bool(run.watch)) or bool(run.exe_name)
                 )
@@ -1014,6 +1025,11 @@ class PlayMonitor(QObject):
         pids = self._watch_pids(run.watch)
         if pids:
             run.pids, run.misses = pids, 0
+            for pid in pids:
+                if pid not in run.pid_epochs:
+                    ep = process_start_epoch(pid)
+                    if ep is not None:
+                        run.pid_epochs[pid] = ep
             if run.state == LOADING:
                 run.state = RUNNING
                 self._changed(key)

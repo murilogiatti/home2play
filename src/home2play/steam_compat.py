@@ -12,7 +12,7 @@ import vdf
 
 from .fsutil import atomic_write_bytes
 from .steam_paths import SteamPaths, list_steam_users, read_library_paths
-from .steam_vdf import LaunchOptionsConflictError, _backup_file, _steam_transaction_lock, load_shortcuts
+from .steam_vdf import LaunchOptionsConflictError, _backup_file, _steam_transaction_lock, _vdf_text, load_shortcuts
 
 
 def _load_vdf_mapping(config_vdf: Path) -> Any:
@@ -100,6 +100,7 @@ def set_compat_tool(
     create_if_missing: bool = False,
 ) -> None:
     """Ensure CompatToolMapping for appid_u32 is set in Steam's config.vdf."""
+    cleaned_tool = _vdf_text(tool_name, "CompatTool")
     with _steam_transaction_lock(config_vdf):
         if config_vdf.is_file():
             _backup_file(config_vdf)
@@ -114,7 +115,7 @@ def set_compat_tool(
             mapping,
             str(appid_u32),
             {
-                "name": tool_name,
+                "name": cleaned_tool,
                 "config": "",
                 "priority": "250",
             },
@@ -216,6 +217,7 @@ def set_steam_app_launch_options(
     expected_launch_options: str | None = None,
 ) -> bool:
     """Write LaunchOptions of a Steam store game into localconfig.vdf (backup first). Steam must be closed."""
+    cleaned_options = _vdf_text(launch_options, "LaunchOptions")
     cfg = paths.localconfig_vdf
     with _steam_transaction_lock(cfg):
         if not cfg.is_file():
@@ -228,11 +230,11 @@ def set_steam_app_launch_options(
         key = next((str(k) for k in app if str(k).lower() == "launchoptions"), "LaunchOptions")
         if expected_launch_options is not None:
             cur = str(app.get(key, "") or "")
-            if cur != expected_launch_options and cur != launch_options:
+            if cur != expected_launch_options and cur != cleaned_options:
                 raise LaunchOptionsConflictError(
                     f"Launch options for app {appid} changed in Steam since this edit was queued"
                 )
-        _vdf_set_unique(app, key, launch_options)
+        _vdf_set_unique(app, key, cleaned_options)
         _backup_file(cfg)
         _dump_vdf_mapping(cfg, data)
         return True

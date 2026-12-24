@@ -560,6 +560,12 @@ def _replace_appimage(
     try:
         if cancel_cb is not None and cancel_cb():
             raise AppUpdateCancelledError("Download cancelled")
+        # Verify the Ed25519 signature of release.json before streaming the ~100 MiB AppImage.
+        pre_verify = _verify_release_signature(*release_manifest)
+        if pre_verify == "no_verifier":
+            raise RuntimeError(tr("updates.reason_no_verifier"))
+        if pre_verify:
+            raise RuntimeError(tr("updates.reason_bad_signature"))
         headers = {"User-Agent": f"home2play/{info.current_version}"}
         with _request_github_with_validated_redirects(
             download_url, headers=headers, stream=True, timeout=60.0

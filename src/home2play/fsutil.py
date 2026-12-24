@@ -15,6 +15,7 @@ import threading
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 _NON_UNIX_PERM_ERRNOS = frozenset({errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EINVAL})
 
@@ -191,7 +192,13 @@ def atomic_copy_file(src: Path, dst: Path) -> None:
                 raise
             shutil.copyfile(src, tmp)
             _safe_copystat(src, tmp, follow_symlinks=True)
+        try:
+            with tmp.open("rb") as fh:
+                os.fsync(fh.fileno())
+        except OSError:
+            pass
         os.replace(tmp, dst)
+        fsync_directory(dst.parent)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
@@ -220,8 +227,9 @@ def unique_dir(target: Path, taken: set[Path] | None = None) -> Path:
 
 
 def sanitize_dir_name(name: str) -> str:
-    """Return a filesystem-safe folder name (illegal characters replaced by spaces)."""
-    cleaned = re.sub(r'[\\/:*?"<>|]+', " ", name).strip()
+    """Return a filesystem-safe folder name (illegal and control characters removed)."""
+    no_ctrl = re.sub(r"[\x00-\x1f\x7f]+", " ", name)
+    cleaned = re.sub(r'[\\/:*?"<>|]+', " ", no_ctrl).strip()
     if cleaned in ("", ".", ".."):
         return "Game"
     return cleaned
@@ -246,7 +254,10 @@ _DESKTOP_STRING_ESCAPES = {"s": " ", "n": "\n", "t": "\t", "r": "\r", "\\": "\\"
 
 def desktop_exec_quote(path: Path) -> str:
     """Quote a path as one Exec= argument (Desktop Entry spec: %% for %, backslash escapes inside quotes)."""
-    s = str(path).replace("%", "%%")
+    raw = str(path)
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        raise ValueError(f"Control character not allowed in desktop Exec= path: {raw!r}")
+    s = raw.replace("%", "%%")
     needs_quotes = any(ch in _DESKTOP_RESERVED for ch in s)
     if not needs_quotes:
         return s
@@ -851,6 +862,151 @@ def sleep_inhibit_problem(timeout: float = 5.0) -> str:
         return ""
     text = (proc.stderr or proc.stdout or "").strip()
     return text.splitlines()[0][:300] if text else f"systemd-inhibit exited with code {proc.returncode}"
+
+
+_ACTIVE_INHIBITORS: set[Any] = set()
+_INHIBITORS_LOCK = threading.Lock()
+_INHIBITORS_ATEXIT = False
+
+
+def _terminate_inhibitor_proc(proc: Any) -> None:
+    import signal
+
+    try:
+        if proc.poll() is not None:
+            return
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except OSError:
+            proc.terminate()
+        try:
+            proc.wait(timeout=1.0)
+        except Exception:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            try:
+                proc.wait(timeout=1.0)
+            except Exception:
+                pass
+    except OSError:
+        pass
+
+
+def _cleanup_all_inhibitors() -> None:
+    with _INHIBITORS_LOCK:
+        procs = list(_ACTIVE_INHIBITORS)
+        _ACTIVE_INHIBITORS.clear()
+    for proc in procs:
+        _terminate_inhibitor_proc(proc)
+
+
+class SleepInhibitor:
+    """Hold a systemd-logind sleep lock while allowing the screen to turn off naturally.
+
+    Uses ``--what=sleep`` (not ``idle``), mirroring SteamOS Display-Off Downloads:
+    Wi-Fi and storage stay active during long transfers while the desktop may still
+    dim or turn off the display.
+    """
+
+    def __init__(self, reason: str = "LAN game transfer") -> None:
+        self._reason = reason
+        self._lock = threading.Lock()
+        self._proc: Any = None
+
+    @property
+    def active(self) -> bool:
+        with self._lock:
+            return self._proc is not None and self._proc.poll() is None
+
+    def acquire(self) -> bool:
+        import atexit
+        import shutil
+        import subprocess
+
+        global _INHIBITORS_ATEXIT
+        with self._lock:
+            if self._proc is not None and self._proc.poll() is None:
+                return True
+            exe = shutil.which("systemd-inhibit")
+            sleep_exe = shutil.which("sleep")
+            if exe is None or sleep_exe is None:
+                return False
+            try:
+                proc = subprocess.Popen(
+                    [
+                        exe,
+                        "--what=sleep",
+                        "--mode=block",
+                        "--who=home2play",
+                        f"--why={self._reason}",
+                        sleep_exe,
+                        "infinity",
+                    ],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                    env=clean_child_env(),
+                )
+            except OSError:
+                return False
+            self._proc = proc
+            with _INHIBITORS_LOCK:
+                _ACTIVE_INHIBITORS.add(proc)
+                if not _INHIBITORS_ATEXIT:
+                    atexit.register(_cleanup_all_inhibitors)
+                    _INHIBITORS_ATEXIT = True
+            return True
+
+    def release(self) -> None:
+        with self._lock:
+            proc = self._proc
+            self._proc = None
+        if proc is None:
+            return
+        with _INHIBITORS_LOCK:
+            _ACTIVE_INHIBITORS.discard(proc)
+        _terminate_inhibitor_proc(proc)
+
+    def __enter__(self) -> SleepInhibitor:
+        self.acquire()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.release()
+
+
+def battery_percent_discharging(power_supply_dir: Path | None = None) -> int | None:
+    """Return lowest discharging battery percentage (0-100), or None on AC / desktop."""
+    root = power_supply_dir or Path("/sys/class/power_supply")
+    if not root.is_dir():
+        return None
+    lowest: int | None = None
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return None
+    for entry in entries:
+        if not entry.name.startswith("BAT"):
+            continue
+        try:
+            status = (entry / "status").read_text(encoding="utf-8").strip()
+            if status != "Discharging":
+                continue
+            cap = int((entry / "capacity").read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            continue
+        if 0 <= cap <= 100 and (lowest is None or cap < lowest):
+            lowest = cap
+    return lowest
+
+
+def is_battery_low(threshold: int = 20, power_supply_dir: Path | None = None) -> bool:
+    """True when running on battery at or below *threshold* percent."""
+    pct = battery_percent_discharging(power_supply_dir)
+    return pct is not None and pct <= threshold
 
 
 def clean_child_env(base: dict[str, str] | None = None) -> dict[str, str]:
