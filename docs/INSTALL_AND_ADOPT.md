@@ -4,7 +4,7 @@ The **Add** tab opens with three cards and a drop zone (**Or drop an installer, 
 
 | Card | Use it when | What happens |
 |---|---|---|
-| **I have an installer** | You have an `.exe`, a GOG installer or a `.zip`/`.rar`/`.iso` file. | The installer runs in a Proton prefix, then you add the installed game to the library. |
+| **I have an installer** | You have an `.exe`, `.msi`, GOG installer or a `.zip`/`.7z` archive. | Unpacks the archive or runs the installer in a Proton prefix, then lets you add the game to the library. |
 | **I have the game folder** | The game is already installed or extracted in a folder on your disk. | The folder is added to the library without an installer: copied, moved or used where it is. |
 | **Games from other launchers** | Heroic, Lutris, Bottles or Steam already has it. | The adopt wizard opens (see [Adopting games](#2-adopting-games-you-already-have)). |
 
@@ -37,7 +37,7 @@ After the library loads, home2play scans for games on its own, but only in the f
 
 You can also click **Choose folder…** to pick a game folder, **Pick an executable…** for a single `.exe`, or drag a game folder or Windows installer (`.exe` or `.msi`) onto the page.
 
-- home2play does not open `.zip`, `.rar` and `.7z` files. Extract them with your file manager first.
+- home2play unpacks `.zip` and `.7z` archives directly. For `.rar` archives, extract them with your file manager first.
 - Only Windows games work. Native Linux binaries and `.sh` installers are refused, and home2play tells you why.
 - In the installer step, click **Install**. It unpacks or runs the installer into the library you chose there, and then you finish adding the game.
 
@@ -54,7 +54,7 @@ For a failed installation, turn on **Installer diagnostics for this session** in
 
 The drive letters keep an installer from wandering into the rest of your disk by mistake. They don't stop a hostile one, because Windows programs can still reach Linux files directly. When home2play runs an installer through `umu-run` (no Steam Proton on the computer), it adds a container. The installer can't see your home folder, and it gets throwaway copies of Proton and the Steam Runtime, so nothing it changes there survives the install. With Steam's Proton, the installer runs without that container. Either way, only run installers you trust.
 
-You can install `innoextract` from the **Components** card in **Settings** if it's missing. It's listed there as the tool for GOG installers.
+If `innoextract` is missing on your system, install it with your distro's package manager (or let home2play fall back to running the GOG installer through Proton).
 
 ### Game name, duplicates and warnings
 

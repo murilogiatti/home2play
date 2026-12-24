@@ -20,8 +20,10 @@ cache_dir="${HOME2PLAY_OPENSSL_CACHE_DIR:-}"
 if [[ -n "$cache_dir" \
       && -f "$cache_dir/libssl.so.3" \
       && -f "$cache_dir/libcrypto.so.3" \
-      && -f "$cache_dir/OpenSSL-${version}.txt" ]]; then
-  echo "Reusing cached OpenSSL ${version} libraries from $cache_dir"
+      && -f "$cache_dir/OpenSSL-${version}.txt" \
+      && -f "$cache_dir/SHA256SUMS" ]] \
+   && (cd "$cache_dir" && sha256sum -c SHA256SUMS >/dev/null 2>&1); then
+  echo "Reusing verified cached OpenSSL ${version} libraries from $cache_dir"
   for name in libssl.so.3 libcrypto.so.3; do
     verify_glibc_235 "$cache_dir/$name"
     install -m 755 -T -- "$cache_dir/$name" "$appdir/$name"
@@ -59,4 +61,5 @@ if [[ -n "$cache_dir" ]]; then
   install -m 755 -T -- "$libdir/libssl.so.3" "$cache_dir/libssl.so.3"
   install -m 755 -T -- "$libdir/libcrypto.so.3" "$cache_dir/libcrypto.so.3"
   install -Dm 644 LICENSE.txt "$cache_dir/OpenSSL-${version}.txt"
+  (cd "$cache_dir" && sha256sum libssl.so.3 libcrypto.so.3 "OpenSSL-${version}.txt" > SHA256SUMS)
 fi

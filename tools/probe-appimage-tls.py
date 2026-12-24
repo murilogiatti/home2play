@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes as c
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -24,13 +25,22 @@ def bind(module, name, restype, *argtypes):
     return function
 
 
+def _expected_openssl_version() -> str:
+    script = Path(__file__).resolve().with_name("bundle-appimage-openssl.sh")
+    match = re.search(r"^version=([0-9.]+)\s*$", script.read_text(encoding="utf-8"), re.MULTILINE)
+    if not match:
+        raise RuntimeError(f"Could not read OpenSSL version from {script}")
+    return match.group(1)
+
+
 def handshake_probe(libdir: Path, group: str, cert: Path, key: Path) -> None:
+    expected = _expected_openssl_version()
     crypto = c.CDLL(str(libdir / "libcrypto.so.3"), mode=os.RTLD_GLOBAL)
     ssl = c.CDLL(str(libdir / "libssl.so.3"))
     version = bind(crypto, "OpenSSL_version", C_STR, C_INT)(0).decode()
     print(f"Packaged TLS library: {version}")
-    if version.split()[:2] != ["OpenSSL", "3.5.10"]:
-        raise RuntimeError(f"unexpected packaged OpenSSL version: {version}")
+    if version.split()[:2] != ["OpenSSL", expected]:
+        raise RuntimeError(f"unexpected packaged OpenSSL version: {version} (expected {expected})")
     ctx_new = bind(ssl, "SSL_CTX_new", C_PTR, C_PTR)
     method = bind(ssl, "TLS_method", C_PTR)
     ctrl = bind(ssl, "SSL_CTX_ctrl", C_LONG, C_PTR, C_INT, C_LONG, C_PTR)

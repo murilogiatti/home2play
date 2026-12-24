@@ -73,7 +73,7 @@ If you still have the original launcher, try **Games → External → Play** fir
 2. Select a game and a destination library. Review where the game, its prefix and its saves will go. Moving files can break the original launcher entry. On exFAT or NTFS, the managed prefix stays on Linux storage.
 3. Click **Next** to review your choices, then **Adopt *N* game(s)**. With a valid prefix, home2play checks for saves to back up before moving files. It records the operation in a recovery journal. Shared or protected prefixes stay in place. For those prefixes, home2play copies only the saves.
 
-## 5. A quick tour of the four tabs
+## 5. A quick tour of the tabs
 
 ### Games
 
@@ -95,21 +95,26 @@ Installs new games and adopts existing ones, as described above.
 
 To keep a local backup, select your game in **Saves** and click **Keep a copy now**. For automatic backups after a successful Standalone session, find **Automatic copies** at the bottom of **Saves**, enable after-play copies, and leave home2play open while you play.
 
-To sync with another PC or a SteamOS device, close the game on both devices and use **Pair a device…**.
+### Sync
 
-1. Open **Saves → Pair a device…** on both devices. Both must run the same version of home2play.
-2. On the receiving device, pairing mode opens automatically when you have no saved devices; otherwise click **Enable pairing mode**. Note the address shown under **This device**.
-3. On the other device, select the device from the list and click **Pair device**. If it doesn’t appear, enter its address manually. Use the VPN address if you’re connecting over a VPN.
-4. Compare the six digits on both screens. Click **The codes match** on both if they match, or **Cancel** if they differ.
-5. Select the device under **Saved devices** and click **Sync**. Review the plan and click **Sync Now**. If the saves differ and you’re unsure which one to keep, choose **Skip**.
+To sync saves or transfer games with another PC or a SteamOS device, close the game on both devices and open the **Sync** tab on both machines (running the same version of home2play).
+
+1. On the receiving device, pairing mode opens automatically when you have no saved devices; otherwise click **Enable pairing mode**. Note the address shown under **This device**.
+2. On the other device, select the device from the list and click **Pair device**. If it doesn’t appear, enter its address manually. Use the VPN address if you’re connecting over a VPN.
+3. Compare the six digits on both screens. Click **The codes match** on both if they match, or **Cancel** if they differ.
+4. Select the device under **Saved devices** and click **Sync with device…** (to sync games and saves) or **Send game…**. Review any save conflicts before applying; if unsure, choose **Skip**.
 
 See the illustrated [step-by-step guide](SAVE_SYNC.md#option-a-direct-sync-over-a-local-network-or-vpn).
 
-The connection is encrypted with TLS 1.3 and needs no extra software. If you'd rather sync through Syncthing, rclone, rsync or SFTP, use **Sync with a folder…**. More in [Save sync and backups](SAVE_SYNC.md).
+The connection is encrypted with TLS 1.3 and needs no extra software. If you'd rather sync through Syncthing, rclone, rsync or SFTP, use **Sync → More ▾ → Sync with a folder…**. More in [Save sync and backups](SAVE_SYNC.md).
+
+### Cleanup
+
+Inspect orphan prefixes, caches, incomplete LAN transfers and leftover folders. The **Open folder** and **Back up saves (.zip)** buttons let you inspect an item and keep its saves before you remove anything.
 
 ### Settings
 
-Use **Settings** for appearance, updates, components, backups and diagnostics. In **Cleanup**, the **Open folder** and **Back up saves (.zip)** buttons let you inspect an item and keep its saves before you remove anything. More in [Settings, components and cleanup](SETTINGS_AND_CLEANUP.md).
+Use **Settings** for appearance, language, updates, backups and diagnostics. More in [Settings, components and cleanup](SETTINGS_AND_CLEANUP.md).
 
 ## 6. If something goes wrong
 

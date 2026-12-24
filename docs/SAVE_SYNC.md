@@ -1,6 +1,6 @@
 # Save sync and backups
 
-In **Saves**, a status banner at the top shows whether your games are protected. Under **Your games** (showing **Game**, **Last copy**, and **State**, with **Show details** for extra columns, and a **−** / **+** slider for the text size; drag the edge of the side column to resize it), select a game and click **Keep a copy now** to back up your progress. To go back to an earlier save, choose **Restore a copy…**. home2play backs up your current saves before restoring a snapshot. To take your saves to another Linux device, sync them or export them in Ludusavi format.
+In **Saves**, a status banner at the top shows whether your games are protected. Under **Your games** (showing **Game**, **Last copy**, and **State**, with **Show details** for extra columns), select a game and click **Keep a copy now** to back up your progress. To go back to an earlier save, choose **Restore a copy…**. home2play backs up your current saves before restoring a snapshot. To take your saves to another Linux device, use the **Sync** tab or export them in Ludusavi format.
 
 To continue a game on another device on the same Wi-Fi, go to [pairing the devices](#option-a-direct-sync-over-a-local-network-or-vpn). A local backup stays on this device until you transfer it.
 
@@ -47,7 +47,7 @@ If the devices are on different networks, use a VPN that lets them reach each ot
 
 Both devices need the same version of home2play. Close your games first. In this example, a **SteamOS** device syncs with a PC named **Living-room PC**. The same steps work for two PCs. The screenshots use fictional devices on one computer. Use the addresses, ports and pairing code shown on your own screens. You can start **Sync** on either device. Each device shares a copy of its current saves so you can review the changes before applying them.
 
-**Step 1. Open Pair a device on both devices.** Go to the **Saves** tab and click **Pair a device…** under **Other devices**. Do this on the SteamOS device *and* on the PC, and leave both windows open until the end.
+**Step 1. Open the Sync tab on both devices.** Open **Sync** on the SteamOS device *and* on the PC, and leave both open until the end.
 
 ![Open Pair a device in the Saves tab](screenshots/lan_step1_open.png)
 
@@ -112,13 +112,13 @@ To sync a third device, repeat with one pair at a time. LAN sync supports the sa
 home2play reads and writes a folder it can access on each device. Syncthing can keep a copy on each device automatically. You can also use `rclone bisync` with a supported remote, such as SFTP, Google Drive or Nextcloud, run `rsync` over SSH in the direction needed to deliver each device's changes, or mount SFTP as a local folder.
 
 1. Create the shared folder, for example `~/Syncthing/home2play-Saves`. If you mount a remote folder or use removable storage, make sure it is mounted before starting.
-2. On the first device, open **Saves > Sync with a folder…** and choose the folder. Check the plan and click **Sync Now**. A **PUSH** sends local saves to the folder. home2play creates a hidden `.deckinstall-sync.json` marker when it initializes the folder.
-3. Wait for your sync tool to deliver the entire folder, including the hidden marker and the revision ZIPs. On the next device, select its local copy of the folder in **Saves > Sync with a folder…**. Review the plan and click **Sync Now**. A **PULL** restores the shared version on this device.
+2. On the first device, open **Sync → More ▾ → Sync with a folder…** and choose the folder. Check the plan and click **Sync Now**. A **PUSH** sends local saves to the folder. home2play creates a hidden `.deckinstall-sync.json` marker when it initializes the folder.
+3. Wait for your sync tool to deliver the entire folder, including the hidden marker and the revision ZIPs. On the next device, select its local copy of the folder in **Sync → More ▾ → Sync with a folder…**. Review the plan and click **Sync Now**. A **PULL** restores the shared version on this device.
 4. After playing, close the game and sync to the folder again. Let the file sync tool finish before you review or apply changes on the next device.
 
 **Copy ready in folder** means the local saves match the copy in the folder. The source column identifies who wrote the copy, not who received or applied it. If you only saved locally, the other device may still need to receive the folder and apply the copy.
 
-Use **Saves → More ▾ → View network backups…** (under **Other devices**) to open the local copy of the network save folder without connecting. **Backup stored** means the folder has a save for a game that does not have a matching local installation. It remains a backup and is not applied until the game can be matched locally.
+Use **Sync → More ▾ → View network backups…** to open the local copy of the network save folder without connecting. **Backup stored** means the folder has a save for a game that does not have a matching local installation. It remains a backup and is not applied until the game can be matched locally.
 
 If a folder you used before is unavailable or loses its marker, check the mount or wait for the marker to arrive. home2play leaves the missing sync folder alone.
 

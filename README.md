@@ -64,7 +64,7 @@ Browse games in a sortable List view or a Steam-style Covers view, mark favorite
 
 ### Supported installers
 
-If your game came in an archive, unpack the `.zip`, `.rar` or `.7z` archive in your file manager first. home2play also supports GOG offline installers (via `innoextract`), FitGirl and DODI repacks, Inno Setup, NSIS, MSI and InstallShield. It looks for the main `.exe` automatically.
+home2play unpacks `.zip` and `.7z` archives directly in **Add** (for `.rar` files, unpack them in your file manager first). It also supports GOG offline installers (via `innoextract`), FitGirl and DODI repacks, Inno Setup, NSIS, MSI and InstallShield, and looks for the main `.exe` automatically.
 
 ### Adopt what you already have
 
@@ -194,7 +194,7 @@ mypy src
 
 ## Building the AppImage (GitHub Actions)
 
-Every push to `main` runs the full test suite on Python 3.10, 3.11 and 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag `v` + `VERSION` verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
+Every push to `main` or pull request runs the full test suite on Python 3.11 and 3.13, plus `ruff` and `mypy`. Pushing a tag `v` + `VERSION` (or running the workflow manually) builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, verifies checksums, signs the release metadata and Sigstore build provenance, and publishes the GitHub Release.
 
 ## License
 
