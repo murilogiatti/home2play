@@ -941,7 +941,7 @@ def plan_adoption(
 
     if root.is_symlink() or not root.parent.is_dir():
         blockers.append(B_LIBRARY_UNAVAILABLE)
-    unix_fs = _lib.fs_type_of(root).lower() not in _lib.NON_UNIX_FS
+    unix_fs = _lib.supports_unix_prefixes(_lib.fs_type_of(root))
     if unix_fs:
         prefixes_root, prefix_location = root / _lib.PREFIXES, "library"
     else:

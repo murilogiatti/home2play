@@ -287,3 +287,126 @@ def test_runtime_fallback_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert not library._another_window_open()
     with mock.patch.object(os, "geteuid", return_value=os.geteuid() + 1):
         assert not library._another_window_open(target)
+
+
+@pytest.mark.parametrize(
+    ("fstype", "expected_net", "expected_unix"),
+    [
+        ("ext4", False, True),
+        ("btrfs", False, True),
+        ("xfs", False, True),
+        ("exfat", False, False),
+        ("ntfs3", False, False),
+        ("cifs", True, False),
+        ("smb3", True, False),
+        ("nfs", True, False),
+        ("nfs4", True, False),
+        ("fuse.sshfs", True, False),
+        ("fuse.gvfsd-fuse", True, False),
+        ("fuse.rclone", True, False),
+        ("9p", True, False),
+    ],
+)
+def test_network_fs_classification(fstype: str, expected_net: bool, expected_unix: bool) -> None:
+    assert library.is_network_fs(fstype) is expected_net
+    assert library.supports_unix_prefixes(fstype) is expected_unix
+    lib = library.Library(id="x", root=Path("/tmp/x"), label="X", internal=False, available=True, fs_type=fstype)
+    assert lib.unix_fs is expected_unix
+
+
+def test_list_mount_points_skips_network_and_autofs_mounts_without_stat(tmp_path: Path) -> None:
+    mnt = tmp_path / "mnt"
+    sd = mnt / "SD"
+    auto_local = mnt / "AutoLocal"
+    g15_nfs = mnt / "G15-NFS"
+    g15_smb = mnt / "G15-SMB"
+    g15_ssh = mnt / "G15-SSH"
+    g15_autofs = mnt / "G15-AutoFS"
+    g15_auto_nfs = mnt / "G15-AutoNFS"
+    for folder in (sd, auto_local, g15_nfs, g15_smb, g15_ssh, g15_autofs, g15_auto_nfs):
+        folder.mkdir(parents=True)
+
+    fake_table = [
+        (Path("/"), "ext4"),
+        (sd, "ext4"),
+        (auto_local, "autofs"),
+        (auto_local, "ext4"),
+        (g15_nfs, "nfs4"),
+        (g15_smb, "cifs"),
+        (g15_ssh, "fuse.sshfs"),
+        (g15_autofs, "autofs"),
+        (g15_auto_nfs, "autofs"),
+        (g15_auto_nfs, "nfs4"),
+    ]
+    blocked = {g15_nfs, g15_smb, g15_ssh, g15_autofs, g15_auto_nfs}
+    orig_is_dir = Path.is_dir
+    orig_resolve = Path.resolve
+
+    def _guard_is_dir(self: Path) -> bool:
+        assert self not in blocked, f"is_dir() touched blocked mount {self}"
+        return orig_is_dir(self)
+
+    def _guard_resolve(self: Path, strict: bool = False) -> Path:
+        assert self not in blocked, f"resolve() touched blocked mount {self}"
+        return orig_resolve(self, strict=strict)
+
+    with (
+        mock.patch.object(library, "read_mount_table", return_value=fake_table),
+        mock.patch.object(library, "_is_mount", side_effect=lambda p: p.parent == mnt),
+        mock.patch.object(Path, "is_dir", _guard_is_dir),
+        mock.patch.object(Path, "resolve", _guard_resolve),
+    ):
+        mounts = library.list_mount_points([mnt])
+
+    assert mounts == [auto_local, sd]
+
+
+def test_fs_type_of_and_disk_libraries_skip_resolve_on_network_mounts(tmp_path: Path) -> None:
+    mnt = tmp_path / "mnt"
+    remote_dir = mnt / "g15" / "home2play"
+    fake_table = [(Path("/"), "ext4"), (mnt / "g15", "nfs4")]
+
+    orig_resolve = Path.resolve
+
+    def _guard_resolve(self: Path, strict: bool = False) -> Path:
+        assert "g15" not in self.parts, f"resolve() touched network path {self}"
+        return orig_resolve(self, strict=strict)
+
+    with mock.patch.object(Path, "resolve", _guard_resolve):
+        assert library.fs_type_of(remote_dir, fake_table) == "nfs4"
+
+    sub_mount = mnt / "local_parent" / library.LIBRARY_DIRNAME
+    sub_mount.mkdir(parents=True)
+    with mock.patch.object(library, "read_library_file", side_effect=AssertionError("must not read network root")):
+        assert library.disk_libraries(mnt / "local_parent", net_mounts={sub_mount}) == []
+
+
+def test_network_library_keeps_prefix_internal_and_registry_skips_remote_read(
+    tmp_path: Path, media: Path,
+) -> None:
+    remote_root = media / "SD" / "home2play"
+    with mock.patch.object(library, "fs_type_of", side_effect=lambda p, t=None: "nfs4" if "SD" in str(p) else "ext4"):
+        lib = library.ensure_library(remote_root, label="Remote")
+        assert not lib.unix_fs
+        assert not lib.prefixes_dir.exists()
+        assert not lib.caches_dir.exists()
+
+    # If the registered library path is currently on a network mount, discover_libraries must not read it.
+    read_calls: list[Path] = []
+    orig_read = library.read_library_file
+
+    def _spy_read(root: Path):
+        read_calls.append(root)
+        return orig_read(root)
+
+    fake_table = [(Path("/"), "ext4"), (media / "SD", "nfs4")]
+    with (
+        mock.patch.object(library, "read_mount_table", return_value=fake_table),
+        mock.patch.object(library, "read_library_file", side_effect=_spy_read),
+    ):
+        libs = library.discover_libraries([media])
+
+    entry = next(item for item in libs if item.id == lib.id)
+    assert not entry.available
+    assert remote_root not in read_calls
+

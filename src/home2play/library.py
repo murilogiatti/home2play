@@ -30,7 +30,83 @@ GAMES = "Games"
 PREFIXES = "Prefixes"
 CACHES = "Caches"
 NON_UNIX_FS = frozenset({"exfat", "vfat", "fat", "msdos", "ntfs", "ntfs3", "fuseblk"})
+NETWORK_FS = frozenset(
+    {
+        "cifs",
+        "smb3",
+        "smbfs",
+        "nfs",
+        "nfs4",
+        "9p",
+        "davfs",
+        "ceph",
+        "glusterfs",
+        "lustre",
+        "afs",
+        "coda",
+        "ncpfs",
+        "fuse.sshfs",
+        "fuse.gvfsd-fuse",
+        "fuse.rclone",
+        "fuse.smbnetfs",
+        "fuse.curlftpfs",
+        "fuse.s3fs",
+        "fuse.davfs",
+    }
+)
+_NETWORK_FS_PREFIXES = (
+    "nfs",
+    "cifs",
+    "smb",
+    "fuse.sshfs",
+    "fuse.gvfs",
+    "fuse.rclone",
+    "fuse.smb",
+    "fuse.curlftpfs",
+    "fuse.s3fs",
+    "fuse.davfs",
+)
 _MAX_JSON_BYTES = 4 * 1024 * 1024
+
+
+def is_network_fs(fstype: str) -> bool:
+    """True for remote/network filesystems (SMB/CIFS, NFS, SSHFS, rclone, GVFS, 9p, etc.)."""
+    low = fstype.strip().lower()
+    if not low:
+        return False
+    return low in NETWORK_FS or low.startswith(_NETWORK_FS_PREFIXES)
+
+
+def supports_unix_prefixes(fstype: str) -> bool:
+    """True when a filesystem can safely host local Wine prefixes and shader caches."""
+    low = fstype.strip().lower()
+    return low not in NON_UNIX_FS and not is_network_fs(low)
+
+
+def network_mount_paths(table: list[tuple[Path, str]] | None = None) -> set[Path]:
+    """Return mount points backed by a network filesystem or unmounted autofs (from /proc/self/mounts).
+
+    An autofs mount point without an active local filesystem stacked on top is included so
+    polling never triggers a remote x-systemd.automount via stat().
+    """
+    entries = table if table is not None else read_mount_table()
+    by_mount: dict[Path, list[str]] = {}
+    for mount, fstype in entries:
+        by_mount.setdefault(mount, []).append(fstype.strip().lower())
+    blocked: set[Path] = set()
+    for mount, fstypes in by_mount.items():
+        if any(is_network_fs(ft) for ft in fstypes):
+            blocked.add(mount)
+        elif "autofs" in fstypes and not any(ft != "autofs" and not is_network_fs(ft) for ft in fstypes):
+            blocked.add(mount)
+    return blocked
+
+
+def is_under_mount_set(path: Path, mounts: set[Path]) -> bool:
+    """True when path equals or lies beneath any mount point in mounts (no filesystem stat)."""
+    if not mounts:
+        return False
+    return path in mounts or any(parent in mounts for parent in path.parents)
 
 INTERNAL_ROOT: Path | None = None  # tests may override
 
@@ -60,8 +136,8 @@ class Library:
 
     @property
     def unix_fs(self) -> bool:
-        """False for exFAT/FAT/NTFS, where Wine prefixes cannot live."""
-        return self.fs_type.lower() not in NON_UNIX_FS
+        """False for exFAT/FAT/NTFS and network shares, where Wine prefixes cannot live."""
+        return supports_unix_prefixes(self.fs_type)
 
 
 def internal_library_root() -> Path:
@@ -79,9 +155,14 @@ def library_root_on_disk(mount: Path) -> Path:
     return mount / LIBRARY_DIRNAME
 
 
-def disk_libraries(mount: Path) -> list[tuple[Path, dict[str, Any]]]:
-    """Read the library on a mounted disk."""
+def disk_libraries(
+    mount: Path, *, net_mounts: set[Path] | None = None,
+) -> list[tuple[Path, dict[str, Any]]]:
+    """Read the library on a mounted disk, skipping network/unmounted-autofs roots without stat()."""
     root = mount / LIBRARY_DIRNAME
+    blocked = net_mounts if net_mounts is not None else network_mount_paths()
+    if is_under_mount_set(root, blocked):
+        return []
     data = read_library_file(root)
     return [(root, data)] if data is not None else []
 
@@ -108,10 +189,15 @@ def read_mount_table(mounts_file: Path = Path("/proc/self/mounts")) -> list[tupl
 def fs_type_of(path: Path, table: list[tuple[Path, str]] | None = None) -> str:
     """Return the filesystem type holding path (longest matching mount point), or ''."""
     entries = table if table is not None else read_mount_table()
-    try:
-        target = path.resolve()
-    except OSError:
+    # Check raw path against network/autofs mounts before resolve() so an offline share cannot stall in D-state.
+    net_mounts = network_mount_paths(entries)
+    if is_under_mount_set(path, net_mounts):
         target = path
+    else:
+        try:
+            target = path.resolve()
+        except OSError:
+            target = path
     best: tuple[int, str] = (-1, "")
     for mount, fstype in entries:
         if target == mount or mount in target.parents:
@@ -149,34 +235,49 @@ def _is_mount(path: Path) -> bool:
 
 
 def list_mount_points(search_roots: list[Path] | None = None) -> list[Path]:
-    """Return mounted removable disks (direct children of the search roots that are mount points)."""
+    """Return mounted local removable disks (direct children of the search roots that are mount points).
+
+    Network mounts (CIFS/SMB, NFS, SSHFS, rclone, GVFS, 9p, etc.) are filtered out using
+    /proc/self/mounts before stat() so an unresponsive remote host cannot stall disk polling.
+    """
+    table = read_mount_table()
+    net_mounts = network_mount_paths(table)
     found: list[Path] = []
     seen_roots: set[Path] = set()
     seen_children: set[Path] = set()
     for root in search_roots if search_roots is not None else default_mount_search_roots():
+        if is_under_mount_set(root, net_mounts):
+            continue
         if not root.is_dir():
             continue
         try:
             rroot = root.resolve()
         except OSError:
             rroot = root
-        if rroot in seen_roots:
+        if rroot in seen_roots or is_under_mount_set(rroot, net_mounts):
             continue
         seen_roots.add(rroot)
         try:
-            children = sorted(root.iterdir(), key=lambda p: p.name)
+            with os.scandir(root) as it:
+                names = sorted(entry.name for entry in it)
         except OSError:
             continue
-        for child in children:
+        for name in names:
+            child = root / name
+            # Skip network mounts before lstat/stat/resolve to avoid blocking in D-state.
+            if child in net_mounts or (rroot / name) in net_mounts:
+                continue
             if child.is_symlink() or not child.is_dir():
                 continue
             try:
                 rchild = child.resolve()
             except OSError:
                 rchild = child
-            if rchild in seen_children:
+            if rchild in seen_children or is_under_mount_set(rchild, net_mounts):
                 continue
             if not _is_mount(child):
+                continue
+            if is_network_fs(fs_type_of(child, table)):
                 continue
             seen_children.add(rchild)
             found.append(child)
@@ -299,8 +400,9 @@ def discover_libraries(
         seen_ids.add(lib.id)
 
     mounts = mount_points if mount_points is not None else list_mount_points(search_roots)
+    net_mounts = network_mount_paths(table)
     for mount in mounts:
-        for root, disk_data in disk_libraries(mount):
+        for root, disk_data in disk_libraries(mount, net_mounts=net_mounts):
             if str(disk_data["id"]) in seen_ids:
                 continue
             lib = Library(
@@ -329,7 +431,8 @@ def discover_libraries(
             and root.parent.parent in mount_roots
             and root.parent not in mounts
         )
-        data = None if external_mount_gone else read_library_file(root)
+        on_network_mount = not entry.get("internal") and is_under_mount_set(root, net_mounts)
+        data = None if (external_mount_gone or on_network_mount) else read_library_file(root)
         available = data is not None and str(data["id"]) == lib_id
         libs.append(
             Library(

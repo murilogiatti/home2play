@@ -286,3 +286,61 @@ def test_microsd_compatdata_rejects_non_unix_fs_and_keeps_existing_dst(tmp_path:
                 paths, appid, ext_mnt / "DeckInstall" / "compatdata", verify_mounted=False
             )
     assert (existing_dst / "keep" / "important.sav").read_text(encoding="utf-8") == "keep"
+
+
+def test_microsd_compatdata_rejects_network_mounts(tmp_path: Path) -> None:
+    paths = _make_steam_paths_pc(tmp_path / "steam")
+    mnt = tmp_path / "mnt"
+    ext_mnt = mnt / "sd_ext4"
+    nfs_mnt = mnt / "g15_nfs"
+    smb_mnt = mnt / "g15_smb"
+    autofs_mnt = mnt / "g15_autofs"
+    for folder in (ext_mnt, nfs_mnt, smb_mnt, autofs_mnt):
+        folder.mkdir(parents=True)
+    steam_symlink = tmp_path / "steam_net_link"
+    steam_symlink.symlink_to(nfs_mnt)
+
+    blocked = {nfs_mnt, autofs_mnt}
+    orig_is_dir = Path.is_dir
+    orig_stat = Path.stat
+
+    def _guard_is_dir(self: Path) -> bool:
+        assert self not in blocked, f"is_dir() touched blocked mount {self}"
+        return orig_is_dir(self)
+
+    def _guard_stat(self: Path, *args, **kwargs):
+        assert self not in blocked, f"stat() touched blocked mount {self}"
+        if self == steam_symlink:
+            assert kwargs.get("follow_symlinks") is False, f"stat() followed symlink to network mount {self}"
+        return orig_stat(self, *args, **kwargs)
+
+    with (
+        mock.patch.object(sdcard_compat, "read_library_paths", return_value=[nfs_mnt / "Steam", steam_symlink]),
+        mock.patch.object(sdcard_compat, "network_mount_paths", return_value=blocked),
+        mock.patch.object(sdcard_compat, "fs_type_of", side_effect=lambda p: "cifs" if "smb" in str(p) else "ext4"),
+        mock.patch.object(sdcard_compat, "_is_path_on_mounted_volume", return_value=True),
+        mock.patch.object(Path, "is_dir", _guard_is_dir),
+        mock.patch.object(Path, "stat", _guard_stat),
+    ):
+        targets = sdcard_compat.list_microsd_compatdata_targets(media_root=mnt, steam_root=paths.steam_root)
+
+    assert len(targets) == 1 and "sd_ext4" in str(targets[0])
+
+    appid = 887766
+    (paths.compatdata_dir / str(appid) / "drive_c").mkdir(parents=True)
+
+    with mock.patch.object(sdcard_compat, "network_mount_paths", return_value={nfs_mnt}):
+        with pytest.raises(ValueError, match="network mount"):
+            sdcard_compat.migrate_compatdata_to_microsd(
+                paths, appid, nfs_mnt / "home2play" / "compatdata", verify_mounted=False
+            )
+
+    with (
+        mock.patch.object(sdcard_compat, "network_mount_paths", return_value=set()),
+        mock.patch.object(sdcard_compat, "fs_type_of", return_value="fuse.sshfs"),
+    ):
+        with pytest.raises(ValueError, match="network mount"):
+            sdcard_compat.migrate_compatdata_to_microsd(
+                paths, appid, smb_mnt / "home2play" / "compatdata", verify_mounted=False
+            )
+

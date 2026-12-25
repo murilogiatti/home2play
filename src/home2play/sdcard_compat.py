@@ -12,7 +12,14 @@ from pathlib import Path
 
 from .extractor import check_disk_space
 from .fsutil import file_sha256
-from .library import NON_UNIX_FS, fs_type_of, library_root_on_disk
+from .library import (
+    fs_type_of,
+    is_network_fs,
+    is_under_mount_set,
+    library_root_on_disk,
+    network_mount_paths,
+    supports_unix_prefixes,
+)
 from .steam_paths import SteamPaths, dir_size_bytes, read_library_paths
 from .steam_prefixes import _raise_oserror
 from .steam_vdf import _steam_transaction_lock
@@ -49,35 +56,56 @@ def list_microsd_compatdata_targets(
         if media_root is not None
         else [Path("/run/media"), Path("/media"), Path("/mnt"), Path("/var/mnt")]
     )
+    net_mounts = network_mount_paths()
     skip_names = {"lost+found", "System Volume Information"}
     volume_roots: list[Path] = []
     seen_roots: set[Path] = set()
     for root in search_roots:
+        if is_under_mount_set(root, net_mounts):
+            continue
         if not root.is_dir():
             continue
         try:
             rroot = root.resolve()
         except OSError:
             rroot = root
-        if rroot in seen_roots:
+        if rroot in seen_roots or is_under_mount_set(rroot, net_mounts):
             continue
         seen_roots.add(rroot)
         try:
-            entries = sorted(root.iterdir(), key=lambda p: p.name)
+            with os.scandir(root) as it:
+                names = sorted(e.name for e in it)
         except OSError:
-            entries = []
-        for entry in entries:
-            if entry.is_symlink() or not entry.is_dir() or entry.name.startswith(".") or entry.name in skip_names:
+            names = []
+        for name in names:
+            if name.startswith(".") or name in skip_names:
+                continue
+            entry = root / name
+            if entry in net_mounts or (rroot / name) in net_mounts:
+                continue
+            if entry.is_symlink() or not entry.is_dir():
                 continue
             if _is_path_on_mounted_volume(entry, mount_root=root):
                 volume_roots.append(entry)
                 continue
             try:
-                sub_entries = sorted(entry.iterdir(), key=lambda p: p.name)
+                rentry = entry.resolve()
+            except OSError:
+                rentry = entry
+            if is_under_mount_set(rentry, net_mounts):
+                continue
+            try:
+                with os.scandir(entry) as sub_it:
+                    sub_names = sorted(e.name for e in sub_it)
             except OSError:
                 continue
-            for sub in sub_entries:
-                if sub.is_symlink() or not sub.is_dir() or sub.name.startswith(".") or sub.name in skip_names:
+            for sub_name in sub_names:
+                if sub_name.startswith(".") or sub_name in skip_names:
+                    continue
+                sub = entry / sub_name
+                if sub in net_mounts or (rentry / sub_name) in net_mounts:
+                    continue
+                if sub.is_symlink() or not sub.is_dir():
                     continue
                 if _is_path_on_mounted_volume(sub, mount_root=root):
                     volume_roots.append(sub)
@@ -89,6 +117,8 @@ def list_microsd_compatdata_targets(
         except OSError:
             steam_dev = None
         for lib_path in read_library_paths(steam_root):
+            if is_under_mount_set(lib_path, net_mounts) or lib_path.is_symlink():
+                continue
             try:
                 lib_dev = lib_path.stat().st_dev
             except OSError:
@@ -97,7 +127,6 @@ def list_microsd_compatdata_targets(
                 continue
             if (
                 lib_path.is_dir()
-                and not lib_path.is_symlink()
                 and lib_dev != steam_dev
                 and _is_path_on_mounted_volume(lib_path)
             ):
@@ -106,7 +135,7 @@ def list_microsd_compatdata_targets(
     targets: list[Path] = []
     seen: set[Path] = set()
     for vol in volume_roots:
-        if fs_type_of(vol).lower() in NON_UNIX_FS:
+        if not supports_unix_prefixes(fs_type_of(vol)):
             continue
         target = (
             vol / "steamapps" / "compatdata"
@@ -174,7 +203,16 @@ def migrate_compatdata_to_microsd(
 ) -> Path:
     """Move compatdata/<appid_u32> to microSD and symlink it, keeping shadercache on NVMe."""
     _validate_migration_appid(appid_u32)
+    net_mounts = network_mount_paths()
+    if is_under_mount_set(target_compat_root, net_mounts):
+        raise ValueError(
+            f"Target path is on a network mount and cannot host Steam compatdata: {target_compat_root}"
+        )
     target_compat_root = target_compat_root.resolve()
+    if is_under_mount_set(target_compat_root, net_mounts):
+        raise ValueError(
+            f"Target path is on a network mount and cannot host Steam compatdata: {target_compat_root}"
+        )
     with _steam_transaction_lock(paths.shortcuts_vdf):
         src_compat = paths.compatdata_dir / str(appid_u32)
         if src_compat.is_symlink():
@@ -187,7 +225,12 @@ def migrate_compatdata_to_microsd(
         while not probe.exists() and probe != probe.parent:
             probe = probe.parent
         fstype = fs_type_of(probe)
-        if fstype.lower() in NON_UNIX_FS:
+        if not supports_unix_prefixes(fstype):
+            if is_network_fs(fstype):
+                raise ValueError(
+                    f"Target filesystem '{fstype}' is a network mount and cannot host Steam compatdata: "
+                    f"{target_compat_root}"
+                )
             raise ValueError(
                 f"Target filesystem '{fstype}' does not support Wine symlinks/permissions: {target_compat_root}"
             )

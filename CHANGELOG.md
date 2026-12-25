@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.65.1
+
+- **Network Mount & `autofs` Hardening**: filtered network filesystems (SMB/CIFS, NFS, SSHFS, rclone, GVFS, 9p) and unmounted `autofs` (`x-systemd.automount`) entries out of disk polling and compatdata migration directly from `/proc/self/mounts` before `stat()`/`resolve()`, preventing D-state stalls when a remote host sleeps or disconnects, keeping Wine prefixes and shader caches on internal storage when a remote path is referenced, and skipping symlinked Steam libraries before `stat()`.
+- **Documentation Alignment**: clarified in `docs/CONFIGURE_GAME.md` and `docs/INSTALL_AND_ADOPT.md` that **Run `.exe` in Prefix…** runs while the game is closed (pointing to dedicated tools for live trainers/memory editing) and that network mounts are excluded from local game libraries and compatdata migration.
+
 ## 0.65.0
 
 - **Resumable LAN Game Transfers & Auto-Applied Saves**: added persistent intra-file `.part` resume for large push/pull transfers, stream-hashing with receiver-side pre-hash during `/manifest`, per-game or session-wide pull approval, automatic sleep inhibition (`systemd-inhibit --what=sleep`) with automatic low-battery pause (≤20%), optional save inclusion when sending games, automatic application of non-conflicting LAN saves after transfer/Sync All, and Cleanup detection for incomplete LAN staging folders and orphan LAN sync temp files.

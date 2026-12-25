@@ -856,9 +856,9 @@ def isolate_installer_prefix(wine_pfx: Path, drives: dict[str, Path], home: Path
 
 
 def _installer_prefix_parent(target_dir: Path) -> Path:
-    """Folder for the throwaway installer prefix; never on exFAT/FAT/NTFS, where Wine cannot run."""
+    """Folder for the throwaway installer prefix; never on non-Unix or network filesystems."""
     parent = target_dir.parent
-    if library.fs_type_of(parent).lower() in library.NON_UNIX_FS:
+    if not library.supports_unix_prefixes(library.fs_type_of(parent)):
         parent = library.internal_library_root() / library.PREFIXES
     parent.mkdir(parents=True, exist_ok=True)
     return parent
@@ -1449,7 +1449,7 @@ def run_windows_installer(
             keep
             and (inst_pfx / "drive_c").is_dir()
             and not inst_pfx.is_symlink()
-            and library.fs_type_of(game_root).lower() not in library.NON_UNIX_FS
+            and library.supports_unix_prefixes(library.fs_type_of(game_root))
         ):
             if not saved_pfx.exists() and not saved_pfx.is_symlink():
                 # On-disk name shared with earlier releases.

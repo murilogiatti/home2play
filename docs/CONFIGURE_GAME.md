@@ -66,7 +66,7 @@ When home2play saves launch preferences, it remembers only the general settings 
 ## Wine prefix and tools
 
 - **Install Dependencies (winetricks)…** runs the `winetricks` that comes with UMU-Proton through `umu-run winetricks`, inside the same Steam Runtime container as the game. It skips anything already installed in the prefix. If the selected Proton doesn't include Winetricks, **Install Selected** inside the dialog is grayed out and tells you to choose **Default** in **Configure > Proton** first.
-- **Run `.exe` in Prefix…** starts an `.exe` or `.msi` inside the game's Wine prefix. Use it for patches, trainers, mod managers or redistributables.
+- **Run `.exe` in Prefix…** starts an `.exe` or `.msi` inside the game's Wine prefix while the game is closed. Use it for patches, mod managers, config tools or redistributables. For in-game trainers or live memory editing while a game is running, use a dedicated tool instead (such as PINCE on desktop Linux, or Decky Loader plugins like CheatDeck or Memory Deck in Steam Deck Gaming Mode).
 - In the Winetricks dialog, the Wine tools open `winecfg`, `regedit` or `taskmgr`, or change the Windows version the prefix reports (`win10`, `win11`, `win7` and others).
-- **Move Compatdata to microSD…** and **Restore Compatdata to Internal Storage…** move the `compatdata` folder of a Steam shortcut home2play doesn't manage to or from a microSD card.
+- **Move Compatdata to microSD…** and **Restore Compatdata to Internal Storage…** move the `compatdata` folder of a Steam shortcut home2play doesn't manage to or from a mounted local Linux volume (such as an `ext4` or `btrfs` microSD card; `exFAT`, `NTFS` and network mounts are rejected).
 - **View Last Execution Log…** opens the game's run log. Managed games keep their last 5 `run.log` files with user-only permissions, and launch option values are masked in the log. Steam shortcuts show the older `<name>.log` if there is one.
