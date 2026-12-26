@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from home2play import save_sync
+from home2play import save_discovery, save_sync
 
 
 def test_newest_save_mtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -18,6 +18,6 @@ def test_newest_save_mtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     new.write_text("b", encoding="utf-8")
     os.utime(old, (1000, 1000))
     os.utime(new, (5000, 5000))
-    monkeypatch.setattr(save_sync, "EXTRA_SECTIONS", (*save_sync.EXTRA_SECTIONS, "testcloud"))
+    monkeypatch.setattr(save_discovery, "EXTRA_SECTIONS", (*save_discovery.EXTRA_SECTIONS, "testcloud"))
     got = save_sync.newest_save_mtime(tmp_path / "nopfx", "", extra_dirs=[("testcloud", extra)])
     assert got == 5000

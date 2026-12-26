@@ -17,7 +17,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from home2play import ludusavi, save_sync, standalone
+from home2play import ludusavi, save_discovery, save_snapshot, save_sync, standalone
 from home2play import ludusavi as lds
 from home2play.save_sync import restore_prefix_state_snapshot, snapshot_prefix_state
 from home2play.ui_dialogs import save_sync_dialog as ssd
@@ -456,8 +456,9 @@ def test_snapshot_collects_saves_once_and_matches_existing_digest(
     save.parent.mkdir(parents=True)
     save.write_bytes(b"save slot")
     expected = save_sync.compute_prefix_saves_fingerprint(prefix, "Game").digest
-    collect = Mock(wraps=save_sync._collect_prefix_save_entries)
+    collect = Mock(wraps=save_discovery._collect_prefix_save_entries)
     monkeypatch.setattr(save_sync, "_collect_prefix_save_entries", collect)
+    monkeypatch.setattr(save_snapshot, "_collect_prefix_save_entries", collect)
     dest = tmp_path / "snapshots"
 
     archive = save_sync.auto_snapshot(prefix, "Game", "test", dest_root=dest)
@@ -946,6 +947,7 @@ def test_restart_while_copying_does_not_rotate_last_good_save(tmp_path: Path, mo
             log.write_text("== home2play: starting Game\n")
         return verify(*args)
 
+    monkeypatch.setattr(save_snapshot, "_snapshot_matches", relaunch)
     monkeypatch.setattr(save_sync, "_snapshot_matches", relaunch)
     assert save_sync.snapshot_after_play(prefix, "Game", log, keep=1, dest_root=root) is None
     assert _zips(old.parent) == [old]

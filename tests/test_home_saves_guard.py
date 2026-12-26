@@ -10,7 +10,7 @@ from unittest import mock
 import pytest
 
 from home2play import ludusavi as lds
-from home2play import save_sync, steam_paths
+from home2play import save_discovery, save_snapshot, save_sync, steam_paths
 from home2play.i18n import tr
 from home2play.ui_dialogs import save_sync_dialog as ssd
 
@@ -31,6 +31,7 @@ BLOCKED = (
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     h = tmp_path / "home"
     h.mkdir()
+    monkeypatch.setattr(save_discovery, "_home_root", lambda: h)
     monkeypatch.setattr(save_sync, "_home_root", lambda: h)
     return h
 
@@ -143,6 +144,8 @@ def test_zip_total_size_guard(tmp_path: Path) -> None:
     fake_zf.infolist.return_value = fake_infos
     with (
         mock.patch.object(save_sync.zipfile, "ZipFile", return_value=fake_zf),
+        mock.patch.object(save_discovery, "_RESTORE_MAX_FILE_BYTES", half),
+        mock.patch.object(save_snapshot, "_RESTORE_MAX_FILE_BYTES", half),
         mock.patch.object(save_sync, "_RESTORE_MAX_FILE_BYTES", half),
         pytest.raises(RuntimeError, match="maximum uncompressed size"),
     ):

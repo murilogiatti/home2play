@@ -22,7 +22,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from home2play import manifest, save_sync, save_sync_repo
+from home2play import manifest, save_discovery, save_snapshot, save_sync, save_sync_repo
 from home2play import save_sync_repo as repo
 from home2play.save_sync import plan_sync_all, pull_game_saves, push_game_saves, snapshot_prefix_saves
 from home2play.ui_dialogs import save_sync_dialog as ssd
@@ -545,6 +545,8 @@ def test_sync_link_survives_microsd_remount_at_new_mountpoint(tmp_path: Path) ->
 
 
 def test_save_sync_c3_exact_entry_limit_push_and_pull_symmetry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(save_discovery, "_RESTORE_MAX_ENTRIES", 3)
+    monkeypatch.setattr(save_snapshot, "_RESTORE_MAX_ENTRIES", 3)
     monkeypatch.setattr(save_sync, "_RESTORE_MAX_ENTRIES", 3)
     pfx = tmp_path / "pfx"
     save_dir = pfx / "drive_c" / "users" / "steamuser" / "Documents" / "LimitGame"
@@ -942,7 +944,7 @@ class TestSaveSyncRegressions(unittest.TestCase):
             (save_dir / "s2.dat").write_bytes(b"TWO")
             sync_root = root / "sync"
 
-            with patch.object(save_sync, "_RESTORE_MAX_ENTRIES", 2):
+            with patch.object(save_snapshot, "_RESTORE_MAX_ENTRIES", 2):
                 out_zip = save_sync.push_game_saves("MyGame", pfx, sync_root)
                 self.assertIsNotNone(out_zip)
                 self.assertTrue(out_zip.is_file())
@@ -970,7 +972,8 @@ def test_push_game_saves_rejects_total_over_limit_before_compression(
     sync_root = tmp_path / "sync"
     save_sync_repo.open_sync_root(sync_root, initialize=True)
 
-    monkeypatch.setattr(save_sync, "_RESTORE_MAX_TOTAL_BYTES", 100)
+    monkeypatch.setattr(save_snapshot, "_RESTORE_MAX_TOTAL_BYTES", 100)
+    monkeypatch.setattr(save_discovery, "_RESTORE_MAX_TOTAL_BYTES", 100)
     monkeypatch.setattr(
         save_sync.zipfile,
         "ZipFile",
@@ -991,7 +994,8 @@ def test_push_game_saves_rejects_single_file_over_limit_with_filename(
     sync_root = tmp_path / "sync"
     save_sync_repo.open_sync_root(sync_root, initialize=True)
 
-    monkeypatch.setattr(save_sync, "_RESTORE_MAX_FILE_BYTES", 50)
+    monkeypatch.setattr(save_snapshot, "_RESTORE_MAX_FILE_BYTES", 50)
+    monkeypatch.setattr(save_discovery, "_RESTORE_MAX_FILE_BYTES", 50)
     monkeypatch.setattr(
         save_sync.zipfile,
         "ZipFile",

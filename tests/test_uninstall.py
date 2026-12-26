@@ -469,6 +469,9 @@ def test_new_snapshot_verification_failure_aborts_removal(tmp_path: Path, monkey
 
     game = _install(tmp_path)
     plan = un.plan_uninstall(game)
+    from home2play import save_snapshot
+
+    monkeypatch.setattr(save_snapshot, "_snapshot_matches", lambda *_: False)
     monkeypatch.setattr(save_sync, "_snapshot_matches", lambda *_: False)
     result = un.execute_uninstall(plan, {item.id for item in plan.items if item.checked})
     assert result.errors and not result.removed

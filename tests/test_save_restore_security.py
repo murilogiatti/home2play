@@ -8,7 +8,7 @@ from unittest import mock
 
 import pytest
 
-from home2play import save_sync
+from home2play import save_discovery, save_sync
 from home2play import save_sync_repo as repo
 from home2play.steam_prefixes import restore_entry_blocked
 
@@ -181,7 +181,10 @@ def test_local_snapshot_never_writes_game_or_registry_entries(tmp_path: Path) ->
         f.writestr("snap/game/old_root/slot1.sav", b"OLD")
         f.writestr("snap/users/steamuser/Documents/My Games/x.sav", b"SAVE")
 
-    with mock.patch.object(save_sync, "_home_root", return_value=home):
+    with (
+        mock.patch.object(save_discovery, "_home_root", return_value=home),
+        mock.patch.object(save_sync, "_home_root", return_value=home),
+    ):
         restored, _ = save_sync.restore_snapshot_safely(
             snap, pfx, "MyGame", game_dir=game_dir, steam_appid=101, dest_root=snaps,
         )
