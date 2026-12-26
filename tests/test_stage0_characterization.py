@@ -131,6 +131,93 @@ def test_sync_all_dialog_close_while_running_cancels_and_ignores_late_finish(tmp
         app.processEvents()
 
 
+def test_sync_all_dialog_close_at_end_still_finalizes_pulled_extras_and_steam(tmp_path: Path) -> None:
+    from home2play.lan_game_transfer import GameTransferOffer, RemoteGameInfo
+    from home2play.mode_switch import STEAM
+    from home2play.ui_dialogs import sync_all_dialog as dialog
+
+    app = QApplication.instance() or QApplication([])
+    win = QWidget()
+    win.mode_env = SimpleNamespace(steamos=False, default_mode=STEAM)  # type: ignore[attr-defined]
+    win.paths = SimpleNamespace(grid_dir=tmp_path / "grid")  # type: ignore[attr-defined]
+    win._vdf_corrupt = False  # type: ignore[attr-defined]
+    win.settings = QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat)  # type: ignore[attr-defined]
+    win._closing_pending = False  # type: ignore[attr-defined]
+    workers: list[QThread] = []
+    win._track_worker = workers.append  # type: ignore[attr-defined]
+    queued_edits: list[object] = []
+    win.enqueue_vdf_edit = queued_edits.append  # type: ignore[attr-defined]
+    refreshed: list[bool] = []
+    win._refresh_shortcuts = lambda: refreshed.append(True)  # type: ignore[attr-defined]
+
+    installed = _make_game(tmp_path, "PulledGame")
+    offer = GameTransferOffer(
+        session_id="tx1",
+        peer_id="id",
+        peer_device="Peer",
+        peer_fp="fp",
+        name="PulledGame",
+        exe_rel="game.exe",
+        total_bytes=100,
+        file_count=1,
+        steam_appid=None,
+        winedlloverrides="",
+        note="great game",
+        status="playing",
+    )
+    remote = RemoteGameInfo(installed.uid, "PulledGame", 1, 100, 0)
+    lib = Library("disk", tmp_path, "Internal", True, True)
+    started = threading.Event()
+    release_pull = threading.Event()
+
+    def _pull(_peer, _rg, _lib, **_kwargs):
+        started.set()
+        release_pull.wait(3.0)
+        return installed, offer, GameTransferResult("PulledGame", 1, 0, 100, 100)
+
+    def _drive_dialog(dlg: QDialog) -> int:
+        dlg.show()
+        items = dlg.findChild(QListWidget, "sync_all_items")
+        assert items is not None
+        for _ in range(100):
+            if items.count() == 1:
+                break
+            QTest.qWait(10)
+        assert items.count() == 1
+        _find_button(dlg, "sync_all.btn_sync_selected").click()
+        assert started.wait(3.0)
+        # Close dialog right before pull finishes: pulled game must still get extras + Steam queue.
+        dlg.reject()
+        return 0
+
+    applied_extras: list[str] = []
+    try:
+        with (
+            mock.patch.object(dialog, "list_trusted_peers", return_value={"id": {"device": "Peer"}}),
+            mock.patch.object(dialog, "list_standalone_games", return_value=[]),
+            mock.patch.object(dialog, "fetch_remote_plan", return_value=([remote], False, DestinationSpace(10 * 1024**3))),
+            mock.patch.object(dialog, "discover_libraries", return_value=[lib]),
+            mock.patch.object(dialog, "pull_game_from_peer", side_effect=_pull),
+            mock.patch.object(dialog, "_apply_received_extras", side_effect=lambda _w, g, _o: applied_extras.append(g.uid)),
+            mock.patch.object(dialog, "is_gamescope_session", return_value=False),
+            mock.patch.object(dialog, "is_steam_running", return_value=True),
+            mock.patch.object(QDialog, "exec", _drive_dialog),
+        ):
+            dialog.open_sync_all_dialog(win, "id")  # type: ignore[arg-type]
+            # Process deleteLater() so the C++ QDialog is gone before the worker completes.
+            app.processEvents()
+            release_pull.set()
+            for w in list(workers):
+                assert w.wait(3000)
+            app.processEvents()
+        assert applied_extras == [installed.uid]
+        assert len(queued_edits) == 1
+        assert refreshed == [True]
+    finally:
+        win.close()
+        app.processEvents()
+
+
 def test_game_transfer_send_dialog_close_while_running_cancels_cleanly(tmp_path: Path) -> None:
     from home2play.ui_dialogs import game_transfer_dialog as dialog
 

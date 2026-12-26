@@ -83,6 +83,54 @@ class _SyncAllBridge(QWidget):
     pausable = Signal(bool)
 
 
+def _queue_steam_batch(win: MainWindow, pulled_games: list[StandaloneGame]) -> None:
+    for g in pulled_games:
+        win.enqueue_vdf_edit(
+            QueuedVdfEdit(
+                f"add_installed_game:{g.uid}",
+                "add_installed_game",
+                0,
+                g.name,
+                {"game_dir": str(g.game_dir), "uid": g.uid},
+            )
+        )
+
+
+def _finalize_sync_data(
+    win: MainWindow,
+    res: SyncAllSummary,
+    target_mode: str,
+    *,
+    dialog_open: bool,
+) -> list[StandaloneGame]:
+    """Apply received extras/saves and, if the dialog already closed, finalize Steam registration."""
+    if getattr(win, "_closing_pending", False):
+        return []
+    pulled_games: list[StandaloneGame] = []
+    for installed, offer in res.pulled_items:
+        _apply_received_extras(win, installed, offer)  # type: ignore[arg-type]
+        pulled_games.append(installed)
+    if res.saves_applied > 0 and hasattr(win, "saves_list"):
+        from .save_sync_dialog import refresh_saves_page
+
+        refresh_saves_page(win, after_play=False, scan_sources=False)
+    if not dialog_open and pulled_games:
+        if target_mode == STEAM and win.paths is not None and not getattr(win, "_vdf_corrupt", False):
+            if is_gamescope_session() or is_steam_running():
+                _queue_steam_batch(win, pulled_games)
+            else:
+                try:
+                    from ..mode_switch import switch_to_steam
+
+                    for g in pulled_games:
+                        switch_to_steam(win.paths, g)
+                except Exception:
+                    _queue_steam_batch(win, pulled_games)
+        if hasattr(win, "_refresh_shortcuts"):
+            win._refresh_shortcuts()
+    return pulled_games
+
+
 def _set_retain_hidden(widget: QWidget, retain: bool) -> None:
     policy = widget.sizePolicy()
     policy.setRetainSizeWhenHidden(retain)
@@ -383,16 +431,7 @@ class SyncAllDialog(QDialog):
             return
 
         def _queue_all() -> None:
-            for g in pulled_games:
-                win.enqueue_vdf_edit(
-                    QueuedVdfEdit(
-                        f"add_installed_game:{g.uid}",
-                        "add_installed_game",
-                        0,
-                        g.name,
-                        {"game_dir": str(g.game_dir), "uid": g.uid},
-                    )
-                )
+            _queue_steam_batch(win, pulled_games)
             self.lbl_status.setText(base_msg + "\n" + tr("game_transfer.steam_pending_note"))
             win._refresh_shortcuts()
 
@@ -541,7 +580,11 @@ class SyncAllDialog(QDialog):
 
     def _on_sync_done(self, res: object, target_mode: str) -> None:
         self._state.running = False
-        if not self._state.open:
+        dialog_open = self._state.open
+        pulled_games: list[StandaloneGame] = []
+        if isinstance(res, SyncAllSummary):
+            pulled_games = _finalize_sync_data(self._win, res, target_mode, dialog_open=dialog_open)
+        if not dialog_open:
             return
         self.btn_pause.hide()
         self.btn_pause.setChecked(False)
@@ -554,10 +597,6 @@ class SyncAllDialog(QDialog):
         self.prog_bar.setValue(1000)
         if not isinstance(res, SyncAllSummary):
             return
-        pulled_games: list[StandaloneGame] = []
-        for installed, offer in res.pulled_items:
-            _apply_received_extras(self._win, installed, offer)  # type: ignore[arg-type]
-            pulled_games.append(installed)
         saves_pushed = res.saves_result.pushed if res.saves_result else 0
         msg = tr(
             "sync_all.done_summary_applied",
@@ -572,10 +611,6 @@ class SyncAllDialog(QDialog):
             self.btn_apply_saves.show()
         else:
             self.btn_apply_saves.hide()
-        if res.saves_applied > 0 and hasattr(self._win, "saves_list"):
-            from .save_sync_dialog import refresh_saves_page
-
-            refresh_saves_page(self._win, after_play=False, scan_sources=False)
         if res.errors:
             msg += "\n" + "\n".join(res.errors[:5])
         self._finish_batch_steam(pulled_games, target_mode, msg)
