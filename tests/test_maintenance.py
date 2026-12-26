@@ -23,7 +23,7 @@ except ImportError:
     fake_vdf.dumps = lambda d, pretty=True: "{}"
     sys.modules["vdf"] = fake_vdf
 
-from home2play import cleanup, launch_options, runtime_manager, standalone, steam_prefixes
+from home2play import cleanup, cleanup_scan, launch_options, runtime_manager, standalone, steam_prefixes
 from home2play.cleanup import delete_cleanup_candidates_checked, find_cleanup_candidates
 
 
@@ -97,7 +97,7 @@ class MaintenanceTests(unittest.TestCase):
                 zip_paths.append(zpath)
 
             with (
-                mock.patch.object(cleanup, "external_prefix_roots", return_value=[]),
+                mock.patch.object(cleanup_scan, "external_prefix_roots", return_value=[]),
             ):
                 candidates = find_cleanup_candidates(
                     None,
@@ -143,7 +143,7 @@ class MaintenanceTests(unittest.TestCase):
                 (tool / ".deckinstall-managed").write_text(tool.name)
 
             with (
-                mock.patch.object(cleanup, "external_prefix_roots", return_value=[]),
+                mock.patch.object(cleanup_scan, "external_prefix_roots", return_value=[]),
                 mock.patch.object(steam_paths, "find_steam_root", return_value=None),
             ):
                 candidates = find_cleanup_candidates(None, include_system_caches=True, home_dir=home)
@@ -323,7 +323,7 @@ class MaintenanceTests(unittest.TestCase):
             save_file.parent.mkdir(parents=True)
             save_file.write_bytes(b"HYDRA-SAVE")
 
-            with mock.patch.object(cleanup, "external_prefix_roots", return_value=[root / "hydra"]):
+            with mock.patch.object(cleanup_scan, "external_prefix_roots", return_value=[root / "hydra"]):
                 cands = cleanup.find_cleanup_candidates(
                     None,
                     home_dir=root / "home",

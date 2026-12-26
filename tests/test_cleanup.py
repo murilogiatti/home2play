@@ -12,7 +12,7 @@ from unittest import mock
 import pytest
 import vdf
 
-from home2play import cleanup, launcher_scan, library, runtime_manager, standalone
+from home2play import cleanup, cleanup_scan, launcher_scan, library, runtime_manager, standalone
 from home2play.cleanup import (
     GROUP_DEFAULT_CHECKED,
     GROUP_ORDER,
@@ -84,7 +84,7 @@ def test_prefix_roots_split_into_launchers_and_games(tmp_path: Path) -> None:
     (leftover / "drive_c" / "dummy.txt").write_text("x", encoding="utf-8")
 
     # Default roots: launcher roots first, then the library's own Games/.prefixes.
-    with mock.patch.object(cleanup, "external_prefix_roots", return_value=[hydra_root]):
+    with mock.patch.object(cleanup_scan, "external_prefix_roots", return_value=[hydra_root]):
         found = {c.path: c for c in find_cleanup_candidates(None, home_dir=home)}
     assert found[launcher_pfx].group == "launchers"
     assert found[launcher_pfx].category == "Prefixo Externo"
@@ -300,7 +300,7 @@ def test_cleanup_protects_active_external_prefixes_and_unmounted_steam_apps(tmp_
     with (
         mock.patch("home2play.launcher_scan.scan_external_launcher_games", return_value=[ext]),
         mock.patch("home2play.adopt._scan_hydra", return_value=[]),
-        mock.patch.object(cleanup, "external_prefix_roots", return_value=[pfx_root]),
+        mock.patch.object(cleanup_scan, "external_prefix_roots", return_value=[pfx_root]),
     ):
         cands = cleanup.find_cleanup_candidates(paths, extra_external_roots=[pfx_root], home_dir=home)
     cand_paths = {c.path.resolve() for c in cands}
@@ -686,7 +686,7 @@ def test_unavailable_library_protects_compatdata_and_shadercache(tmp_path: Path,
         config_vdf=config_dir / "config.vdf",
         compatdata_dir=steam_root / "steamapps" / "compatdata",
     )
-    monkeypatch.setattr(cleanup, "external_prefix_roots", lambda **_: [])
+    monkeypatch.setattr(cleanup_scan, "external_prefix_roots", lambda **_: [])
 
     # With no unavailable library, both are detected as orphans.
     monkeypatch.setattr(library, "list_unavailable_games", lambda *_a, **_kw: [])

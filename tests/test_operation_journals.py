@@ -15,7 +15,7 @@ from unittest import mock
 import pytest
 from PySide6.QtWidgets import QApplication, QDialog, QPlainTextEdit, QPushButton, QWidget
 
-from home2play import cleanup, fsutil, i18n, library, operations, standalone, ui_maintenance
+from home2play import cleanup, cleanup_exec, fsutil, i18n, library, operations, standalone, ui_maintenance
 from home2play.manifest import MANIFEST_V2
 from home2play.ui_cards import format_size_bytes
 
@@ -230,7 +230,7 @@ def test_cleanup_recovers_and_records_actual_removals(
         path.mkdir()
         (path / "junk").write_bytes(b"x" * size)
         candidates.append(cleanup.CleanupCandidate("Prefix Cache", name, path, size, False))
-    monkeypatch.setattr(cleanup, "find_cleanup_candidates", lambda *_a, **_kw: candidates)
+    monkeypatch.setattr(cleanup_exec, "find_cleanup_candidates", lambda *_a, **_kw: candidates)
 
     if failure == "after_rename":
         write = cleanup.write_journal
@@ -240,7 +240,7 @@ def test_cleanup_recovers_and_records_actual_removals(
                 raise PowerLoss
             write(journal, state, step)
 
-        patch = mock.patch.object(cleanup, "write_journal", side_effect=stop_after_rename)
+        patch = mock.patch.object(cleanup_exec, "write_journal", side_effect=stop_after_rename)
     else:
         remove = cleanup.remove_path_or_tree
 
@@ -251,7 +251,7 @@ def test_cleanup_recovers_and_records_actual_removals(
                 (path / "junk").unlink()
             raise PowerLoss
 
-        patch = mock.patch.object(cleanup, "remove_path_or_tree", side_effect=stop_purge)
+        patch = mock.patch.object(cleanup_exec, "remove_path_or_tree", side_effect=stop_purge)
     with patch, pytest.raises(PowerLoss):
         cleanup.delete_cleanup_candidates_checked(candidates=candidates)
 
@@ -277,7 +277,7 @@ def test_cleanup_records_direct_fallback(tmp_path: Path, monkeypatch: pytest.Mon
     target = tmp_path / "temp.log"
     target.write_bytes(b"data")
     candidate = cleanup.CleanupCandidate("Logs", target.name, target, 4, False)
-    monkeypatch.setattr(cleanup, "find_cleanup_candidates", lambda *_a, **_kw: [candidate])
+    monkeypatch.setattr(cleanup_exec, "find_cleanup_candidates", lambda *_a, **_kw: [candidate])
     with mock.patch.object(Path, "rename", side_effect=OSError(errno.EXDEV, "cross-device link")):
         assert cleanup.delete_cleanup_candidates_checked(candidates=[candidate]) == (1, 4, [])
     assert not target.exists()
@@ -432,8 +432,8 @@ def test_receipt_corruption_does_not_reopen_committed_operation(
         target = tmp_path / "game.log"
         target.write_bytes(b"data")
         item = cleanup.CleanupCandidate("Logs", target.name, target, 4, False)
-        monkeypatch.setattr(cleanup, "find_cleanup_candidates", lambda *_a, **_kw: [item])
-        with mock.patch.object(cleanup, "record_receipt", side_effect=PowerLoss), pytest.raises(PowerLoss):
+        monkeypatch.setattr(cleanup_exec, "find_cleanup_candidates", lambda *_a, **_kw: [item])
+        with mock.patch.object(cleanup_exec, "record_receipt", side_effect=PowerLoss), pytest.raises(PowerLoss):
             cleanup.delete_cleanup_candidates_checked(candidates=[item])
         assert not target.exists() and not list(tmp_path.glob(".deckinstall-trash-*"))
     assert operations.read_receipts() == ([], True)
@@ -530,7 +530,7 @@ def test_cleanup_records_only_selected_parent(
         assert selected_paths == {parent}
         return [selected[0]]
 
-    monkeypatch.setattr(cleanup, "find_cleanup_candidates", scan)
+    monkeypatch.setattr(cleanup_exec, "find_cleanup_candidates", scan)
     count = cleanup.delete_cleanup_candidates_checked(candidates=selected[::-1] if child_first else selected)
     assert count == (1, 4, [])
     assert not parent.exists() and not list(tmp_path.glob(".deckinstall-trash-*"))
@@ -545,8 +545,8 @@ def test_cleanup_pending_leaves_discard_untouched(
     target = tmp_path / "game.log"
     target.write_bytes(b"keep")
     item = cleanup.CleanupCandidate("Logs", target.name, target, 4, False)
-    monkeypatch.setattr(cleanup, "find_cleanup_candidates", lambda *_a, **_kw: [item])
-    with mock.patch.object(cleanup, "remove_path_or_tree", side_effect=PowerLoss), pytest.raises(PowerLoss):
+    monkeypatch.setattr(cleanup_exec, "find_cleanup_candidates", lambda *_a, **_kw: [item])
+    with mock.patch.object(cleanup_exec, "remove_path_or_tree", side_effect=PowerLoss), pytest.raises(PowerLoss):
         cleanup.delete_cleanup_candidates_checked(candidates=[item])
     journal, = operations.journal_dir("cleanup").glob("*.json")
     state = json.loads(journal.read_text())
@@ -559,7 +559,7 @@ def test_cleanup_pending_leaves_discard_untouched(
         assert operations.reconcile_operations() == (0, [journal])
         assert (victim / "item").read_bytes() == b"keep"
     else:
-        with mock.patch.object(cleanup, "remove_path_or_tree", side_effect=PermissionError(errno.EACCES, "denied")):
+        with mock.patch.object(cleanup_exec, "remove_path_or_tree", side_effect=PermissionError(errno.EACCES, "denied")):
             assert operations.reconcile_operations() == (0, [journal])
         assert (trash / "item").read_bytes() == b"keep"
     assert journal.exists() and operations.list_receipts() == []
