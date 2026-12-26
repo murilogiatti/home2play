@@ -8,7 +8,7 @@ from unittest import mock
 
 import pytest
 
-from home2play import adopt, external_actions, manifest, mode_switch, standalone, steam_paths
+from home2play import adopt, adopt_exec, external_actions, manifest, mode_switch, standalone, steam_paths
 
 
 def _make_adoption_plan(tmp_path: Path) -> tuple[adopt.AdoptionPlan, Path, Path]:
@@ -57,7 +57,7 @@ def test_adopt_journal_survives_hard_interrupt_and_reports(tmp_path: Path, monke
         src.rename(dst)
         raise SystemExit(137)
 
-    with mock.patch.object(adopt, "_move_tree", side_effect=crash_after_move):
+    with mock.patch.object(adopt_exec, "_move_tree", side_effect=crash_after_move):
         with pytest.raises(SystemExit):
             adopt.adopt(plan)
 

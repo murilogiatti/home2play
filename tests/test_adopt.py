@@ -17,7 +17,7 @@ import pytest
 import vdf
 from conftest import pe_exe_bytes
 
-from home2play import adopt, launcher_scan, library, operations, standalone, steam_vdf
+from home2play import adopt, adopt_exec, adopt_plan, launcher_scan, library, operations, standalone, steam_vdf
 from home2play.manifest import MANIFEST_V2, find_manifest
 from home2play.steam_paths import SteamPaths
 
@@ -288,7 +288,7 @@ def test_adopt_keep_in_place_only_moves_prefix(home: Path) -> None:
 def test_cross_device_move_copies_then_removes_source(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     c, exe, pfx = _heroic_candidate(home)
     devs = iter(range(1000))
-    monkeypatch.setattr(adopt, "_dev", lambda p: next(devs))
+    monkeypatch.setattr(adopt_plan, "_dev", lambda p: next(devs))
     plan = adopt.plan_adoption(c)
     assert not any(m.same_fs for m in plan.moves) and plan.bytes_to_copy > 1000 and plan.free_bytes
 
@@ -306,7 +306,7 @@ def test_cross_device_move_copies_then_removes_source(home: Path, monkeypatch: p
 def test_cross_device_without_space_is_blocked(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     c, _, _ = _heroic_candidate(home)
     devs = iter(range(1000))
-    monkeypatch.setattr(adopt, "_dev", lambda p: next(devs))
+    monkeypatch.setattr(adopt_plan, "_dev", lambda p: next(devs))
     monkeypatch.setattr(adopt.shutil, "disk_usage", lambda p: type("U", (), {"free": 10})())
     plan = adopt.plan_adoption(c)
     assert adopt.B_NO_SPACE in plan.blockers
@@ -322,7 +322,7 @@ def test_rollback_on_failure_leaves_source_intact(home: Path, monkeypatch: pytes
     def boom(**kwargs: object) -> None:
         raise RuntimeError("disk full")
 
-    monkeypatch.setattr(adopt, "install_standalone_game", boom)
+    monkeypatch.setattr(adopt_exec, "install_standalone_game", boom)
     with pytest.raises(adopt.AdoptionError) as err:
         adopt.adopt(plan)
 
@@ -421,7 +421,7 @@ def test_hydra_game_in_drive_c_is_recovered(home: Path) -> None:
 def test_hydra_rollback_puts_game_back_into_drive_c(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     c, exe, pfx = _hydra_drive_c(home)
     plan = adopt.plan_adoption(c)
-    monkeypatch.setattr(adopt, "install_standalone_game", lambda **k: (_ for _ in ()).throw(RuntimeError("x")))
+    monkeypatch.setattr(adopt_exec, "install_standalone_game", lambda **k: (_ for _ in ()).throw(RuntimeError("x")))
 
     with pytest.raises(adopt.AdoptionError) as err:
         adopt.adopt(plan)
@@ -470,7 +470,7 @@ def test_steam_shortcut_removed_on_request(home: Path) -> None:
 def test_steam_rollback_restores_compatdata(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     c, paths, appid, exe = _steam_candidate(home)
     compat = paths.compatdata_dir / str(appid)
-    monkeypatch.setattr(adopt, "remove_shortcut", lambda p, a: False)
+    monkeypatch.setattr(adopt_exec, "remove_shortcut", lambda p, a: False)
 
     with pytest.raises(adopt.AdoptionError) as err:
         adopt.adopt(adopt.plan_adoption(c, options=adopt.AdoptOptions(remove_from_steam=True)), paths=paths)
@@ -544,7 +544,7 @@ def test_adopt_rollback_restores_game_launch_sh(home: Path, monkeypatch: pytest.
     c, exe, pfx = _heroic_candidate(home)
     own = b"#!/bin/sh\necho mine\n"
     (exe.parent / "launch.sh").write_bytes(own)
-    monkeypatch.setattr(adopt, "import_prefix_saves", lambda *a: (_ for _ in ()).throw(OSError("boom")))
+    monkeypatch.setattr(adopt_exec, "import_prefix_saves", lambda *a: (_ for _ in ()).throw(OSError("boom")))
     plan = adopt.plan_adoption(c, options=adopt.AdoptOptions(move_game=False, move_prefix=False))
     with pytest.raises(adopt.AdoptionError):
         adopt.adopt(plan)
@@ -716,7 +716,7 @@ def test_hydra_and_steam_merge_selects_newer_saves_and_imports_secondary(
     steam_save = _make_prefix_p3(steam_compat, steam_layout=True, save_text="newer-steam")
     assert steam_save is not None
 
-    with mock.patch.object(adopt, "is_steam_running", return_value=False):
+    with mock.patch.object(adopt_exec, "is_steam_running", return_value=False):
         cands = adopt.find_adoption_candidates(home=home, paths=paths)
 
     assert len(cands) == 1
@@ -733,8 +733,8 @@ def test_hydra_and_steam_merge_selects_newer_saves_and_imports_secondary(
     assert adopt.W_STEAM_SHORTCUT_BREAKS in plan.warnings
 
     with (
-        mock.patch.object(adopt, "is_steam_running", return_value=False),
-        mock.patch.object(adopt, "is_gamescope_session", return_value=False),
+        mock.patch.object(adopt_exec, "is_steam_running", return_value=False),
+        mock.patch.object(adopt_exec, "is_gamescope_session", return_value=False),
         mock.patch.object(standalone, "resolve_game_icon", return_value=None),
     ):
         res = adopt.adopt(plan, snapshot_fn=lambda *a: None, paths=paths)
@@ -822,7 +822,7 @@ def test_adopt_remove_from_steam_defers_when_steam_running(
         adopt.AdoptOptions(move_game=False, move_prefix=False, remove_from_steam=True),
     )
     with (
-        mock.patch.object(adopt, "is_steam_running", return_value=True),
+        mock.patch.object(adopt_exec, "is_steam_running", return_value=True),
         mock.patch.object(standalone, "resolve_game_icon", return_value=None),
     ):
         res = adopt.adopt(plan, snapshot_fn=lambda *a: None, paths=paths)
@@ -888,7 +888,7 @@ def test_adopt_move_prefix_false_and_symlink_compatdata_do_not_clobber_or_crash(
         )
     )
 
-    with mock.patch.object(adopt, "is_steam_running", return_value=False):
+    with mock.patch.object(adopt_exec, "is_steam_running", return_value=False):
         cands = adopt.find_adoption_candidates(home=home, paths=paths, kinds=(adopt.STEAM,))
     by_name = {c.name: c for c in cands}
 
@@ -907,8 +907,8 @@ def test_adopt_move_prefix_false_and_symlink_compatdata_do_not_clobber_or_crash(
     assert plan_b.ok and adopt.W_SYMLINK_PREFIX in plan_b.warnings
 
     with (
-        mock.patch.object(adopt, "is_steam_running", return_value=False),
-        mock.patch.object(adopt, "is_gamescope_session", return_value=False),
+        mock.patch.object(adopt_exec, "is_steam_running", return_value=False),
+        mock.patch.object(adopt_exec, "is_gamescope_session", return_value=False),
         mock.patch.object(standalone, "resolve_game_icon", return_value=None),
     ):
         res_a = adopt.adopt(plan_a, snapshot_fn=lambda *a: None, paths=paths)
