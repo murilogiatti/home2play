@@ -19,6 +19,7 @@ from home2play import (  # noqa: E402
     external_actions,
     hardware,
     i18n,
+    lan_identity,
     lan_sync,
     library,
     modes,
@@ -89,9 +90,9 @@ def _isolated_libraries(tmp_path_factory: pytest.TempPathFactory, monkeypatch: p
     # Never read or write the real saved Steam edit queue or LAN trusted peers.
     monkeypatch.setattr(vdf_queue, "default_queue_file", lambda: base / "data" / "vdf_queue.json")
     monkeypatch.setattr(external_actions, "_PRESETS_FALLBACK_FILE", base / "data" / "launch_presets.json")
-    monkeypatch.setattr(
-        lan_sync, "DEFAULT_TRUSTED_PEERS_PATH", base / "home" / ".config" / "home2play" / "lan_trusted_peers.json",
-    )
+    trusted_test_path = base / "home" / ".config" / "home2play" / "lan_trusted_peers.json"
+    monkeypatch.setattr(lan_identity, "DEFAULT_TRUSTED_PEERS_PATH", trusted_test_path)
+    monkeypatch.setattr(lan_sync, "DEFAULT_TRUSTED_PEERS_PATH", trusted_test_path)
     # Cleanup scans default to Path.home() (~/home2play/saves/backups etc.): use the empty test home.
     monkeypatch.setenv("HOME", str(base / "home"))
     runtime_dir = base / "runtime-session"

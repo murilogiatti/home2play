@@ -24,7 +24,7 @@ from unittest.mock import MagicMock, Mock, call
 
 import pytest
 
-from home2play import lan_sync, play_monitor, save_sync
+from home2play import lan_discovery, lan_identity, lan_sync, play_monitor, save_sync
 from home2play.i18n import tr
 from home2play.ui_dialogs import lan_sync_dialog, save_sync_dialog
 
@@ -198,10 +198,10 @@ def test_discovery_limits_parsing_after_invalid_packet_flood(monkeypatch: pytest
         return packet, origin
 
     udp.recvfrom.side_effect = receive
-    monkeypatch.setattr(lan_sync, "time", Mock(monotonic=clock))
-    monkeypatch.setattr(lan_sync, "_DISCOVERY_QUERIES_PER_SECOND", 3)
-    parse = Mock(wraps=lan_sync._discovery_json)
-    monkeypatch.setattr(lan_sync, "_discovery_json", parse)
+    monkeypatch.setattr(lan_discovery, "time", Mock(monotonic=clock))
+    monkeypatch.setattr(lan_discovery, "_DISCOVERY_QUERIES_PER_SECOND", 3)
+    parse = Mock(wraps=lan_discovery._discovery_json)
+    monkeypatch.setattr(lan_discovery, "_discovery_json", parse)
     httpd = Mock(
         stopped=False, pairing_until=20.0, device_name="Deck",
         device_id="a" * 32, server_address=("127.0.0.1", 1234), lock=threading.Lock(),
@@ -336,7 +336,7 @@ def test_network_interfaces_use_live_link_flags_and_prefixes(monkeypatch: pytest
     ]
     changed = [_ip_interface("other", "192.168.6.18", 25, "UP", "LOWER_UP", "BROADCAST")]
     capture = Mock(side_effect=map(json.dumps, [initial, initial, changed, []]))
-    monkeypatch.setattr(lan_sync.subprocess, "check_output", capture)
+    monkeypatch.setattr(lan_discovery.subprocess, "check_output", capture)
     assert lan_sync.list_network_interfaces() == [
         lan_sync.NetworkInterface("wired", "172.20.4.5", 16, "172.20.255.255", False),
         lan_sync.NetworkInterface("radio", "192.168.5.10", 24, "192.168.5.250", False),
@@ -362,7 +362,7 @@ def test_network_interfaces_text_fallback_checks_carrier_and_uses_reported_prefi
         "7: tunnel: <POINTOPOINT,UP,LOWER_UP> mtu 1280\n"
         "8: disconnected: <BROADCAST,UP,NO-CARRIER> mtu 1500\n",
     ])
-    monkeypatch.setattr(lan_sync.subprocess, "check_output", capture)
+    monkeypatch.setattr(lan_discovery.subprocess, "check_output", capture)
     assert lan_sync.list_network_interfaces() == [
         lan_sync.NetworkInterface("cable", "10.24.1.5", 20, "10.24.15.255", False),
         lan_sync.NetworkInterface("tunnel", "100.70.1.2", 30, None, True),
@@ -375,7 +375,7 @@ def test_network_interfaces_text_fallback_checks_carrier_and_uses_reported_prefi
 
 
 def test_network_interfaces_hostname_fallback_has_no_broadcast(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(lan_sync.subprocess, "check_output", Mock(side_effect=FileNotFoundError))
+    monkeypatch.setattr(lan_discovery.subprocess, "check_output", Mock(side_effect=FileNotFoundError))
     monkeypatch.setattr(socket, "getaddrinfo", lambda *_: [
         (socket.AF_INET, socket.SOCK_DGRAM, 0, "", (ip, 0))
         for ip in ("127.2.3.4", "10.3.4.5", "10.3.4.5")
@@ -390,7 +390,7 @@ def test_discovery_rechecks_local_broadcast_networks(monkeypatch: pytest.MonkeyP
 
     networks = iter(json.dumps([_ip_interface("radio", ip, 16, "UP", "LOWER_UP", "BROADCAST")])
                     for ip in ("172.20.1.2", "172.21.1.2"))
-    monkeypatch.setattr(lan_sync.subprocess, "check_output", lambda args, **_kw: next(networks))
+    monkeypatch.setattr(lan_discovery.subprocess, "check_output", lambda args, **_kw: next(networks))
     udp.recvfrom.side_effect = TimeoutError
     assert lan_sync.discover_peers() == lan_sync.discover_peers() == []
     assert [entry.args[1][0] for entry in udp.sendto.call_args_list] == [
@@ -412,7 +412,7 @@ def test_discover_uses_source_host_and_rejects_forged_fields(
         _ip_interface("wired", "172.20.1.3", 16, "UP", "LOWER_UP", "BROADCAST"),
         _ip_interface("mesh", "100.70.1.2", 24, "UP", "LOWER_UP", "POINTOPOINT"),
     ]
-    monkeypatch.setattr(lan_sync.subprocess, "check_output", Mock(return_value=json.dumps(interfaces)))
+    monkeypatch.setattr(lan_discovery.subprocess, "check_output", Mock(return_value=json.dumps(interfaces)))
 
     def reply(query: bytes, _target: tuple[str, int]) -> None:
         request = json.loads(query)
@@ -583,8 +583,9 @@ def test_tls_pins_each_of_two_saved_peers_and_refreshes_cache(tmp_path: Path, mo
         a_id, a_context = _credentials(a)
         b_id, b_context = _credentials(b)
         _, untrusted = _credentials(c)
-        record = lan_sync._load_trusted_state
+        record = lan_identity._load_trusted_state
         read = Mock(wraps=record)
+        monkeypatch.setattr(lan_identity, "_load_trusted_state", read)
         monkeypatch.setattr(lan_sync, "_load_trusted_state", read)
 
         def request(peer_id: str, context: ssl.SSLContext) -> int:
