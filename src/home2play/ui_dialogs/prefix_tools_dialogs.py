@@ -77,6 +77,7 @@ from ..ui_cards import (
 from ..ui_kit import WrapCheckBox
 from ..ui_workers import RunExeInPrefixWorker, SteamOpWorker, WinetricksWorker
 from ..vdf_queue import QueuedVdfEdit
+from .optiscaler_panel_model import build_optiscaler_panel_view
 
 if TYPE_CHECKING:
     from ..ui import MainWindow
@@ -603,67 +604,64 @@ def build_optiscaler_panel(
             or req_id != operation["refresh_id"]
         ):
             return
-        if st_now is None and not compatible:
+        view = build_optiscaler_panel_view(st_now, recommended=recommended, compatible=compatible, tier=tier)
+        opts_widget.setVisible(view.show_options)
+        btn_install.setVisible(view.show_options)
+        btn_install.setEnabled(view.can_install)
+        btn_remove.setVisible(view.show_options)
+        btn_remove.setEnabled(view.can_remove)
+        if view.kind == "unsupported":
             lbl_state.setText(
                 tr("optiscaler.state_not_supported_no_upscaler")
-                if tier == "no_upscaler"
+                if view.unsupported_no_upscaler
                 else tr("optiscaler.state_not_supported")
             )
-            opts_widget.setVisible(False)
-            btn_install.setVisible(False)
-            btn_install.setEnabled(False)
-            btn_remove.setVisible(False)
-            btn_remove.setEnabled(False)
             return
-        opts_widget.setVisible(True)
-        btn_install.setVisible(True)
-        btn_install.setEnabled(True)
-        btn_remove.setVisible(True)
-        if isinstance(st_now, OptiScalerState) and not st_now.complete:
+        if view.kind == "incomplete":
             # A crash/kill left a half-done install: "Remove" undoes it and restores the originals.
             lbl_state.setText(tr("optiscaler.state_incomplete"))
-            btn_remove.setEnabled(True)
-        elif isinstance(st_now, OptiScalerState):
+            return
+        if view.kind == "installed" and isinstance(st_now, OptiScalerState):
             lbl_state.setText(
                 tr("optiscaler.state_needs_repair")
-                if st_now.needs_repair
+                if view.needs_repair
                 else tr(
                     "optiscaler.state_installed",
                     proxy=f"{st_now.proxy_dll}.dll",
-                    backend=st_now.backend,
-                    version=st_now.version or "-",
+                    backend=view.backend,
+                    version=view.version,
                 )
             )
-            b_idx = combo_backend.findData(st_now.backend)
+            b_idx = combo_backend.findData(view.backend)
             if b_idx >= 0:
                 combo_backend.setCurrentIndex(b_idx)
-            p_idx = combo_proxy.findData(recommended if st_now.needs_repair else st_now.proxy_dll)
+            p_idx = combo_proxy.findData(view.proxy_dll)
             if p_idx >= 0:
                 combo_proxy.setCurrentIndex(p_idx)
-            fg_raw = getattr(st_now, "fg_mode", "auto") or "auto"
-            fg_norm = "auto" if fg_raw == "default" else fg_raw
-            fg_idx = fg_combo.findData(fg_norm)
+            fg_idx = fg_combo.findData(view.fg_mode)
             if fg_idx >= 0:
                 fg_combo.setCurrentIndex(fg_idx)
-            sp_idx = spoof_combo.findData(getattr(st_now, "spoof_mode", "auto") or "auto")
+            sp_idx = spoof_combo.findData(view.spoof_mode)
             if sp_idx >= 0:
                 spoof_combo.setCurrentIndex(sp_idx)
-            chk_overlay_menu.setChecked(bool(getattr(st_now, "overlay_menu", True)))
-            btn_remove.setEnabled(True)
+            chk_overlay_menu.setChecked(view.overlay_menu)
         else:
             lbl_state.setText(tr("optiscaler.state_not_installed"))
-            btn_remove.setEnabled(False)
-            r_idx = combo_proxy.findData(recommended) if recommended else -1
+            r_idx = combo_proxy.findData(view.recommended_proxy) if view.recommended_proxy else -1
             if r_idx >= 0:
                 combo_proxy.setCurrentIndex(r_idx)
-                combo_proxy.setToolTip(tr("optiscaler.proxy_recommended", proxy=f"{recommended}.dll"))
+                combo_proxy.setToolTip(
+                    tr("optiscaler.proxy_recommended", proxy=f"{view.recommended_proxy}.dll")
+                )
             # Not installed yet: start from the upscaler that suits the GPU this game runs on.
             game_gpu = hardware().game_gpu()
             b_idx = combo_backend.findData(recommended_upscaler(game_gpu))
             if b_idx >= 0 and combo_backend.currentData() == "auto":
                 combo_backend.setCurrentIndex(b_idx)
                 if game_gpu is not None:
-                    combo_backend.setToolTip(tr("optiscaler.backend_for_gpu", name=game_gpu.name or game_gpu.vendor))
+                    combo_backend.setToolTip(
+                        tr("optiscaler.backend_for_gpu", name=game_gpu.name or game_gpu.vendor)
+                    )
 
     def _refresh_state_ui() -> None:
         from ..optiscaler import check_optiscaler_compatibility

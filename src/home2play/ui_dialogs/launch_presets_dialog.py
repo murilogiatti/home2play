@@ -36,7 +36,6 @@ from ..launch_presets import (
     apply_presets,
     availability,
     parse_presets,
-    parse_winedlloverrides,
     proton_supports_wayland,
 )
 from ..launcher_scan import ExternalLauncherGame
@@ -62,6 +61,12 @@ from ..ui_cards import (
 from ..ui_kit import Collapsible, WrapCheckBox
 from ..ui_workers import SteamOpWorker
 from ..vdf_queue import QueuedVdfEdit
+from .launch_presets_model import (
+    add_dll_override_entry,
+    compute_updated_launch_line,
+    normalize_initial_launch_options,
+    remove_dll_override_entry,
+)
 
 if TYPE_CHECKING:
     from ..ui import MainWindow
@@ -94,26 +99,18 @@ def build_launch_options(
 ) -> LaunchOptions:
     """Shared launch controls for a new or installed game."""
     mangohud_note = feature_note("mangohud", mode or mode_of_kind(kind))
-    opts_now = initial_opts or ""
-    winedll_now = initial_winedll or ""
-    # Steam and external games keep WINEDLLOVERRIDES in the launch line; Standalone in its own field,
-    # so a token found in a Standalone line moves to the field (the launcher would merge it anyway).
-    dll_in_line = kind in ("steam", "external")
-    dll_arg = None if dll_in_line else ""
-    st = _parse_launch_preset_state(opts_now)
-    extracted_dll = str(st.get("winedll") or "").strip()
-    if not dll_in_line and extracted_dll:
-        winedll_now = merge_dll_overrides(winedll_now, extracted_dll) if winedll_now.strip() else extracted_dll
-    if not dll_in_line:
-        try:
-            opts_now = apply_presets(opts_now, winedlloverrides="")
-        except ValueError:
-            pass
-    if mangohud_note and st["mangohud"]:  # a Steam-mode game keeps MangoHud from an older version
-        try:
-            opts_now = apply_presets(opts_now, mangohud=False, winedlloverrides=dll_arg)
-        except ValueError:
-            pass
+    init = normalize_initial_launch_options(
+        kind,
+        initial_opts or "",
+        initial_winedll or "",
+        mangohud_note=mangohud_note,
+        parsed_state=_parse_launch_preset_state(initial_opts or ""),
+    )
+    opts_now = init.opts_now
+    winedll_now = init.winedll_now
+    dll_in_line = init.dll_in_line
+    dll_arg = init.dll_arg
+    st = init.parsed
 
     pane = QWidget(dlg)
     layout = QVBoxLayout(pane)
@@ -248,22 +245,20 @@ def build_launch_options(
     btn_dll_remove = QPushButton(tr("launch.dll_btn_remove"))
 
     def _add_dll_entry() -> None:
-        raw_name = dll_name_input.text().strip().removesuffix(".dll").removesuffix(".DLL")
-        if not raw_name or any(ch in raw_name for ch in ("=", ";", " ", "\t")):
+        updated, changed = add_dll_override_entry(
+            winedll_edit.text(), dll_name_input.text(), str(dll_mode_combo.currentData() or "n,b"),
+        )
+        if not changed:
             return
-        mode = str(dll_mode_combo.currentData() or "n,b")
-        winedll_edit.setText(merge_winedlloverride(winedll_edit.text(), raw_name, mode))
+        winedll_edit.setText(updated)
         dll_name_input.clear()
 
     def _remove_dll_entry() -> None:
-        raw_name = dll_name_input.text().strip().removesuffix(".dll").removesuffix(".DLL")
-        if raw_name:
-            winedll_edit.setText(remove_winedlloverride(winedll_edit.text(), raw_name))
+        updated, clear_input = remove_dll_override_entry(winedll_edit.text(), dll_name_input.text())
+        if updated != winedll_edit.text():
+            winedll_edit.setText(updated)
+        if clear_input:
             dll_name_input.clear()
-            return
-        entries = parse_winedlloverrides(winedll_edit.text())
-        if entries:
-            winedll_edit.setText(remove_winedlloverride(winedll_edit.text(), entries[-1][0]))
 
     btn_dll_add.clicked.connect(_add_dll_entry)
     btn_dll_remove.clicked.connect(_remove_dll_entry)
@@ -343,18 +338,12 @@ def build_launch_options(
         if syncing["active"]:
             return
         state = _widget_state()
-        changes = {key: value for key, value in state.items() if value != previous[key]}
-        if not changes:
+        updated = compute_updated_launch_line(
+            raw_edit.text(), state, previous, mangohud_note=mangohud_note, dll_arg=dll_arg,
+        )
+        if updated is None:
             return
-        try:
-            opts = raw_edit.text()
-            if mangohud_note:
-                changes["mangohud"] = False
-            raw_edit.setText(apply_presets(
-                opts, {**parse_presets(opts), **changes}, winedlloverrides=dll_arg,
-            ))
-        except ValueError:
-            return
+        raw_edit.setText(updated)
         previous.update(state)
         _update_wined3d_warning()
 
