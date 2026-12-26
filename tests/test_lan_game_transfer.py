@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 from pathlib import Path
 
@@ -10,6 +11,8 @@ import pytest
 from home2play import lan_game_transfer as lgt
 from home2play import lan_sync
 from home2play.lan_service import LanService
+from home2play.lan_transfer import protocol as lgt_protocol
+from home2play.lan_transfer import staging as lgt_staging
 from home2play.library import ensure_library
 from home2play.manifest import find_manifest, read_manifest_fields
 from home2play.standalone import StandaloneGame
@@ -165,7 +168,7 @@ def test_pause_inside_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, side
 
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    monkeypatch.setattr(lgt, "PAUSE_BLOCK_BYTES", 8192)
+    monkeypatch.setattr(lgt_protocol, "PAUSE_BLOCK_BYTES", 8192)
     game = _make_source_game(tmp_path / "src")
     dest = ensure_library(tmp_path / "dest", internal=True)
     host, client = tmp_path / "host.json", tmp_path / "client.json"
@@ -233,7 +236,7 @@ def test_pause_inside_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, side
 def test_lost_block_response_is_idempotent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    monkeypatch.setattr(lgt, "PAUSE_BLOCK_BYTES", 8192)
+    monkeypatch.setattr(lgt_protocol, "PAUSE_BLOCK_BYTES", 8192)
     game = _make_source_game(tmp_path / "src")
     dest = ensure_library(tmp_path / "dest", internal=True)
     host, client = tmp_path / "host.json", tmp_path / "client.json"
@@ -429,8 +432,8 @@ def test_parallel_small_files_push_and_pull(
 ) -> None:
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    monkeypatch.setattr(lgt, "PAUSE_BLOCK_BYTES", 8192)
-    monkeypatch.setattr(lgt, "SMALL_FILE_THRESHOLD", 4096)
+    monkeypatch.setattr(lgt_protocol, "PAUSE_BLOCK_BYTES", 8192)
+    monkeypatch.setattr(lgt_protocol, "SMALL_FILE_THRESHOLD", 4096)
 
     src_root = tmp_path / "src" / "ManyFiles"
     (src_root / "assets").mkdir(parents=True)
@@ -490,8 +493,8 @@ def test_streaming_block_rollback_on_mid_block_disconnect(
 ) -> None:
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    monkeypatch.setattr(lgt, "PAUSE_BLOCK_BYTES", 8192)
-    monkeypatch.setattr(lgt, "TRANSFER_CHUNK_BYTES", 2048)
+    monkeypatch.setattr(lgt_protocol, "PAUSE_BLOCK_BYTES", 8192)
+    monkeypatch.setattr(lgt_protocol, "TRANSFER_CHUNK_BYTES", 2048)
 
     game = _make_source_game(tmp_path / "src")
     dest = ensure_library(tmp_path / "dest", internal=True)
@@ -500,7 +503,7 @@ def test_streaming_block_rollback_on_mid_block_disconnect(
     # Drop the TCP connection mid-way through the second block of data.pak (offset=8192).
     # The server must roll back the partial file offset + rolling SHA-256 so the automatic
     # client retry succeeds with exact bytes and hash.
-    orig_send = lgt.http.client.HTTPSConnection.send
+    orig_send = http.client.HTTPSConnection.send
     dropped = {"done": False, "seen_chunks": 0}
 
     def flaky_send(self, data):
@@ -513,7 +516,7 @@ def test_streaming_block_rollback_on_mid_block_disconnect(
                 raise ConnectionResetError("Simulated mid-block drop")
         return orig_send(self, data)
 
-    monkeypatch.setattr(lgt.http.client.HTTPSConnection, "send", flaky_send)
+    monkeypatch.setattr(http.client.HTTPSConnection, "send", flaky_send)
     controller = lgt.GameReceiveController(on_offer=lambda offer: controller.accept_offer(offer.session_id, dest))
     svc = LanService(bind_host="127.0.0.1", port=0, discovery_port=None, trusted_path=host)
     with svc.acquire("game_receive", "pairing", game_transfer_handler=controller) as lease:
@@ -537,7 +540,7 @@ def test_stream_hash_pull_skips_prehash_and_reports_server_progress(
     def _forbid_prehash(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("stream_hash pull must not pre-hash files in pull-manifest")
 
-    monkeypatch.setattr(lgt, "scan_game_files", _forbid_prehash)
+    monkeypatch.setattr(lgt_staging, "scan_game_files", _forbid_prehash)
     server_events: list[lgt.GameTransferProgress] = []
     controller = lgt.GameReceiveController(
         on_progress=server_events.append,
@@ -605,8 +608,8 @@ def test_pull_pause_resume_and_session_approval(
 
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    monkeypatch.setattr(lgt, "PAUSE_BLOCK_BYTES", 8192)
-    monkeypatch.setattr(lgt, "SMALL_FILE_THRESHOLD", 4096)
+    monkeypatch.setattr(lgt_protocol, "PAUSE_BLOCK_BYTES", 8192)
+    monkeypatch.setattr(lgt_protocol, "SMALL_FILE_THRESHOLD", 4096)
 
     game = _make_source_game(tmp_path / "src")
     dest1 = ensure_library(tmp_path / "dest1", internal=True)
@@ -737,10 +740,10 @@ def test_persistent_intra_file_resume_pull_and_push(
 
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    monkeypatch.setattr(lgt, "PAUSE_BLOCK_BYTES", 8192)
-    monkeypatch.setattr(lgt, "TRANSFER_CHUNK_BYTES", 4096)
-    monkeypatch.setattr(lgt, "SMALL_FILE_THRESHOLD", 4096)
-    monkeypatch.setattr(lgt, "PERSIST_PART_MIN_BYTES", 8192)
+    monkeypatch.setattr(lgt_protocol, "PAUSE_BLOCK_BYTES", 8192)
+    monkeypatch.setattr(lgt_protocol, "TRANSFER_CHUNK_BYTES", 4096)
+    monkeypatch.setattr(lgt_protocol, "SMALL_FILE_THRESHOLD", 4096)
+    monkeypatch.setattr(lgt_protocol, "PERSIST_PART_MIN_BYTES", 8192)
 
     game = _make_source_game(tmp_path / "src")
     dest_pull = ensure_library(tmp_path / "dest_pull", internal=True)
@@ -807,10 +810,10 @@ def test_cross_flow_staging_reuse_and_stream_hash_push(
 
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    monkeypatch.setattr(lgt, "PAUSE_BLOCK_BYTES", 8192)
-    monkeypatch.setattr(lgt, "TRANSFER_CHUNK_BYTES", 4096)
-    monkeypatch.setattr(lgt, "SMALL_FILE_THRESHOLD", 4096)
-    monkeypatch.setattr(lgt, "PERSIST_PART_MIN_BYTES", 8192)
+    monkeypatch.setattr(lgt_protocol, "PAUSE_BLOCK_BYTES", 8192)
+    monkeypatch.setattr(lgt_protocol, "TRANSFER_CHUNK_BYTES", 4096)
+    monkeypatch.setattr(lgt_protocol, "SMALL_FILE_THRESHOLD", 4096)
+    monkeypatch.setattr(lgt_protocol, "PERSIST_PART_MIN_BYTES", 8192)
 
     game = _make_source_game(tmp_path / "src")
     dest_shared = ensure_library(tmp_path / "dest_shared", internal=True)
@@ -820,7 +823,7 @@ def test_cross_flow_staging_reuse_and_stream_hash_push(
     def _forbid_prehash(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("stream_hash push must not pre-hash files")
 
-    monkeypatch.setattr(lgt, "scan_game_files", _forbid_prehash)
+    monkeypatch.setattr(lgt_staging, "scan_game_files", _forbid_prehash)
     controller = lgt.GameReceiveController(
         on_offer=lambda offer: controller.accept_offer(offer.session_id, dest_shared),
         catalog_provider=lambda: [game],
@@ -1039,7 +1042,7 @@ def test_push_and_pull_finalization_os_replace_failure_restores_marker_and_clear
             raise OSError("simulated os.replace failure")
         real_replace(src, dst)
 
-    monkeypatch.setattr(lgt.os, "replace", _fail_final_replace)
+    monkeypatch.setattr(os, "replace", _fail_final_replace)
 
     controller = lgt.GameReceiveController(
         on_offer=lambda offer: controller.accept_offer(offer.session_id, dst_push, mode="standalone"),
@@ -1086,7 +1089,7 @@ def test_push_and_pull_finalization_install_failure_rolls_back_to_staging(
     def _boom(*_args: object, **_kwargs: object) -> object:
         raise RuntimeError("simulated install failure")
 
-    monkeypatch.setattr(lgt, "install_standalone_game", _boom)
+    monkeypatch.setattr(lgt_staging, "install_standalone_game", _boom)
 
     controller = lgt.GameReceiveController(
         on_offer=lambda offer: controller.accept_offer(offer.session_id, dst_push, mode="standalone"),
