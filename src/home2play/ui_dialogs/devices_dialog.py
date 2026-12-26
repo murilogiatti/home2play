@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer
@@ -26,6 +27,7 @@ from ..lan_sync import (
     DEFAULT_PORT,
     PAIR_TIMEOUT_SECS,
     DiscoveredPeer,
+    NetworkInterface,
     discover_peers,
     edit_trusted_peer_address,
     forget_trusted_peer,
@@ -45,347 +47,359 @@ if TYPE_CHECKING:
     from ..ui import MainWindow
 
 
-def open_devices_dialog(win: MainWindow, *, parent: QWidget | None = None) -> None:
-    """Open the generic LAN paired-devices dialog (acquires only the 'pairing' capability)."""
-    service: LanService = getattr(win, "lan_service", None) or LanService()
-
-    dlg = QDialog(parent or _dialog_parent(win))
-    dlg.setWindowTitle(tr("devices.title"))
-    clamp_dialog_size(dlg, 620, 540, win)
-
-    layout = QVBoxLayout(dlg)
-    layout.setContentsMargins(16, 14, 16, 14)
-    layout.setSpacing(10)
-
-    intro = QLabel(tr("devices.intro"))
-    intro.setWordWrap(True)
-    layout.addWidget(intro)
-
-    this_card, s_lay, s_top = section_card(tr("lan_sync.card_this_device"))
-    btn_pair_mode = QPushButton(tr("lan_sync.btn_pair_mode"))
-    btn_pair_mode.setEnabled(False)
-    s_top.addWidget(btn_pair_mode)
-
-    lbl_addrs = QLabel()
-    lbl_addrs.setObjectName("MutedText")
-    lbl_addrs.setWordWrap(True)
-    lbl_addrs.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-    s_form = QFormLayout()
-    s_form.addRow(tr("lan_sync.addr_label"), lbl_addrs)
-    s_lay.addLayout(s_form)
-
-    lbl_pair_mode = note_label(tr("lan_sync.pair_mode_open", seconds=int(PAIR_TIMEOUT_SECS)))
-    lbl_pair_mode.hide()
-    s_lay.addWidget(lbl_pair_mode)
-
-    lbl_host_status = note_label("")
-    lbl_host_status.setTextFormat(Qt.TextFormat.PlainText)
-    s_lay.addWidget(lbl_host_status)
-
-    host_prompt = _PairPrompt()
-    s_lay.addWidget(host_prompt)
-    layout.addWidget(this_card)
-
-    peers_card, c_lay, c_top = section_card(tr("lan_sync.card_connect"))
-    btn_edit = QPushButton(tr("lan_sync.btn_edit"))
-    btn_forget = QPushButton(tr("lan_sync.btn_forget"))
-    for button in (btn_edit, btn_forget):
-        button.setEnabled(False)
-        button.setAutoDefault(False)
-        c_top.addWidget(button)
-
-    peers_list = QListWidget()
-    peers_list.setObjectName("devices_saved_peers")
-    peers_list.setAccessibleName(tr("lan_sync.card_connect"))
-    peers_list.setMaximumHeight(110)
-    peers_list.setWordWrap(True)
-    peers_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    c_lay.addWidget(peers_list)
-
-    discovery_panel = QWidget()
-    discovery_layout = QVBoxLayout(discovery_panel)
-    discovery_layout.setContentsMargins(0, 0, 0, 0)
-    discovery_title = tr("lan_sync.discovered_title")
-    discovery_layout.addWidget(QLabel(discovery_title))
-    discovery_list = _DiscoveryList()
-    discovery_list.setObjectName("devices_discovered_peers")
-    discovery_list.setAccessibleName(discovery_title)
-    discovery_list.setMaximumHeight(100)
-    discovery_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    discovery_list.hide()
-    discovery_layout.addWidget(discovery_list)
-    discovery_hint = note_label(tr("lan_sync.discovered_empty"))
-    discovery_layout.addWidget(discovery_hint)
-    c_lay.addWidget(discovery_panel)
-
-    pair_row = QHBoxLayout()
-    inp_addr = QLineEdit()
-    inp_addr.setObjectName("devices_manual_address")
-    inp_addr.setAccessibleName(tr("lan_sync.addr_label"))
-    inp_addr.setPlaceholderText(tr("lan_sync.addr_placeholder"))
-    pair_row.addWidget(inp_addr, 1)
-    btn_pair = QPushButton(tr("lan_sync.btn_pair"))
-    btn_pair.setAutoDefault(False)
-    pair_row.addWidget(btn_pair)
-    c_lay.addLayout(pair_row)
-
-    lbl_status = note_label("")
-    lbl_status.setTextFormat(Qt.TextFormat.PlainText)
-    c_lay.addWidget(lbl_status)
-
-    client_prompt = _ClientPairPrompt()
-    c_lay.addWidget(client_prompt)
-    layout.addWidget(peers_card, 1)
-
-    foot = QHBoxLayout()
-    foot.addStretch(1)
-    btn_close = QPushButton(tr("configure.btn_close"))
-    btn_close.clicked.connect(dlg.reject)
-    btn_close.setDefault(True)
-    foot.addWidget(btn_close)
-    layout.addLayout(foot)
-
-    lease_box: list[LanServiceLease | None] = [None]
+@dataclass
+class _DevicesState:
+    open: bool = True
+    busy: bool = False
+    discovering: bool = False
+    lease: LanServiceLease | None = None
     local_ips: list[str] | None = None
-    displayed_pair = ("", "", False)
-    state = {"open": True, "busy": False}
-    discovered: list[DiscoveredPeer] = []
-    discovering = False
+    displayed_pair: tuple[str, str, bool] = ("", "", False)
+    discovered: list[DiscoveredPeer] = field(default_factory=list)
 
-    poll_timer = QTimer(dlg)
-    poll_timer.setInterval(300)
-    discovery_timer = QTimer(dlg)
-    discovery_timer.setInterval(3000)
 
-    def _fit_height() -> None:
-        if state["open"]:
-            dlg.resize(dlg.width(), dlg.sizeHint().height())
+class DevicesDialog(QDialog):
+    """Generic LAN paired-devices dialog (acquires only the 'pairing' capability)."""
 
-    def _host_prompt_visible(shown: bool) -> None:
-        if not state["open"]:
+    def __init__(self, win: MainWindow, *, parent: QWidget | None = None) -> None:
+        super().__init__(parent or _dialog_parent(win))
+        self._win = win
+        self._service: LanService = getattr(win, "lan_service", None) or LanService()
+        self._state = _DevicesState()
+
+        self.setWindowTitle(tr("devices.title"))
+        clamp_dialog_size(self, 620, 540, win)
+
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(300)
+        self._discovery_timer = QTimer(self)
+        self._discovery_timer.setInterval(3000)
+
+        self._build_ui()
+        self._connect_signals()
+        self._load_peers()
+        QTimer.singleShot(0, self, self._start)
+        self._refresh_discovery()
+        self._discovery_timer.start()
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
+
+        intro = QLabel(tr("devices.intro"))
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        self.this_card, s_lay, s_top = section_card(tr("lan_sync.card_this_device"))
+        self.btn_pair_mode = QPushButton(tr("lan_sync.btn_pair_mode"))
+        self.btn_pair_mode.setEnabled(False)
+        s_top.addWidget(self.btn_pair_mode)
+
+        self.lbl_addrs = QLabel()
+        self.lbl_addrs.setObjectName("MutedText")
+        self.lbl_addrs.setWordWrap(True)
+        self.lbl_addrs.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        s_form = QFormLayout()
+        s_form.addRow(tr("lan_sync.addr_label"), self.lbl_addrs)
+        s_lay.addLayout(s_form)
+
+        self.lbl_pair_mode = note_label(tr("lan_sync.pair_mode_open", seconds=int(PAIR_TIMEOUT_SECS)))
+        self.lbl_pair_mode.hide()
+        s_lay.addWidget(self.lbl_pair_mode)
+
+        self.lbl_host_status = note_label("")
+        self.lbl_host_status.setTextFormat(Qt.TextFormat.PlainText)
+        s_lay.addWidget(self.lbl_host_status)
+
+        self.host_prompt = _PairPrompt()
+        s_lay.addWidget(self.host_prompt)
+        layout.addWidget(self.this_card)
+
+        self.peers_card, c_lay, c_top = section_card(tr("lan_sync.card_connect"))
+        self.btn_edit = QPushButton(tr("lan_sync.btn_edit"))
+        self.btn_forget = QPushButton(tr("lan_sync.btn_forget"))
+        for button in (self.btn_edit, self.btn_forget):
+            button.setEnabled(False)
+            button.setAutoDefault(False)
+            c_top.addWidget(button)
+
+        self.peers_list = QListWidget()
+        self.peers_list.setObjectName("devices_saved_peers")
+        self.peers_list.setAccessibleName(tr("lan_sync.card_connect"))
+        self.peers_list.setMaximumHeight(110)
+        self.peers_list.setWordWrap(True)
+        self.peers_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        c_lay.addWidget(self.peers_list)
+
+        self.discovery_panel = QWidget()
+        discovery_layout = QVBoxLayout(self.discovery_panel)
+        discovery_layout.setContentsMargins(0, 0, 0, 0)
+        discovery_title = tr("lan_sync.discovered_title")
+        discovery_layout.addWidget(QLabel(discovery_title))
+        self.discovery_list = _DiscoveryList()
+        self.discovery_list.setObjectName("devices_discovered_peers")
+        self.discovery_list.setAccessibleName(discovery_title)
+        self.discovery_list.setMaximumHeight(100)
+        self.discovery_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.discovery_list.hide()
+        discovery_layout.addWidget(self.discovery_list)
+        self.discovery_hint = note_label(tr("lan_sync.discovered_empty"))
+        discovery_layout.addWidget(self.discovery_hint)
+        c_lay.addWidget(self.discovery_panel)
+
+        pair_row = QHBoxLayout()
+        self.inp_addr = QLineEdit()
+        self.inp_addr.setObjectName("devices_manual_address")
+        self.inp_addr.setAccessibleName(tr("lan_sync.addr_label"))
+        self.inp_addr.setPlaceholderText(tr("lan_sync.addr_placeholder"))
+        pair_row.addWidget(self.inp_addr, 1)
+        self.btn_pair = QPushButton(tr("lan_sync.btn_pair"))
+        self.btn_pair.setAutoDefault(False)
+        pair_row.addWidget(self.btn_pair)
+        c_lay.addLayout(pair_row)
+
+        self.lbl_status = note_label("")
+        self.lbl_status.setTextFormat(Qt.TextFormat.PlainText)
+        c_lay.addWidget(self.lbl_status)
+
+        self.client_prompt = _ClientPairPrompt()
+        c_lay.addWidget(self.client_prompt)
+        layout.addWidget(self.peers_card, 1)
+
+        foot = QHBoxLayout()
+        foot.addStretch(1)
+        self.btn_close = QPushButton(tr("configure.btn_close"))
+        self.btn_close.setDefault(True)
+        foot.addWidget(self.btn_close)
+        layout.addLayout(foot)
+
+    def _connect_signals(self) -> None:
+        self.btn_close.clicked.connect(self.reject)
+        self.host_prompt.visibility.connect(self._host_prompt_visible)
+        self.host_prompt.decided.connect(self._decide_host_pair)
+        self.client_prompt.visibility.connect(self._client_prompt_visible)
+        self._poll_timer.timeout.connect(self._poll)
+        self.btn_pair_mode.clicked.connect(self._toggle_pair_mode)
+        self.peers_list.itemSelectionChanged.connect(self._update_buttons)
+        self.btn_edit.clicked.connect(self._edit_selected)
+        self.btn_forget.clicked.connect(self._forget_selected)
+        self.btn_pair.clicked.connect(self._pair)
+        self.inp_addr.returnPressed.connect(self._pair)
+        self.discovery_list.itemClicked.connect(self._select_discovered)
+        self.discovery_list.keyboard_selected.connect(self._select_discovered)
+        self.discovery_list.itemDoubleClicked.connect(self._pair_discovered)
+        self.discovery_list.pair_requested.connect(self._pair_discovered)
+        self._discovery_timer.timeout.connect(self._refresh_discovery)
+        self.finished.connect(self._on_finished)
+
+    def _fit_height(self) -> None:
+        if self._state.open:
+            self.resize(self.width(), self.sizeHint().height())
+
+    def _host_prompt_visible(self, shown: bool) -> None:
+        if not self._state.open:
             return
-        peers_card.setVisible(not shown)
+        self.peers_card.setVisible(not shown)
         if not shown:
-            btn_close.setDefault(True)
-        QTimer.singleShot(0, dlg, _fit_height)
+            self.btn_close.setDefault(True)
+        QTimer.singleShot(0, self, self._fit_height)
 
-    def _client_prompt_visible(shown: bool) -> None:
-        if not state["open"]:
+    def _client_prompt_visible(self, shown: bool) -> None:
+        if not self._state.open:
             return
-        this_card.setVisible(not shown)
-        peers_list.setVisible(not shown)
-        discovery_panel.setVisible(not shown)
-        lbl_status.setVisible(not shown)
+        self.this_card.setVisible(not shown)
+        self.peers_list.setVisible(not shown)
+        self.discovery_panel.setVisible(not shown)
+        self.lbl_status.setVisible(not shown)
         if not shown:
-            btn_close.setDefault(True)
-        QTimer.singleShot(0, dlg, _fit_height)
+            self.btn_close.setDefault(True)
+        QTimer.singleShot(0, self, self._fit_height)
 
-    host_prompt.visibility.connect(_host_prompt_visible)
-    client_prompt.visibility.connect(_client_prompt_visible)
-
-    def _selected_peer_id() -> str:
-        item = peers_list.currentItem()
+    def _selected_peer_id(self) -> str:
+        item = self.peers_list.currentItem()
         return str(item.data(Qt.ItemDataRole.UserRole) or "") if item is not None else ""
 
-    def _update_buttons() -> None:
-        enabled = not state["busy"] and bool(_selected_peer_id())
-        btn_edit.setEnabled(enabled)
-        btn_forget.setEnabled(enabled)
-        btn_pair.setEnabled(not state["busy"])
-        inp_addr.setEnabled(not state["busy"])
-        discovery_list.setEnabled(not state["busy"])
-        btn_pair_mode.setEnabled(not state["busy"] and lease_box[0] is not None)
+    def _update_buttons(self) -> None:
+        enabled = not self._state.busy and bool(self._selected_peer_id())
+        self.btn_edit.setEnabled(enabled)
+        self.btn_forget.setEnabled(enabled)
+        self.btn_pair.setEnabled(not self._state.busy)
+        self.inp_addr.setEnabled(not self._state.busy)
+        self.discovery_list.setEnabled(not self._state.busy)
+        self.btn_pair_mode.setEnabled(not self._state.busy and self._state.lease is not None)
 
-    def _load_peers(selected_id: str = "") -> None:
-        selected_id = selected_id or _selected_peer_id()
-        peers_list.clear()
+    def _load_peers(self, selected_id: str = "") -> None:
+        selected_id = selected_id or self._selected_peer_id()
+        self.peers_list.clear()
         for peer_id, peer in list_trusted_peers().items():
             item = QListWidgetItem(f"{peer['device']}  ({peer['address']})")
             item.setData(Qt.ItemDataRole.UserRole, peer_id)
-            peers_list.addItem(item)
+            self.peers_list.addItem(item)
             if peer_id == selected_id:
-                peers_list.setCurrentItem(item)
-        if not peers_list.count():
+                self.peers_list.setCurrentItem(item)
+        if not self.peers_list.count():
             item = QListWidgetItem(tr("lan_sync.peers_empty_item"))
             item.setFlags(Qt.ItemFlag.NoItemFlags)
-            peers_list.addItem(item)
-        _update_buttons()
+            self.peers_list.addItem(item)
+        self._update_buttons()
 
-    def _show_local_addresses() -> None:
-        lease = lease_box[0]
-        if lease is not None and local_ips is not None:
+    def _show_local_addresses(self) -> None:
+        lease = self._state.lease
+        ips = self._state.local_ips
+        if lease is not None and ips is not None:
             port = lease.server.port
-            lbl_addrs.setText(
-                "\n".join(format_address(ip, port) for ip in local_ips)
-                if local_ips else tr("lan_sync.no_address", port=port)
+            self.lbl_addrs.setText(
+                "\n".join(format_address(ip, port) for ip in ips)
+                if ips
+                else tr("lan_sync.no_address", port=port)
             )
 
-    def _poll() -> None:
-        nonlocal displayed_pair
-        lease = lease_box[0]
-        if lease is None or not state["open"]:
+    def _poll(self) -> None:
+        lease = self._state.lease
+        if lease is None or not self._state.open:
             return
         act = lease.server.activity
-        lbl_pair_mode.setVisible(act.pairing_open)
-        btn_pair_mode.setText(
+        self.lbl_pair_mode.setVisible(act.pairing_open)
+        self.btn_pair_mode.setText(
             tr("lan_sync.btn_close_pair_mode") if act.pairing_open else tr("lan_sync.btn_pair_mode")
         )
         pending = (act.pending_pair_id, act.pending_sas, act.pending_pair_accepted)
-        if pending != displayed_pair:
-            displayed_pair = pending
+        if pending != self._state.displayed_pair:
+            self._state.displayed_pair = pending
             if act.pending_pair_accepted:
-                host_prompt.show_waiting()
+                self.host_prompt.show_waiting()
             elif act.pending_pair_id:
-                host_prompt.show_code(act.pending_peer_device, act.pending_sas, act.pending_peer_ip)
+                self.host_prompt.show_code(act.pending_peer_device, act.pending_sas, act.pending_peer_ip)
             else:
-                host_prompt.hide()
-                _load_peers()
+                self.host_prompt.hide()
+                self._load_peers()
 
-    poll_timer.timeout.connect(_poll)
-
-    def _decide_host_pair(accepted: bool) -> None:
-        lease = lease_box[0]
-        pair_id, _sas, _acc = displayed_pair
+    def _decide_host_pair(self, accepted: bool) -> None:
+        lease = self._state.lease
+        pair_id, _sas, _acc = self._state.displayed_pair
         if lease is not None and pair_id:
             lease.server.confirm_pairing(pair_id, accepted)
-            _poll()
+            self._poll()
 
-    host_prompt.decided.connect(_decide_host_pair)
-
-    def _toggle_pair_mode() -> None:
-        lease = lease_box[0]
+    def _toggle_pair_mode(self) -> None:
+        lease = self._state.lease
         if lease is None:
             return
         if lease.server.activity.pairing_open:
             lease.server.close_pairing()
         else:
             lease.server.open_pairing()
-        _poll()
-        _fit_height()
+        self._poll()
+        self._fit_height()
 
-    btn_pair_mode.clicked.connect(_toggle_pair_mode)
-
-    def _edit_selected() -> None:
-        peer_id = _selected_peer_id()
+    def _edit_selected(self) -> None:
+        peer_id = self._selected_peer_id()
         peer = list_trusted_peers().get(peer_id)
         if peer is None:
             return
         address, accepted = QInputDialog.getText(
-            dlg, tr("lan_sync.btn_edit"), tr("lan_sync.addr_label"), text=peer["address"],
+            self, tr("lan_sync.btn_edit"), tr("lan_sync.addr_label"), text=peer["address"],
         )
         if accepted:
             try:
                 if edit_trusted_peer_address(peer_id, address):
-                    _load_peers(peer_id)
-                    lbl_status.clear()
+                    self._load_peers(peer_id)
+                    self.lbl_status.clear()
             except (RuntimeError, OSError) as exc:
-                lbl_status.setText(str(exc))
+                self.lbl_status.setText(str(exc))
 
-    def _forget_selected() -> None:
-        peer_id = _selected_peer_id()
+    def _forget_selected(self) -> None:
+        peer_id = self._selected_peer_id()
         peer = list_trusted_peers().get(peer_id)
-        if peer is not None and ask_yes_no(dlg, tr("lan_sync.forget_confirm", device=peer["device"])):
+        if peer is not None and ask_yes_no(self, tr("lan_sync.forget_confirm", device=peer["device"])):
             try:
                 if forget_trusted_peer(peer_id):
-                    _load_peers()
-                    if (active := lease_box[0]) is not None:
+                    self._load_peers()
+                    if (active := self._state.lease) is not None:
                         server = active.server
                         if not server.activity.pending_pair_id:
                             server.open_pairing()
-                            _poll()
-                    lbl_status.setText(tr("lan_sync.forgotten", device=peer["device"]))
+                            self._poll()
+                    self.lbl_status.setText(tr("lan_sync.forgotten", device=peer["device"]))
             except (RuntimeError, OSError) as exc:
-                lbl_status.setText(str(exc))
+                self.lbl_status.setText(str(exc))
 
-    peers_list.itemSelectionChanged.connect(_update_buttons)
-    btn_edit.clicked.connect(_edit_selected)
-    btn_forget.clicked.connect(_forget_selected)
-
-    def _pair() -> None:
-        if state["busy"]:
+    def _pair(self) -> None:
+        if self._state.busy:
             return
-        address = inp_addr.text()
+        address = self.inp_addr.text()
         try:
             parse_address(address)
         except RuntimeError as exc:
-            lbl_status.setText(str(exc))
+            self.lbl_status.setText(str(exc))
             return
-        lease = lease_box[0]
+        lease = self._state.lease
         local_port = lease.server.port if lease is not None else DEFAULT_PORT
-        state["busy"] = True
-        _update_buttons()
-        lbl_status.setText(tr("lan_sync.pair_connecting"))
-        worker = SteamOpWorker(lambda: pair_with_peer(address, client_prompt.confirm_sas, local_port=local_port))
-        win._track_worker(worker)
+        self._state.busy = True
+        self._update_buttons()
+        self.lbl_status.setText(tr("lan_sync.pair_connecting"))
+        worker = SteamOpWorker(lambda: pair_with_peer(address, self.client_prompt.confirm_sas, local_port=local_port))
+        self._win._track_worker(worker)
 
         def _done() -> None:
-            client_prompt.hide()
-            state["busy"] = False
-            _update_buttons()
-            _fit_height()
+            self.client_prompt.hide()
+            self._state.busy = False
+            self._update_buttons()
+            self._fit_height()
 
         def _ok(peer_id: str) -> None:
-            if state["open"]:
+            if self._state.open:
                 _done()
-                _load_peers(peer_id)
-                inp_addr.clear()
-                lbl_status.setText(tr("lan_sync.pair_saved"))
+                self._load_peers(peer_id)
+                self.inp_addr.clear()
+                self.lbl_status.setText(tr("lan_sync.pair_saved"))
 
         def _fail(err: str) -> None:
-            if state["open"]:
+            if self._state.open:
                 _done()
-                lbl_status.setText(err)
+                self.lbl_status.setText(err)
 
         worker.finished_ok.connect(_ok)
         worker.failed.connect(_fail)
         worker.start()
 
-    btn_pair.clicked.connect(_pair)
-    inp_addr.returnPressed.connect(_pair)
-
-    def _select_discovered(item: QListWidgetItem | None) -> None:
+    def _select_discovered(self, item: QListWidgetItem | None) -> None:
         if item is not None:
-            inp_addr.setText(str(item.data(Qt.ItemDataRole.UserRole)))
+            self.inp_addr.setText(str(item.data(Qt.ItemDataRole.UserRole)))
 
-    def _pair_discovered(item: QListWidgetItem) -> None:
-        _select_discovered(item)
-        _pair()
+    def _pair_discovered(self, item: QListWidgetItem) -> None:
+        self._select_discovered(item)
+        self._pair()
 
-    discovery_list.itemClicked.connect(_select_discovered)
-    discovery_list.keyboard_selected.connect(_select_discovered)
-    discovery_list.itemDoubleClicked.connect(_pair_discovered)
-    discovery_list.pair_requested.connect(_pair_discovered)
-
-    def _show_discovered(peers: list[DiscoveredPeer]) -> None:
-        nonlocal discovering, discovered
-        discovering = False
-        if not state["open"]:
+    def _show_discovered(self, peers: list[DiscoveredPeer]) -> None:
+        self._state.discovering = False
+        if not self._state.open:
             return
         peers = sorted(peers, key=lambda peer: (peer.name.casefold(), peer.host, peer.port, peer.device_id))
-        if peers == discovered:
+        if peers == self._state.discovered:
             return
-        discovered = peers
-        with QSignalBlocker(discovery_list):
-            discovery_list.clear()
+        self._state.discovered = peers
+        with QSignalBlocker(self.discovery_list):
+            self.discovery_list.clear()
             for peer in peers:
                 address = format_address(peer.host, peer.port)
                 item = QListWidgetItem(f"{peer.name}  ({address})")
                 item.setData(Qt.ItemDataRole.UserRole, address)
-                discovery_list.addItem(item)
+                self.discovery_list.addItem(item)
             if peers:
-                rows_height = sum(discovery_list.sizeHintForRow(row) for row in range(min(3, len(peers))))
-                discovery_list.setFixedHeight(min(100, rows_height + 2 * discovery_list.frameWidth()))
-            discovery_list.setVisible(bool(peers))
-        discovery_hint.setVisible(not peers)
-        _fit_height()
+                rows_height = sum(self.discovery_list.sizeHintForRow(row) for row in range(min(3, len(peers))))
+                self.discovery_list.setFixedHeight(min(100, rows_height + 2 * self.discovery_list.frameWidth()))
+            self.discovery_list.setVisible(bool(peers))
+        self.discovery_hint.setVisible(not peers)
+        self._fit_height()
 
-    def _refresh_discovery() -> None:
-        nonlocal discovering
-        if discovering or not state["open"] or state["busy"] or win._closing_pending:
+    def _refresh_discovery(self) -> None:
+        if self._state.discovering or not self._state.open or self._state.busy or self._win._closing_pending:
             return
-        discovering = True
+        self._state.discovering = True
 
-        def _read_addrs():
+        def _read_addrs() -> tuple[list[NetworkInterface], list[str]]:
             try:
                 interfaces = lan_interfaces(list_network_interfaces())
             except Exception as exc:
@@ -394,59 +408,56 @@ def open_devices_dialog(win: MainWindow, *, parent: QWidget | None = None) -> No
             ips = list(dict.fromkeys(interface.ip for interface in interfaces)) if interfaces else get_local_ips()
             return interfaces, ips
 
-        def _ready(result) -> None:
-            nonlocal local_ips
-            if not state["open"] or win._closing_pending:
+        def _ready(result: tuple[list[NetworkInterface], list[str]]) -> None:
+            if not self._state.open or self._win._closing_pending:
+                self._state.discovering = False
                 return
             interfaces, ips = result
-            if ips != local_ips:
-                local_ips = ips
-                _show_local_addresses()
-                _fit_height()
+            if ips != self._state.local_ips:
+                self._state.local_ips = ips
+                self._show_local_addresses()
+                self._fit_height()
             w = SteamOpWorker(lambda: discover_peers(interfaces=interfaces), read_only=True)
-            win._track_worker(w)
-            w.finished_ok.connect(_show_discovered)
-            w.failed.connect(lambda _err: _show_discovered([]))
+            self._win._track_worker(w)
+            w.finished_ok.connect(self._show_discovered)
+            w.failed.connect(lambda _err: self._show_discovered([]))
             w.start()
 
         w = SteamOpWorker(_read_addrs, read_only=True)
-        win._track_worker(w)
+        self._win._track_worker(w)
         w.finished_ok.connect(_ready)
         w.failed.connect(lambda _err: _ready(([], [])))
         w.start()
 
-    discovery_timer.timeout.connect(_refresh_discovery)
-
-    def _start() -> None:
-        if not state["open"] or win._closing_pending:
+    def _start(self) -> None:
+        if not self._state.open or self._win._closing_pending:
             return
         try:
-            lease = service.acquire("pairing")
+            lease = self._service.acquire("pairing")
         except Exception as exc:
-            lbl_host_status.setText(str(exc))
+            self.lbl_host_status.setText(str(exc))
             return
-        lease_box[0] = lease
+        self._state.lease = lease
         if not list_trusted_peers():
             lease.server.open_pairing()
-        _update_buttons()
-        _show_local_addresses()
-        _poll()
-        poll_timer.start()
+        self._update_buttons()
+        self._show_local_addresses()
+        self._poll()
+        self._poll_timer.start()
 
-    def _on_finished(_result: int) -> None:
-        state["open"] = False
-        poll_timer.stop()
-        discovery_timer.stop()
-        client_prompt.cancel_on_close()
-        lease = lease_box[0]
+    def _on_finished(self, _result: int) -> None:
+        self._state.open = False
+        self._poll_timer.stop()
+        self._discovery_timer.stop()
+        self.client_prompt.cancel_on_close()
+        lease = self._state.lease
         if lease is not None:
-            lease_box[0] = None
+            self._state.lease = None
             lease.release()
 
-    dlg.finished.connect(_on_finished)
-    _load_peers()
-    QTimer.singleShot(0, dlg, _start)
-    _refresh_discovery()
-    discovery_timer.start()
+
+def open_devices_dialog(win: MainWindow, *, parent: QWidget | None = None) -> None:
+    """Open the generic LAN paired-devices dialog (acquires only the 'pairing' capability)."""
+    dlg = DevicesDialog(win, parent=parent)
     dlg.exec()
     dlg.deleteLater()

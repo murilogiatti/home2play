@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -51,6 +51,7 @@ from ..ui_cards import (
     _dialog_guard,
     _dialog_parent,
     _format_worker_error,
+    clamp_dialog_size,
     dialog_footer,
 )
 from ..ui_workers import SteamOpWorker
@@ -72,6 +73,15 @@ class ProtonRow:
     game_dir: Path | None = None  # home2play game (set even on Steam shortcuts owned by a game)
     steam_tools: tuple[tuple[int, str], ...] = ()
     has_previous: bool = False
+
+
+@dataclass
+class _ProtonBulkState:
+    busy: bool = False
+    newest: str = ""
+    custom_map: dict[str, str] = field(default_factory=dict)
+    has_official_steam: bool = False
+    current_rows: list[ProtonRow] = field(default_factory=list)
 
 
 def collect_rows(paths: SteamPaths | None) -> tuple[list[ProtonRow], str]:
@@ -99,7 +109,8 @@ def collect_rows(paths: SteamPaths | None) -> tuple[list[ProtonRow], str]:
             game_dir=g.game_dir,
             has_previous=bool(str(g.meta.get("proton_previous") or "").strip()),
         )
-        for g in games if g.game_dir not in primary
+        for g in games
+        if g.game_dir not in primary
     ]
     for sc in shortcuts:
         game = owned.get(sc.appid_u32)
@@ -230,14 +241,13 @@ class _ApplyWorker(QThread):
 
 
 def bulk_proton_dialog(
-    win: MainWindow, *, preferred_tool: str = "", on_close: Callable[[], None] | None = None,
+    win: MainWindow,
+    *,
+    preferred_tool: str = "",
+    on_close: Callable[[], None] | None = None,
     only_if_pinned: bool = False,
 ) -> None:
-    """Open the batch Proton dialog (load off the UI thread).
-
-    only_if_pinned (after a Proton update): open only when a game is pinned to an older Proton,
-    and say nothing otherwise; games on Default already follow the newest one.
-    """
+    """Open the batch Proton dialog (load off the UI thread)."""
     if getattr(win, "_bulk_proton_loading", False):
         return
     win._bulk_proton_loading = True  # type: ignore[attr-defined]
@@ -278,9 +288,7 @@ def _source_text(row: ProtonRow) -> str:
     return tr("proton_bulk.source_deckinstall") if row.source == "deckinstall" else tr("proton_bulk.source_shortcut")
 
 
-def _row_matches_target(
-    row: ProtonRow, target_id: str, newest: str, custom_map: dict[str, str]
-) -> bool:
+def _row_matches_target(row: ProtonRow, target_id: str, newest: str, custom_map: dict[str, str]) -> bool:
     if target_id == STEAM_DEFAULT_PROTON_ID:
         if not row.steam_tools:
             return True
@@ -293,234 +301,242 @@ def _row_matches_target(
     return bool(row.current and row.current in (target_id, folder))
 
 
-def _show(
-    win: MainWindow,
-    rows: list[ProtonRow],
-    newest: str,
-    target_info: tuple[list[tuple[str, str]], dict[str, str], bool],
-    *,
-    preferred_tool: str = "",
-) -> None:
-    busy_state = {"active": False}
-    dlg = _BusyGuardedDialog(_dialog_parent(win), lambda: busy_state["active"])
-    dlg.setWindowTitle(tr("proton_bulk.title"))
-    from ..ui_cards import clamp_dialog_size
+class ProtonBulkDialog(_BusyGuardedDialog):
+    """Typed batch Proton selector dialog for standalone games and owned Steam shortcuts."""
 
-    clamp_dialog_size(dlg, 900, 580, dlg.parentWidget())
-    dlg_alive = _dialog_guard(dlg)
-    lay = QVBoxLayout(dlg)
-    hint = QLabel(tr("proton_bulk.hint"))
-    hint.setWordWrap(True)
-    lay.addWidget(hint)
+    def __init__(
+        self,
+        win: MainWindow,
+        rows: list[ProtonRow],
+        newest: str,
+        target_info: tuple[list[tuple[str, str]], dict[str, str], bool],
+        *,
+        preferred_tool: str = "",
+    ) -> None:
+        self._win = win
+        self._state = _ProtonBulkState(
+            newest=newest,
+            custom_map=dict(target_info[1]),
+            has_official_steam=target_info[2],
+        )
+        super().__init__(_dialog_parent(win), lambda: self._state.busy)
+        self.setWindowTitle(tr("proton_bulk.title"))
+        clamp_dialog_size(self, 900, 580, self.parentWidget())
+        self._alive = _dialog_guard(self)
 
-    target_row = QHBoxLayout()
-    lbl_target = QLabel(tr("proton_bulk.target_label"))
-    cmb_target = QComboBox()
-    target_row.addWidget(lbl_target)
-    target_row.addWidget(cmb_target, 1)
-    lay.addLayout(target_row)
+        self._build_ui()
+        preferred_id = (
+            next(
+                (tool_id for tool_id, _ in target_info[0] if target_info[1].get(tool_id) == preferred_tool),
+                None,
+            )
+            if preferred_tool
+            else None
+        )
+        self._populate_targets(*target_info, preserve_id=preferred_id)
+        self._fill(rows)
+        self._connect_signals()
 
-    tbl = QTableWidget(0, 4)
-    tbl.setHorizontalHeaderLabels(
-        [tr("table.name"), tr("proton_bulk.col_source"), tr("proton_bulk.col_current"), tr("proton_bulk.col_state")]
-    )
-    tbl.verticalHeader().setVisible(False)
-    tbl.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-    tbl.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-    tbl.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-    header = tbl.horizontalHeader()
-    header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
-    header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-    for col in (1, 2, 3):
-        header.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
-    lay.addWidget(tbl, 1)
+    def _build_ui(self) -> None:
+        lay = QVBoxLayout(self)
+        hint = QLabel(tr("proton_bulk.hint"))
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
 
-    lbl_status = QLabel()
-    lbl_status.setObjectName("MutedText")
-    lbl_status.setWordWrap(True)
-    lay.addWidget(lbl_status)
+        target_row = QHBoxLayout()
+        lbl_target = QLabel(tr("proton_bulk.target_label"))
+        self.cmb_target = QComboBox()
+        target_row.addWidget(lbl_target)
+        target_row.addWidget(self.cmb_target, 1)
+        lay.addLayout(target_row)
 
-    current: list[ProtonRow] = []
-    state_ctx: dict[str, object] = {
-        "newest": newest,
-        "custom_map": target_info[1],
-        "has_official_steam": target_info[2],
-    }
+        self.tbl = QTableWidget(0, 4)
+        self.tbl.setHorizontalHeaderLabels(
+            [tr("table.name"), tr("proton_bulk.col_source"), tr("proton_bulk.col_current"), tr("proton_bulk.col_state")]
+        )
+        self.tbl.verticalHeader().setVisible(False)
+        self.tbl.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.tbl.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.tbl.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        header = self.tbl.horizontalHeader()
+        header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col in (1, 2, 3):
+            header.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        lay.addWidget(self.tbl, 1)
+
+        self.lbl_status = QLabel()
+        self.lbl_status.setObjectName("MutedText")
+        self.lbl_status.setWordWrap(True)
+        lay.addWidget(self.lbl_status)
+
+        self.btn_select_all = QPushButton(tr("optiscaler_bulk.btn_select_all"))
+        self.btn_select_none = QPushButton(tr("optiscaler_bulk.btn_select_none"))
+        self.btn_update = QPushButton(tr("proton_bulk.btn_update"))
+        self.btn_update.setObjectName("primaryBtn")
+        self.btn_previous = QPushButton(tr("configure.btn_previous_proton"))
+        self.btn_previous.setToolTip(tr("proton_bulk.btn_previous_tip"))
+        self.btn_close = QPushButton(tr("proton_bulk.btn_close"))
+        lay.addLayout(dialog_footer(self.btn_update, left=(self.btn_select_all, self.btn_select_none)))
+        lay.addLayout(dialog_footer(self.btn_close, left=(self.btn_previous,)))
+
+        self._actions = (
+            self.cmb_target,
+            self.btn_update,
+            self.btn_previous,
+            self.btn_select_all,
+            self.btn_select_none,
+            self.btn_close,
+        )
+
+    def _connect_signals(self) -> None:
+        self.cmb_target.currentIndexChanged.connect(lambda _idx: self._sync_target_states())
+        self.btn_close.clicked.connect(self.accept)
+        self.btn_select_all.clicked.connect(lambda: self._set_all(Qt.CheckState.Checked))
+        self.btn_select_none.clicked.connect(lambda: self._set_all(Qt.CheckState.Unchecked))
+        self.btn_update.clicked.connect(lambda: self._update(self._checked()))
+        self.btn_previous.clicked.connect(self._previous)
 
     def _populate_targets(
+        self,
         options: list[tuple[str, str]],
         custom_map: dict[str, str],
         has_official: bool,
         *,
         preserve_id: str | None = None,
     ) -> None:
-        state_ctx["custom_map"] = custom_map
-        state_ctx["has_official_steam"] = has_official
-        cmb_target.blockSignals(True)
-        cmb_target.clear()
+        self._state.custom_map = dict(custom_map)
+        self._state.has_official_steam = has_official
+        self.cmb_target.blockSignals(True)
+        self.cmb_target.clear()
         for tid, label in options:
-            cmb_target.addItem(label, tid)
+            self.cmb_target.addItem(label, tid)
         selected_idx = 0
         if preserve_id:
-            idx = cmb_target.findData(preserve_id)
+            idx = self.cmb_target.findData(preserve_id)
             if idx >= 0:
                 selected_idx = idx
-        cmb_target.setCurrentIndex(selected_idx)
-        cmb_target.blockSignals(False)
+        self.cmb_target.setCurrentIndex(selected_idx)
+        self.cmb_target.blockSignals(False)
 
-    def _sync_target_states() -> None:
-        target_id = str(cmb_target.currentData() or STEAM_DEFAULT_PROTON_ID)
-        newest_local = str(state_ctx["newest"] or "")
-        custom_map = state_ctx["custom_map"]
-        assert isinstance(custom_map, dict)
-        tbl.blockSignals(True)
-        was_sorting = tbl.isSortingEnabled()
-        tbl.setSortingEnabled(False)
-        for i in range(tbl.rowCount()):
-            it = tbl.item(i, 0)
+    def _sync_target_states(self) -> None:
+        target_id = str(self.cmb_target.currentData() or STEAM_DEFAULT_PROTON_ID)
+        newest_local = self._state.newest
+        custom_map = self._state.custom_map
+        self.tbl.blockSignals(True)
+        was_sorting = self.tbl.isSortingEnabled()
+        self.tbl.setSortingEnabled(False)
+        for i in range(self.tbl.rowCount()):
+            it = self.tbl.item(i, 0)
             if it is None:
                 continue
             r = it.data(Qt.ItemDataRole.UserRole)
             matches = _row_matches_target(r, target_id, newest_local, custom_map)
             it.setCheckState(Qt.CheckState.Unchecked if matches else Qt.CheckState.Checked)
-            tbl.setItem(
+            self.tbl.setItem(
                 i,
                 3,
-                QTableWidgetItem(
-                    tr("proton_bulk.state_on_target") if matches else tr("proton_bulk.state_will_change")
-                ),
+                QTableWidgetItem(tr("proton_bulk.state_on_target") if matches else tr("proton_bulk.state_will_change")),
             )
-        tbl.setSortingEnabled(was_sorting)
-        tbl.blockSignals(False)
+        self.tbl.setSortingEnabled(was_sorting)
+        self.tbl.blockSignals(False)
 
-    def _fill(data: list[ProtonRow]) -> None:
-        current[:] = data
-        tbl.setSortingEnabled(False)
-        tbl.setRowCount(0)
+    def _fill(self, data: list[ProtonRow]) -> None:
+        self._state.current_rows[:] = data
+        self.tbl.setSortingEnabled(False)
+        self.tbl.setRowCount(0)
         for r in data:
-            row = tbl.rowCount()
-            tbl.insertRow(row)
+            row = self.tbl.rowCount()
+            self.tbl.insertRow(row)
             it = QTableWidgetItem(r.name)
             it.setData(Qt.ItemDataRole.UserRole, r)
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            tbl.setItem(row, 0, it)
-            tbl.setItem(row, 1, QTableWidgetItem(_source_text(r)))
+            self.tbl.setItem(row, 0, it)
+            self.tbl.setItem(row, 1, QTableWidgetItem(_source_text(r)))
             if r.game_dir is None or r.steam_tools:
                 proton = r.current or tr("proton.steam_default_label")
             else:
                 proton = r.current or tr("proton.default_label")
-            tbl.setItem(row, 2, QTableWidgetItem(proton))
-            tbl.setItem(row, 3, QTableWidgetItem(""))
-        _sync_target_states()
-        tbl.setSortingEnabled(True)
+            self.tbl.setItem(row, 2, QTableWidgetItem(proton))
+            self.tbl.setItem(row, 3, QTableWidgetItem(""))
+        self._sync_target_states()
+        self.tbl.setSortingEnabled(True)
 
-    preferred_id = next(
-        (tool_id for tool_id, _ in target_info[0] if target_info[1].get(tool_id) == preferred_tool),
-        None,
-    ) if preferred_tool else None
-    _populate_targets(*target_info, preserve_id=preferred_id)
-    _fill(rows)
-    cmb_target.currentIndexChanged.connect(lambda _idx: _sync_target_states())
-
-    btn_select_all = QPushButton(tr("optiscaler_bulk.btn_select_all"))
-    btn_select_none = QPushButton(tr("optiscaler_bulk.btn_select_none"))
-    btn_update = QPushButton(tr("proton_bulk.btn_update"))
-    btn_update.setObjectName("primaryBtn")
-    btn_previous = QPushButton(tr("configure.btn_previous_proton"))
-    btn_previous.setToolTip(tr("proton_bulk.btn_previous_tip"))
-    btn_close = QPushButton(tr("proton_bulk.btn_close"))
-    lay.addLayout(dialog_footer(btn_update, left=(btn_select_all, btn_select_none)))
-    lay.addLayout(dialog_footer(btn_close, left=(btn_previous,)))
-    actions = (
-        cmb_target,
-        btn_update,
-        btn_previous,
-        btn_select_all,
-        btn_select_none,
-        btn_close,
-    )
-    btn_close.clicked.connect(dlg.accept)
-
-    # Expose key widgets for tests and accessibility inspection.
-    dlg.cmb_target = cmb_target  # type: ignore[attr-defined]
-    dlg.tbl = tbl  # type: ignore[attr-defined]
-    dlg.btn_update = btn_update  # type: ignore[attr-defined]
-    dlg.lbl_status = lbl_status  # type: ignore[attr-defined]
-
-    def _checked() -> list[ProtonRow]:
+    def _checked(self) -> list[ProtonRow]:
         return [
-            it.data(Qt.ItemDataRole.UserRole) for i in range(tbl.rowCount())
-            if (it := tbl.item(i, 0)) is not None and it.checkState() == Qt.CheckState.Checked
+            it.data(Qt.ItemDataRole.UserRole)
+            for i in range(self.tbl.rowCount())
+            if (it := self.tbl.item(i, 0)) is not None and it.checkState() == Qt.CheckState.Checked
         ]
 
-    def _set_all(state: Qt.CheckState) -> None:
-        for i in range(tbl.rowCount()):
-            it = tbl.item(i, 0)
+    def _set_all(self, state: Qt.CheckState) -> None:
+        for i in range(self.tbl.rowCount()):
+            it = self.tbl.item(i, 0)
             if it is not None:
                 it.setCheckState(state)
 
-    def _busy(on: bool) -> None:
-        busy_state["active"] = on
-        if not dlg_alive():
+    def _set_busy(self, on: bool) -> None:
+        self._state.busy = on
+        if not self._alive():
             return
-        for b in actions:
+        for b in self._actions:
             b.setEnabled(not on)
 
-    def _set_status(text: str) -> None:
-        win.status_label.setText(text)
-        if dlg_alive():
-            lbl_status.setText(text)
+    def _set_status(self, text: str) -> None:
+        self._win.status_label.setText(text)
+        if self._alive():
+            self.lbl_status.setText(text)
 
-    def _finish_reload(extra: list[str]) -> None:
-        _busy(False)
-        _set_status(tr("status.ready"))
+    def _finish_reload(self, extra: list[str]) -> None:
+        self._set_busy(False)
+        self._set_status(tr("status.ready"))
         if extra:
-            parent = dlg if dlg_alive() else _dialog_parent(win)
-            if dlg_alive() or not win._closing_pending:
+            parent = self if self._alive() else _dialog_parent(self._win)
+            if self._alive() or not self._win._closing_pending:
                 PlainMessageBox.information(parent, __app_name__, "\n".join(extra))
 
-    def _reload(extra: list[str]) -> None:
-        win._refresh_shortcuts()
-        if not dlg_alive() or win._closing_pending:
-            _finish_reload(extra)
+    def _reload(self, extra: list[str]) -> None:
+        self._win._refresh_shortcuts()
+        if not self._alive() or self._win._closing_pending:
+            self._finish_reload(extra)
             return
-        _busy(True)
-        _set_status(tr("proton_bulk.loading"))
-        prev_target = str(cmb_target.currentData() or "")
-        loader = _LoadWorker(win.paths)
-        win._track_worker(loader)
+        self._set_busy(True)
+        self._set_status(tr("proton_bulk.loading"))
+        prev_target = str(self.cmb_target.currentData() or "")
+        loader = _LoadWorker(self._win.paths)
+        self._win._track_worker(loader)
 
         def _ready(res: object) -> None:
-            if dlg_alive() and isinstance(res, tuple) and len(res) == 3:
+            if self._alive() and isinstance(res, tuple) and len(res) == 3:
                 fresh_rows, fresh_newest, fresh_targets = res
-                state_ctx["newest"] = fresh_newest
-                _populate_targets(
+                self._state.newest = fresh_newest
+                self._populate_targets(
                     fresh_targets[0], fresh_targets[1], fresh_targets[2], preserve_id=prev_target
                 )
-                _fill(fresh_rows)
-            _finish_reload(extra)
+                self._fill(fresh_rows)
+            self._finish_reload(extra)
 
         def _fail(err: str) -> None:
-            _finish_reload([*extra, tr("proton.error", err=err)])
+            self._finish_reload([*extra, tr("proton.error", err=err)])
 
         loader.ready.connect(_ready)
         loader.failed.connect(_fail)
         loader.start()
 
     def _steam_write(
+        self,
         appids: list[int],
         tool: str,
         lines: list[str],
         *,
         skip_confirm: bool = False,
     ) -> None:
-        """Steam shortcuts: one write with Steam closed, or the queue in Gaming Mode."""
-        paths = win.paths
+        paths = self._win.paths
         if not appids or paths is None:
-            _reload(lines)
+            self._reload(lines)
             return
         display_tool = tool or tr("proton.steam_default_label")
-        if win.should_queue_vdf_edits():
+        if self._win.should_queue_vdf_edits():
             edit = QueuedVdfEdit(
                 f"bulk_migrate_compat:{tool}:{','.join(map(str, appids))}",
                 "bulk_migrate_compat",
@@ -528,38 +544,41 @@ def _show(
                 tr("proton_bulk.queue_label", tool=display_tool),
                 {"appids": appids, "target_tool": tool},
             )
-            if win.enqueue_vdf_edit(edit):
-                _reload([*lines, tr("proton_bulk.queued", count=len(appids))])
+            if self._win.enqueue_vdf_edit(edit):
+                self._reload([*lines, tr("proton_bulk.queued", count=len(appids))])
             else:
-                _reload(lines)
+                self._reload(lines)
             return
+
+        auto_snap = self._win._is_auto_snapshot_enabled()
 
         def _write() -> int:
             for appid in appids:
-                win._auto_snapshot_if_enabled(
-                    paths.compatdata_dir / str(appid) / "pfx", str(appid), "proton-bulk-migrate", "proton",
+                self._win._auto_snapshot_if_enabled(
+                    paths.compatdata_dir / str(appid) / "pfx",
+                    str(appid),
+                    "proton-bulk-migrate",
+                    "proton",
                     enabled=auto_snap,
                 )
             return bulk_migrate_compat_tool(paths.config_vdf, appids, tool)
 
-        auto_snap = win._is_auto_snapshot_enabled()
-
         def _go() -> None:
-            if not dlg_alive() or win._closing_pending:
-                _busy(False)
+            if not self._alive() or self._win._closing_pending:
+                self._set_busy(False)
                 return
-            win._begin_busy()
+            self._win._begin_busy()
             worker = SteamOpWorker(_write, need_steam_closed=True)
-            win._track_worker(worker)
-            worker.status.connect(_set_status)
+            self._win._track_worker(worker)
+            worker.status.connect(self._set_status)
 
             def _ok(count: object) -> None:
-                win._end_busy()
-                _reload([*lines, tr("proton_bulk.migrated", count=count, tool=display_tool)])
+                self._win._end_busy()
+                self._reload([*lines, tr("proton_bulk.migrated", count=count, tool=display_tool)])
 
             def _err(err: str) -> None:
-                win._end_busy()
-                _reload([*lines, tr("proton.error", err=err)])
+                self._win._end_busy()
+                self._reload([*lines, tr("proton.error", err=err)])
 
             worker.finished_ok.connect(_ok)
             worker.failed.connect(_err)
@@ -568,20 +587,19 @@ def _show(
         if skip_confirm:
             _go()
         else:
-            win._confirm_close_steam_async(
+            self._win._confirm_close_steam_async(
                 _go,
-                on_cancelled=lambda: _reload([*lines, tr("proton_bulk.steam_skipped")]),
-                parent=dlg,
-                alive_fn=dlg_alive,
+                on_cancelled=lambda: self._reload([*lines, tr("proton_bulk.steam_skipped")]),
+                parent=self,
+                alive_fn=self._alive,
             )
 
-    def _update(selection: list[ProtonRow]) -> None:
+    def _update(self, selection: list[ProtonRow]) -> None:
         if not selection:
-            PlainMessageBox.information(dlg, __app_name__, tr("proton_bulk.none_selected"))
+            PlainMessageBox.information(self, __app_name__, tr("proton_bulk.none_selected"))
             return
-        target_id = str(cmb_target.currentData() or STEAM_DEFAULT_PROTON_ID)
-        custom_map = state_ctx["custom_map"]
-        assert isinstance(custom_map, dict)
+        target_id = str(self.cmb_target.currentData() or STEAM_DEFAULT_PROTON_ID)
+        custom_map = self._state.custom_map
         dirs = [
             r.game_dir
             for r in selection
@@ -589,15 +607,15 @@ def _show(
         ]
         appids = list(dict.fromkeys(appid for r in selection for appid, _ in r.steam_tools))
         if not dirs and not appids:
-            PlainMessageBox.information(dlg, __app_name__, tr("proton_bulk.none_selected"))
+            PlainMessageBox.information(self, __app_name__, tr("proton_bulk.none_selected"))
             return
         download_proton = target_id == DOWNLOAD_NEWEST_PROTON_ID
         has_official = bool(
-            state_ctx["has_official_steam"] or win.paths is not None or win._steam_root_found
+            self._state.has_official_steam or self._win.paths is not None or self._win._steam_root_found
         )
         if download_proton and has_official:
             ans = PlainMessageBox.question(
-                dlg,
+                self,
                 __app_name__,
                 tr("proton_bulk.confirm_download_steamos"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -613,52 +631,52 @@ def _show(
         )
 
         def _launch_apply(confirmed_steam: bool) -> None:
-            if not dlg_alive() or win._closing_pending:
+            if not self._alive() or self._win._closing_pending:
                 return
-            _busy(True)
+            self._set_busy(True)
             worker = _ApplyWorker(dirs, target_id, standalone_tool, download_proton)
-            win._track_worker(worker)
-            worker.status.connect(_set_status)
+            self._win._track_worker(worker)
+            worker.status.connect(self._set_status)
 
             def _done(resolved: str, changed: int, errors: list[str]) -> None:
-                _set_status(tr("status.ready"))
-                if not dlg_alive():
-                    _busy(False)
+                self._set_status(tr("status.ready"))
+                if not self._alive():
+                    self._set_busy(False)
                     return
                 label_name = resolved if resolved != STEAM_DEFAULT_PROTON_ID else tr("proton.steam_default_label")
                 steam_tool = "" if target_id == STEAM_DEFAULT_PROTON_ID else resolved
                 lines = [tr("proton_bulk.games_updated", count=changed, name=label_name)] if dirs else []
-                _steam_write(appids, steam_tool, lines + errors, skip_confirm=confirmed_steam)
+                self._steam_write(appids, steam_tool, lines + errors, skip_confirm=confirmed_steam)
 
             def _fail(err: str) -> None:
-                _set_status(tr("status.ready"))
-                _reload([tr("proton.error", err=err)])
+                self._set_status(tr("status.ready"))
+                self._reload([tr("proton.error", err=err)])
 
             worker.done.connect(_done)
             worker.failed.connect(_fail)
             worker.start()
 
-        if appids and win.paths is not None and not win.should_queue_vdf_edits():
-            win._confirm_close_steam_async(
+        if appids and self._win.paths is not None and not self._win.should_queue_vdf_edits():
+            self._win._confirm_close_steam_async(
                 lambda: _launch_apply(True),
-                parent=dlg,
-                alive_fn=dlg_alive,
+                parent=self,
+                alive_fn=self._alive,
             )
         else:
             _launch_apply(False)
 
-    def _previous() -> None:
-        selection = {row.game_dir: row for row in _checked() if row.game_dir is not None and row.has_previous}
+    def _previous(self) -> None:
+        selection = {row.game_dir: row for row in self._checked() if row.game_dir is not None and row.has_previous}
         if not selection:
-            PlainMessageBox.information(dlg, __app_name__, tr("proton_bulk.no_previous"))
+            PlainMessageBox.information(self, __app_name__, tr("proton_bulk.no_previous"))
             return
-        paths = win.paths
+        paths = self._win.paths
         needs_steam_write = paths is not None and any(row.steam_tools for row in selection.values())
-        queued = win.should_queue_vdf_edits()
-        _busy(True)
+        queued = self._win.should_queue_vdf_edits()
+        self._set_busy(True)
 
         def _go() -> None:
-            win._begin_busy()
+            self._win._begin_busy()
 
             def _job() -> tuple[int, list[str], dict[str, list[int]]]:
                 errors: list[str] = []
@@ -685,35 +703,49 @@ def _show(
                 return changed, errors, pending
 
             worker = SteamOpWorker(_job, need_steam_closed=needs_steam_write and not queued)
-            win._track_worker(worker)
+            self._win._track_worker(worker)
 
             def _done(result: object) -> None:
-                win._end_busy()
+                self._win._end_busy()
                 assert isinstance(result, tuple)
                 changed, errors, pending = result
                 for tool, ids in pending.items():
-                    win.enqueue_vdf_edit(QueuedVdfEdit(
-                        f"bulk_migrate_compat:{tool}:{','.join(map(str, ids))}", "bulk_migrate_compat", 0,
-                        tr("proton_bulk.queue_label", tool=tool), {"appids": ids, "target_tool": tool},
-                    ), trigger_watch=queued)
-                _reload([tr("proton_games.changed", count=changed), *errors])
+                    self._win.enqueue_vdf_edit(
+                        QueuedVdfEdit(
+                            f"bulk_migrate_compat:{tool}:{','.join(map(str, ids))}",
+                            "bulk_migrate_compat",
+                            0,
+                            tr("proton_bulk.queue_label", tool=tool),
+                            {"appids": ids, "target_tool": tool},
+                        ),
+                        trigger_watch=queued,
+                    )
+                self._reload([tr("proton_games.changed", count=changed), *errors])
 
             def _failed(err: str) -> None:
-                win._end_busy()
-                _reload([tr("proton.error", err=err)])
+                self._win._end_busy()
+                self._reload([tr("proton.error", err=err)])
 
             worker.finished_ok.connect(_done)
             worker.failed.connect(_failed)
             worker.start()
 
         if needs_steam_write and not queued:
-            win._confirm_close_steam_async(_go, on_cancelled=lambda: _busy(False), parent=dlg, alive_fn=dlg_alive)
+            self._win._confirm_close_steam_async(
+                _go, on_cancelled=lambda: self._set_busy(False), parent=self, alive_fn=self._alive
+            )
         else:
             _go()
 
-    btn_select_all.clicked.connect(lambda: _set_all(Qt.CheckState.Checked))
-    btn_select_none.clicked.connect(lambda: _set_all(Qt.CheckState.Unchecked))
-    btn_update.clicked.connect(lambda: _update(_checked()))
-    btn_previous.clicked.connect(_previous)
+
+def _show(
+    win: MainWindow,
+    rows: list[ProtonRow],
+    newest: str,
+    target_info: tuple[list[tuple[str, str]], dict[str, str], bool],
+    *,
+    preferred_tool: str = "",
+) -> None:
+    dlg = ProtonBulkDialog(win, rows, newest, target_info, preferred_tool=preferred_tool)
     dlg.exec()
     dlg.deleteLater()
