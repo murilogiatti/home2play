@@ -13,7 +13,7 @@ from requests import Response
 from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import HTTPError, SSLError
 
-from home2play import extractor, installer_runner, library
+from home2play import extractor, installer_runner, library, runtime_catalog
 from home2play.i18n import tr
 
 INNO = b"MZ" + b"\x00" * 64 + b"Inno Setup Setup Data (6.2.0)" + b"\x00" * 64
@@ -253,7 +253,7 @@ def test_installer_corrupt_proton_without_binary_blocks_wine_fallback(
     corrupt = tmp_path / "compatibilitytools.d" / "UMU-Proton-11.0-2e"
     corrupt.mkdir(parents=True)
     monkeypatch.setattr(installer_runner, "find_steam_root", lambda: None)
-    monkeypatch.setattr(manager, "_all_compat_tool_dirs", lambda: [corrupt.parent])
+    monkeypatch.setattr(runtime_catalog, "_all_compat_tool_dirs", lambda: [corrupt.parent])
     monkeypatch.setattr(manager, "ensure_umu_run", lambda: tmp_path / "umu-run")
     monkeypatch.setattr(
         manager, "_fetch_latest_umu_proton_release", mock.Mock(side_effect=RequestsConnectionError("offline")),
@@ -278,7 +278,7 @@ def test_installer_reports_removed_corrupt_steamrt4(
     monkeypatch.setattr(installer_runner, "find_steam_root", lambda: None)
     monkeypatch.setattr(manager, "ensure_umu_run", lambda: tmp_path / "umu-run")
     monkeypatch.setattr(manager, "ensure_umu_proton", lambda: tmp_path / "proton")
-    monkeypatch.setattr(manager, "get_steamrt4_dir", lambda: runtime)
+    monkeypatch.setattr(runtime_catalog, "get_steamrt4_dir", lambda: runtime)
 
     with pytest.raises(RuntimeError) as err:
         extractor._installer_command(setup, [], tmp_path / "pfx", None, None)
@@ -296,7 +296,7 @@ def test_installer_reports_http_download_error_without_umu(
     response = Response()
     response.status_code = status
     monkeypatch.setattr(installer_runner, "find_steam_root", lambda: None)
-    monkeypatch.setattr(manager, "_all_compat_tool_dirs", lambda: [tmp_path / "empty"])
+    monkeypatch.setattr(runtime_catalog, "_all_compat_tool_dirs", lambda: [tmp_path / "empty"])
     monkeypatch.setattr(manager, "ensure_umu_run", mock.Mock(side_effect=HTTPError(response=response)))
     wine = mock.Mock(return_value="/usr/bin/wine")
     monkeypatch.setattr(extractor.shutil, "which", wine)

@@ -505,6 +505,25 @@ def test_standalone_reconcile_install_rolls_back_moved_folder_and_artifacts(
         "home2play.runtime_manager, home2play.save_sync, home2play.standalone, home2play.lan_sync, home2play.lan_game_transfer",
         "home2play.standalone, home2play.runtime_manager, home2play.save_sync, home2play.library, home2play.sdcard_compat",
         "home2play.save_sync, home2play.standalone, home2play.runtime_manager, home2play.ui_flow_saves",
+        (
+            "home2play.lan_transport, home2play.lan_identity, home2play.lan_discovery, "
+            "home2play.lan_transfer.protocol, home2play.lan_transfer.staging, "
+            "home2play.lan_transfer.client_push, home2play.lan_transfer.client_pull, "
+            "home2play.lan_transfer.server, home2play.save_sync_decision, "
+            "home2play.save_discovery, home2play.save_snapshot, home2play.save_restore, "
+            "home2play.umu_index, home2play.archive_extract, home2play.installer_runner, "
+            "home2play.cleanup_scan, home2play.cleanup_exec, home2play.adopt_plan, "
+            "home2play.adopt_exec, home2play.runtime_catalog, home2play.runtime_install, "
+            "home2play.standalone_model, home2play.standalone_launch, home2play.standalone_install"
+        ),
+        (
+            "home2play.standalone_install, home2play.runtime_install, home2play.save_restore, "
+            "home2play.adopt_exec, home2play.cleanup_exec, home2play.installer_runner, "
+            "home2play.ui_dialogs.sync_all_service, home2play.ui_dialogs.game_transfer_service, "
+            "home2play.ui_dialogs.configure_game_dialog, home2play.ui_dialogs.lan_sync_dialog, "
+            "home2play.ui_dialogs.save_sync_dialog, home2play.ui_dialogs.proton_bulk_dialog, "
+            "home2play.ui_dialogs.devices_dialog"
+        ),
     ],
 )
 def test_clean_subprocess_imports_no_circular_errors(import_order: str) -> None:

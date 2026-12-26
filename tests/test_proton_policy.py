@@ -8,7 +8,7 @@ from unittest import mock
 
 import pytest
 
-from home2play import proton_policy, runtime_catalog, runtime_install, runtime_manager, standalone
+from home2play import proton_policy, runtime_catalog, runtime_install, runtime_manager, standalone, standalone_launch
 from home2play import runtime_manager as rm
 from home2play.manifest import MANIFEST_V2
 
@@ -28,7 +28,7 @@ def _install(tmp_path: Path, name: str, proton: str = "") -> standalone.Standalo
     src.mkdir(parents=True)
     exe = src / "Game.exe"
     exe.write_bytes(PE)
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         return standalone.install_standalone_game(name, exe, src, proton_name=proton)
 
 
@@ -221,7 +221,7 @@ def _install_game_p4(tmp_path: Path, name: str, proton_name: str = "") -> standa
     src.mkdir(parents=True, exist_ok=True)
     exe = src / "Game.exe"
     exe.write_bytes(PE)
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         return standalone.install_standalone_game(name, exe, src, proton_name=proton_name)
 
 

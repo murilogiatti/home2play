@@ -21,6 +21,7 @@ from home2play import (
     library,
     manifest,
     standalone,
+    standalone_launch,
     steam_compat,
     steam_prefixes,
     steam_vdf,
@@ -41,7 +42,7 @@ def _game(tmp_path: Path, name: str, meta: dict | None = None) -> standalone.Sta
     src = tmp_path / name
     src.mkdir()
     (src / "Game.exe").write_bytes(PE)
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         game = standalone.install_standalone_game(name, src / "Game.exe", src)
     if meta:
         game.meta.update(meta)
@@ -160,7 +161,7 @@ def test_queued_install_shortcut_shares_prefix_and_preserves_same_name(tmp_path:
     )
     VdfEditQueue(queue_path).enqueue(edit)
     queue = VdfEditQueue(queue_path)
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         assert queue.apply_all(paths).applied == 1
     assert {e.appid_u32 for e in load_shortcuts(paths.shortcuts_vdf)} == {3000000001, appid}
     compat = paths.compatdata_dir / str(appid)
@@ -177,8 +178,8 @@ def test_steam_add_failure_rolls_back_shortcut_and_config(tmp_path: Path) -> Non
     paths = _paths(tmp_path, {})
     original = paths.shortcuts_vdf.read_bytes()
     with (
-        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
-        mock.patch.object(standalone, "link_compatdata_to_prefix", side_effect=OSError("cannot link")),
+        mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone_launch, "link_compatdata_to_prefix", side_effect=OSError("cannot link")),
         pytest.raises(OSError, match="cannot link"),
     ):
         standalone.add_installed_game_to_steam(paths, game.game_dir, game.uid)

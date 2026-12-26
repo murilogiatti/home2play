@@ -9,7 +9,7 @@ import pytest
 import vdf
 
 from home2play import optiscaler as opti
-from home2play import standalone, steam_compat, steam_vdf
+from home2play import standalone, standalone_launch, steam_compat, steam_vdf
 from home2play.steam_paths import SteamPaths
 from home2play.ui_dialogs import optiscaler_bulk_dialog
 from home2play.ui_dialogs import optiscaler_bulk_dialog as bulk
@@ -246,7 +246,7 @@ def test_optiscaler_bulk_attaches_owned_shortcut_to_managed_game(tmp_path: Path)
     sa_dir.mkdir(parents=True)
     exe = sa_dir / "game.exe"
     exe.write_bytes(PE)
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         sa = standalone.install_standalone_game("OptiGame", exe, sa_dir)
     appid = steam_vdf.add_or_update_shortcut(
         paths, "OptiGame", sa.exe_path, sa.game_dir, launch_options="gamemoderun %command%"

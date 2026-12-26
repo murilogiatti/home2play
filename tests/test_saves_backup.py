@@ -17,7 +17,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from home2play import ludusavi, save_discovery, save_snapshot, save_sync, standalone
+from home2play import ludusavi, save_discovery, save_snapshot, save_sync, standalone, standalone_launch
 from home2play import ludusavi as lds
 from home2play.save_sync import restore_prefix_state_snapshot, snapshot_prefix_state
 from home2play.ui_dialogs import save_sync_dialog as ssd
@@ -897,7 +897,7 @@ def test_session_end_queues_only_managed_games_and_respects_settings(tmp_path: P
     app = QApplication.instance() or QApplication([])
     root = tmp_path / "snapshots"
     monkeypatch.setattr(save_sync, "snapshots_dir", lambda: root)
-    monkeypatch.setattr(standalone, "game_logs_root", lambda: tmp_path / "logs")
+    monkeypatch.setattr(standalone_launch, "game_logs_root", lambda: tmp_path / "logs")
     monkeypatch.setattr(ui.MainWindow, "_redetect_steam", lambda self: None)
     win = ui.MainWindow(app, smoke=True)
     try:

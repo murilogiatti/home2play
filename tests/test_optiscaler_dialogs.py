@@ -15,6 +15,7 @@ from unittest import mock
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QWidget
 
+from home2play import runtime_catalog, runtime_install
 from home2play import runtime_manager as rm
 from home2play.i18n import tr
 from home2play.optiscaler import OptiScalerState
@@ -46,10 +47,10 @@ def test_concurrent_cold_cache_downloads_once_then_reuses_payload(tmp_path: Path
         return rm.ensure_optiscaler(progress_cb=lambda message, _pct: messages.append(message))
 
     with (
-        mock.patch.object(rm, "get_optiscaler_dir", return_value=cache),
-        mock.patch.object(rm, "get_versions_file", return_value=tmp_path / "versions.json"),
-        mock.patch.object(rm, "_fetch_json", return_value={"tag_name": "v1", "assets": [asset]}) as fetch,
-        mock.patch.object(rm, "_download_file", side_effect=download) as transfer,
+        mock.patch.object(runtime_catalog, "get_optiscaler_dir", return_value=cache),
+        mock.patch.object(runtime_catalog, "get_versions_file", return_value=tmp_path / "versions.json"),
+        mock.patch.object(runtime_catalog, "_fetch_json", return_value={"tag_name": "v1", "assets": [asset]}) as fetch,
+        mock.patch.object(runtime_install, "_download_file", side_effect=download) as transfer,
         ThreadPoolExecutor(max_workers=2) as pool,
     ):
         results = list(pool.map(lambda _: install(), range(2)))

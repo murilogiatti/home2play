@@ -9,7 +9,7 @@ from unittest import mock
 
 import pytest
 
-from home2play import extractor, fsutil, optiscaler, standalone
+from home2play import extractor, fsutil, optiscaler, standalone, standalone_install, standalone_launch, standalone_model
 from home2play import steam_vdf as sv
 
 
@@ -91,11 +91,11 @@ def _install(games: Path, game_dir: Path) -> standalone.StandaloneGame:
     exe.write_bytes(b"MZ")
     with (
         mock.patch.dict(os.environ, {"HOME2PLAY_GAMES_DIR": str(games)}),
-        mock.patch.object(standalone, "APPLICATIONS_DIR", games / "apps"),
-        mock.patch.object(standalone, "get_desktop_dir", return_value=games / "desktop"),
-        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
-        mock.patch.object(standalone, "detect_steam_appid", return_value=None),
-        mock.patch.object(standalone, "check_disk_space", return_value=None),
+        mock.patch.object(standalone_model, "APPLICATIONS_DIR", games / "apps"),
+        mock.patch.object(standalone_model, "get_desktop_dir", return_value=games / "desktop"),
+        mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone_install, "detect_steam_appid", return_value=None),
+        mock.patch.object(standalone_install, "check_disk_space", return_value=None),
     ):
         return standalone.install_standalone_game("Foo", exe, game_dir, create_menu_shortcut=False)
 

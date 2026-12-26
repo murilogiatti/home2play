@@ -12,7 +12,16 @@ from unittest import mock
 import pytest
 import vdf
 
-from home2play import cleanup, cleanup_scan, launcher_scan, library, runtime_catalog, runtime_manager, standalone
+from home2play import (
+    cleanup,
+    cleanup_scan,
+    launcher_scan,
+    library,
+    runtime_catalog,
+    runtime_manager,
+    standalone,
+    standalone_launch,
+)
 from home2play.cleanup import (
     GROUP_DEFAULT_CHECKED,
     GROUP_ORDER,
@@ -182,7 +191,7 @@ def test_imported_backup_requires_every_save_and_rechecks_before_removal(tmp_pat
     source.mkdir()
     exe = source / "game.exe"
     exe.write_bytes(b"MZ")
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         game = standalone.install_standalone_game("Game", exe, source)
     live = game.prefix_dir / "drive_c" / "users" / "steamuser" / "Documents" / "save"
     live.parent.mkdir(parents=True)
@@ -448,7 +457,7 @@ def test_cleanup_protects_v2_library_proton_and_steamrt3(
     (umu_dir / "steamrt3").mkdir(parents=True)
     (umu_dir / "steamrt3" / "big.bin").write_bytes(b"x" * 16)
 
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         standalone.install_standalone_game(
             "Alpha",
             exe,
@@ -916,7 +925,7 @@ def test_rotated_logs_and_shader_cache_cleanup_protects_active_games(tmp_path: P
     uid = "ba3221b3-983f-4a8e-9ea7-b15960a71627"
     game_dir = lib.games_dir / "Alpha"
     exe = _write_pe_pa(game_dir / "alpha.exe")
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         game = standalone.install_standalone_game(
             "Alpha", exe, game_dir=game_dir, library=lib, uid=uid,
             create_desktop_shortcut=False, create_menu_shortcut=False,

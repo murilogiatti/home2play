@@ -17,7 +17,18 @@ import pytest
 import vdf
 from conftest import pe_exe_bytes
 
-from home2play import adopt, adopt_exec, adopt_plan, launcher_scan, library, operations, standalone, steam_vdf
+from home2play import (
+    adopt,
+    adopt_exec,
+    adopt_plan,
+    launcher_scan,
+    library,
+    operations,
+    standalone,
+    standalone_launch,
+    standalone_model,
+    steam_vdf,
+)
 from home2play.manifest import MANIFEST_V2, find_manifest
 from home2play.steam_paths import SteamPaths
 
@@ -584,7 +595,7 @@ def test_adoption_restores_files_when_registration_fails_after_writing_manifest(
         assert game.launch_script.is_file()
         raise OSError("disk full")
 
-    monkeypatch.setattr(standalone, "_register_standalone_game", fail_registration)
+    monkeypatch.setattr(standalone_model, "_register_standalone_game", fail_registration)
     with pytest.raises(adopt.AdoptionError) as exc:
         adopt.adopt(plan)
     assert exc.value.rolled_back and exe.exists()
@@ -735,7 +746,7 @@ def test_hydra_and_steam_merge_selects_newer_saves_and_imports_secondary(
     with (
         mock.patch.object(adopt_exec, "is_steam_running", return_value=False),
         mock.patch.object(adopt_exec, "is_gamescope_session", return_value=False),
-        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
     ):
         res = adopt.adopt(plan, snapshot_fn=lambda *a: None, paths=paths)
 
@@ -796,7 +807,7 @@ def test_shared_steam_shortcut_other_users_sets_prefix_shared_and_skips_relink(
         adopt.AdoptOptions(move_game=True, move_prefix=True, remove_from_steam=False),
     )
     assert plan.prefix_action == "copy_saves"
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         res = adopt.adopt(plan, snapshot_fn=lambda *a: None, paths=paths)
     # Shared Steam compatdata remains a real directory untouched, not unlinked/replaced with a symlink.
     assert steam_compat.is_dir() and not steam_compat.is_symlink()
@@ -823,7 +834,7 @@ def test_adopt_remove_from_steam_defers_when_steam_running(
     )
     with (
         mock.patch.object(adopt_exec, "is_steam_running", return_value=True),
-        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
     ):
         res = adopt.adopt(plan, snapshot_fn=lambda *a: None, paths=paths)
 
@@ -909,7 +920,7 @@ def test_adopt_move_prefix_false_and_symlink_compatdata_do_not_clobber_or_crash(
     with (
         mock.patch.object(adopt_exec, "is_steam_running", return_value=False),
         mock.patch.object(adopt_exec, "is_gamescope_session", return_value=False),
-        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
     ):
         res_a = adopt.adopt(plan_a, snapshot_fn=lambda *a: None, paths=paths)
         res_b = adopt.adopt(plan_b, snapshot_fn=lambda *a: None, paths=paths)

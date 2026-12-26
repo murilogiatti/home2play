@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from home2play import runtime_catalog, runtime_install
 from home2play import runtime_manager as rm
 
 
@@ -49,8 +50,8 @@ def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         {"name": tarball.name, "browser_download_url": "https://github.com/x/bin", "size": tarball.stat().st_size,
          "digest": "sha256:" + hashlib.sha256(tarball.read_bytes()).hexdigest()},  # GitHub's asset digest
     ]
-    monkeypatch.setattr(rm, "_fetch_json", lambda url, timeout=20: {"tag_name": "v0.8.4", "assets": assets})
-    monkeypatch.setattr(rm, "_download_file", lambda url, dest, label, cb=None: dest.write_bytes(tarball.read_bytes()))
+    monkeypatch.setattr(runtime_catalog, "_fetch_json", lambda url, timeout=20: {"tag_name": "v0.8.4", "assets": assets})
+    monkeypatch.setattr(runtime_install, "_download_file", lambda url, dest, label, cb=None: dest.write_bytes(tarball.read_bytes()))
     return tarball
 
 
@@ -70,7 +71,7 @@ def test_installs_official_build_as_user_layers(release: Path) -> None:
 def test_already_installed_only_rewrites_layers(release: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     rm.ensure_mangohud()
     (Path.home() / ".local/share/vulkan/implicit_layer.d/MangoHud.x86.json").unlink()
-    monkeypatch.setattr(rm, "_fetch_json", lambda *a, **k: pytest.fail("no network when already installed"))
+    monkeypatch.setattr(runtime_catalog, "_fetch_json", lambda *a, **k: pytest.fail("no network when already installed"))
     rm.ensure_mangohud()
     assert rm.official_mangohud_installed()
 
@@ -94,14 +95,14 @@ def test_failed_layer_update_restores_runtime_and_both_manifests(
     x86 = layers / "MangoHud.x86.json"
     x64.write_bytes(x64.read_bytes() + b"\n")
     expected = {p: p.read_bytes() for p in (x64, x86)}
-    write = rm.atomic_write_text
+    write = runtime_install.atomic_write_text
 
     def fail_second_layer(path: Path, data: str, **kwargs: object) -> None:
         if path == x86:
             raise OSError("cannot update layer")
         write(path, data, **kwargs)
 
-    monkeypatch.setattr(rm, "atomic_write_text", fail_second_layer)
+    monkeypatch.setattr(runtime_install, "atomic_write_text", fail_second_layer)
     with pytest.raises(OSError, match="cannot update layer"):
         rm.ensure_mangohud(force_update=True)
     assert lib.read_bytes() == b"previous-version"
@@ -110,7 +111,7 @@ def test_failed_layer_update_restores_runtime_and_both_manifests(
 
 def test_fresh_mangohud_version_cache_avoids_release_lookup(release: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     first = rm.mangohud_versions()
-    monkeypatch.setattr(rm, "_fetch_json", lambda *a, **k: pytest.fail("cache should supply the release tag"))
+    monkeypatch.setattr(runtime_catalog, "_fetch_json", lambda *a, **k: pytest.fail("cache should supply the release tag"))
     assert rm.mangohud_versions() == first
 
 
@@ -151,7 +152,7 @@ def test_release_without_any_checksum_is_refused_and_nothing_installed(
     release: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assets = [{"name": release.name, "browser_download_url": "https://github.com/x/bin", "size": release.stat().st_size}]
-    monkeypatch.setattr(rm, "_fetch_json", lambda url, timeout=20: {"tag_name": "v0.8.4", "assets": assets})
+    monkeypatch.setattr(runtime_catalog, "_fetch_json", lambda url, timeout=20: {"tag_name": "v0.8.4", "assets": assets})
     with pytest.raises(RuntimeError, match="No checksum published"):
         rm.ensure_mangohud()
     assert not rm.official_mangohud_installed()

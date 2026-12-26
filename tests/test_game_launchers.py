@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from unittest import mock
 
-from home2play import standalone
+from home2play import standalone, standalone_launch, standalone_model
 from home2play import uninstall as un
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
@@ -16,7 +16,7 @@ def _install(tmp_path: Path) -> standalone.StandaloneGame:
     src = tmp_path / "src" / "Alpha"
     src.mkdir(parents=True)
     (src / "Game.exe").write_bytes(PE)
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         return standalone.install_standalone_game("Alpha", src / "Game.exe", src, create_menu_shortcut=False)
 
 
@@ -31,8 +31,8 @@ def _reload(game: standalone.StandaloneGame) -> standalone.StandaloneGame:
 def test_launchers_follow_disk_and_manifest(tmp_path: Path) -> None:
     desktop = tmp_path / "Desktop"
     with (
-        mock.patch.object(standalone, "get_desktop_dir", return_value=desktop),
-        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone_model, "get_desktop_dir", return_value=desktop),
+        mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
     ):
         game = _install(tmp_path)
         assert standalone.find_game_launchers(game) == {"menu": [], "desktop": []}
@@ -72,8 +72,8 @@ def test_configure_checkboxes_reflect_and_toggle(tmp_path: Path) -> None:
     app = QApplication.instance() or QApplication([])
     desktop = tmp_path / "Desktop"
     with (
-        mock.patch.object(standalone, "get_desktop_dir", return_value=desktop),
-        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone_model, "get_desktop_dir", return_value=desktop),
+        mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
     ):
         game = _install(tmp_path)
         standalone.set_game_launcher(game, "menu", True)

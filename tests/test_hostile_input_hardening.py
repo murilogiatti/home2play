@@ -197,7 +197,7 @@ def test_no_message_box_left_in_auto_text_mode() -> None:
 
 
 def _umu_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drives: dict[str, Path], **kw: Any):
-    from home2play import extractor, installer_runner
+    from home2play import extractor, installer_runner, runtime_catalog
 
     manager = extractor.runtime_manager
     runtime = tmp_path / "share" / "umu" / "steamrt4"
@@ -218,7 +218,7 @@ def _umu_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drives: dict[s
     monkeypatch.setattr(installer_runner, "find_steam_root", lambda: None)
     monkeypatch.setattr(manager, "ensure_umu_run", lambda: tmp_path / "umu-run")
     monkeypatch.setattr(manager, "ensure_umu_proton", lambda: proton)
-    monkeypatch.setattr(manager, "get_steamrt4_dir", lambda: runtime)
+    monkeypatch.setattr(runtime_catalog, "get_steamrt4_dir", lambda: runtime)
     monkeypatch.setattr(manager, "validate_steamrt4_integrity", lambda: True)
     setup = drives["i:"] / kw.get("name", "setup.exe")  # installer_drives() makes I: the installer's own folder
     setup.parent.mkdir(parents=True, exist_ok=True)

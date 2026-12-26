@@ -17,7 +17,17 @@ from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QComboBox, QPushButton, QTableWidgetItem, QWidget
 
-from home2play import i18n, standalone, steam_compat, steam_vdf, theme, ui, ui_flow_install, vdf_queue
+from home2play import (
+    i18n,
+    standalone,
+    standalone_launch,
+    steam_compat,
+    steam_vdf,
+    theme,
+    ui,
+    ui_flow_install,
+    vdf_queue,
+)
 from home2play.launcher_scan import ExternalLauncherGame
 from home2play.steam_paths import SteamPaths
 from home2play.steam_vdf import ShortcutEntry
@@ -417,7 +427,7 @@ def test_delete_external_no_crash_and_managed_steam_passes_entry(tmp_path: Path)
         sa_dir.mkdir(parents=True)
         exe = sa_dir / "game.exe"
         exe.write_bytes(PE)
-        with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+        with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
             sa = standalone.install_standalone_game("ManagedGame", exe, sa_dir)
         sc = ShortcutEntry("0", 3000001234, "ManagedGame", f'"{sa.exe_path}"', f'"{sa.game_dir}"', "", "")
         win.paths = _steam_paths(tmp_path)
@@ -460,7 +470,7 @@ def test_configure_dialog_managed_steam_and_reset_default_proton(tmp_path: Path)
         exe2 = sa_dir / "alt.exe"
         exe1.write_bytes(PE)
         exe2.write_bytes(PE)
-        with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+        with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
             sa = standalone.install_standalone_game("ManagedSteam", exe1, sa_dir)
         paths = _steam_paths(tmp_path)
         appid = steam_vdf.add_or_update_shortcut(paths, "ManagedSteam", sa.exe_path, sa.game_dir, enable_proton=True)

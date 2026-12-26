@@ -10,7 +10,7 @@ from unittest import mock
 
 import pytest
 
-from home2play import library, standalone
+from home2play import library, standalone, standalone_launch, standalone_model
 from home2play.manifest import MANIFEST_V2
 
 
@@ -21,8 +21,8 @@ def media(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (media_root / "SD").mkdir(parents=True)
     monkeypatch.setattr(library, "default_mount_search_roots", lambda: [media_root])
     monkeypatch.setattr(library, "_is_mount", lambda p: p.parent == media_root)
-    monkeypatch.setattr(standalone, "APPLICATIONS_DIR", tmp_path / "applications")
-    monkeypatch.setattr(standalone, "resolve_game_icon", lambda *a, **k: None)
+    monkeypatch.setattr(standalone_model, "APPLICATIONS_DIR", tmp_path / "applications")
+    monkeypatch.setattr(standalone_launch, "resolve_game_icon", lambda *a, **k: None)
     return media_root
 
 

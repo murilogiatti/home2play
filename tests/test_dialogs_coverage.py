@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from home2play import lan_sync, play_monitor, save_sync, ui, ui_workers
+from home2play import lan_sync, play_monitor, save_sync, standalone_launch, ui, ui_workers
 from home2play.i18n import tr
 from home2play.library import Library
 from home2play.optiscaler import BulkOutcome, BulkTarget, OptiScalerCompatibility, OptiScalerState
@@ -926,7 +926,7 @@ def test_configure_standalone_persists_options_from_one_apply(
     exe = source / "game.exe"
     exe.write_bytes(pe_exe_bytes())
     (source / "nvngx_dlss.dll").write_bytes(b"")
-    monkeypatch.setattr(standalone, "resolve_game_icon", lambda *a, **kw: None)
+    monkeypatch.setattr(standalone_launch, "resolve_game_icon", lambda *a, **kw: None)
     game = standalone.install_standalone_game(
         "Game", exe, source, launch_options="CUSTOM=abc %command% --manual", create_menu_shortcut=False,
     )
@@ -1187,7 +1187,7 @@ def test_configure_shows_optiscaler_options_in_the_list(
     exe = source / "game.exe"
     exe.write_bytes(pe_exe_bytes())
     (source / "nvngx_dlss.dll").write_bytes(b"")
-    monkeypatch.setattr(standalone, "resolve_game_icon", lambda *a, **kw: None)
+    monkeypatch.setattr(standalone_launch, "resolve_game_icon", lambda *a, **kw: None)
     game = standalone.install_standalone_game("Game", exe, source, create_menu_shortcut=False)
     window._selected_library_item = lambda: ("standalone", game)
     monkeypatch.setattr(prefix_tools_dialogs, "inspect_optiscaler_state", lambda _exe: None)

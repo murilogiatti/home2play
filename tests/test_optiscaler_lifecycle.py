@@ -13,7 +13,7 @@ from unittest.mock import Mock
 import pytest
 from launcher_fixtures import run_plan_text
 
-from home2play import optiscaler, standalone
+from home2play import optiscaler, standalone, standalone_launch
 from home2play import optiscaler as opti
 from home2play.fsutil import atomic_copy_file
 from home2play.manifest import MANIFEST_V2
@@ -145,7 +145,7 @@ def _installed_game(tmp_path: Path, name: str = "Alpha") -> standalone.Standalon
     src = tmp_path / "Downloads" / name
     src.mkdir(parents=True)
     (src / "Game.exe").write_bytes(PE)
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         return standalone.install_standalone_game(name, src / "Game.exe", src)
 
 

@@ -31,6 +31,8 @@ from home2play import (  # noqa: E402
     save_sync_repo,
     scanner,
     standalone,
+    standalone_launch,
+    standalone_model,
     steam_paths,
     system_changes,
     ui_cards,
@@ -63,10 +65,18 @@ def _isolated_libraries(tmp_path_factory: pytest.TempPathFactory, monkeypatch: p
         ("_DEFAULT_PREFIXES_DIR", legacy_games / ".prefixes"),
         ("PREFIXES_DIR", legacy_games / ".prefixes"),
     ):
+        monkeypatch.setattr(standalone_model, attr, value)
         monkeypatch.setattr(standalone, attr, value)
-    monkeypatch.setattr(standalone, "game_logs_root", lambda: base / "home" / ".local" / "share" / "DeckInstall" / "logs")
-    monkeypatch.setattr(standalone, "APPLICATIONS_DIR", base / "home" / ".local" / "share" / "applications")
-    monkeypatch.setattr(standalone, "UMU_RUN_PATH", base / "runtime" / "umu" / "umu-run")
+    def logs_fn() -> Path:
+        return base / "home" / ".local" / "share" / "DeckInstall" / "logs"
+    monkeypatch.setattr(standalone_launch, "game_logs_root", logs_fn)
+    monkeypatch.setattr(standalone, "game_logs_root", logs_fn)
+    apps_dir = base / "home" / ".local" / "share" / "applications"
+    monkeypatch.setattr(standalone_model, "APPLICATIONS_DIR", apps_dir)
+    monkeypatch.setattr(standalone, "APPLICATIONS_DIR", apps_dir)
+    umu_run = base / "runtime" / "umu" / "umu-run"
+    monkeypatch.setattr(standalone_model, "UMU_RUN_PATH", umu_run)
+    monkeypatch.setattr(standalone, "UMU_RUN_PATH", umu_run)
     # No network in tests, and never read the real umu-database cache.
     monkeypatch.setattr(runtime_install, "ensure_umu_database", lambda *a, **k: None)
     monkeypatch.setattr(runtime_manager, "ensure_umu_database", lambda *a, **k: None)

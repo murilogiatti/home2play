@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from home2play import optiscaler, save_sync, standalone
+from home2play import optiscaler, save_sync, standalone, standalone_launch, standalone_model
 from home2play.ui_cards import PlainMessageBox
 from home2play.ui_dialogs import save_sync_dialog
 
@@ -95,10 +95,10 @@ class StandaloneLibraryTests(unittest.TestCase):
             root = Path(tmp)
             games = root / "Games"
             with (
-                mock.patch.object(standalone, "get_games_dir", return_value=games),
-                mock.patch.object(standalone, "get_prefixes_dir", return_value=games / ".prefixes"),
-                mock.patch.object(standalone, "get_applications_dir", return_value=root / "apps"),
-                mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+                mock.patch.object(standalone_model, "get_games_dir", return_value=games),
+                mock.patch.object(standalone_model, "get_prefixes_dir", return_value=games / ".prefixes"),
+                mock.patch.object(standalone_model, "get_applications_dir", return_value=root / "apps"),
+                mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
             ):
                 installed = self._install(games / "KIBORG/Kiborg")
                 self.assertEqual([g.game_dir for g in standalone.list_standalone_games()], [installed.game_dir])
@@ -111,10 +111,10 @@ class StandaloneLibraryTests(unittest.TestCase):
             root = Path(tmp)
             games = root / "Games"
             with (
-                mock.patch.object(standalone, "get_games_dir", return_value=games),
-                mock.patch.object(standalone, "get_prefixes_dir", return_value=games / ".prefixes"),
-                mock.patch.object(standalone, "get_applications_dir", return_value=root / "apps"),
-                mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+                mock.patch.object(standalone_model, "get_games_dir", return_value=games),
+                mock.patch.object(standalone_model, "get_prefixes_dir", return_value=games / ".prefixes"),
+                mock.patch.object(standalone_model, "get_applications_dir", return_value=root / "apps"),
+                mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
             ):
                 installed = self._install(root / "Downloads/KIBORG")
                 self.assertEqual([g.game_dir for g in standalone.list_standalone_games()], [installed.game_dir])

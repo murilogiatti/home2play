@@ -8,7 +8,7 @@ from unittest import mock
 import pytest
 import vdf
 
-from home2play import extractor, optiscaler, steam_paths, steam_prefixes, steam_vdf, uninstall
+from home2play import extractor, installer_runner, optiscaler, steam_paths, steam_prefixes, steam_vdf, uninstall
 from home2play.standalone import StandaloneGame
 from home2play.vdf_queue import QueuedVdfEdit, VdfEditQueue
 
@@ -42,8 +42,8 @@ def test_gog_extract_does_not_overwrite_existing_non_empty_game_dir(tmp_path: Pa
 
     with (
         mock.patch("shutil.which", return_value="/usr/bin/innoextract"),
-        mock.patch.object(extractor, "check_disk_space"),
-        mock.patch.object(extractor, "_drain_stream_lines", return_value=0),
+        mock.patch.object(installer_runner, "check_disk_space"),
+        mock.patch.object(installer_runner, "_drain_stream_lines", return_value=0),
         mock.patch("subprocess.Popen", side_effect=_fake_popen),
     ):
         result_dir = extractor.extract_gog_installer(setup, dest_root, "MyGame")

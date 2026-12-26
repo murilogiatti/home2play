@@ -10,7 +10,7 @@ import pytest
 from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication
 
-from home2play import fsutil, library, manifest, standalone, uninstall
+from home2play import fsutil, library, manifest, standalone, standalone_launch, uninstall
 from home2play import uninstall as un
 from home2play.manifest import encode_path
 
@@ -21,7 +21,7 @@ def _install(tmp_path: Path, name: str = "Alpha") -> standalone.StandaloneGame:
     src = tmp_path / "src" / name
     src.mkdir(parents=True)
     (src / "Game.exe").write_bytes(PE)
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         game = standalone.install_standalone_game(name, src / "Game.exe", src)
     saves = game.prefix_dir / "drive_c" / "users" / "steamuser" / "Saved Games"
     saves.mkdir(parents=True)
@@ -319,7 +319,7 @@ def test_execute_uninstall_uses_default_snapshot_and_removes_external_library_di
     ext_lib = library.ensure_library(tmp_path / "sd" / "DeckInstall", internal=False)
     src_dir = tmp_path / "Downloads" / "ExtUninstallGame"
     exe = _make_game_p3(src_dir)
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         game = standalone.install_standalone_game("ExtUninstallGame", exe, src_dir, library=ext_lib)
     game.cache_dir.mkdir(parents=True, exist_ok=True)
     (game.cache_dir / "shader.bin").write_bytes(b"cache")

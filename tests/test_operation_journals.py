@@ -15,7 +15,19 @@ from unittest import mock
 import pytest
 from PySide6.QtWidgets import QApplication, QDialog, QPlainTextEdit, QPushButton, QWidget
 
-from home2play import cleanup, cleanup_exec, fsutil, i18n, library, operations, standalone, ui_maintenance
+from home2play import (
+    cleanup,
+    cleanup_exec,
+    fsutil,
+    i18n,
+    library,
+    operations,
+    standalone,
+    standalone_install,
+    standalone_launch,
+    standalone_model,
+    ui_maintenance,
+)
 from home2play.manifest import MANIFEST_V2
 from home2play.ui_cards import format_size_bytes
 
@@ -50,7 +62,7 @@ def test_install_replays_each_commit_boundary(
     icon = tmp_path / "custom.png"
     icon.write_bytes(b"new image")
     desktop = tmp_path / "desktop"
-    monkeypatch.setattr(standalone, "get_desktop_dir", lambda: desktop)
+    monkeypatch.setattr(standalone_model, "get_desktop_dir", lambda: desktop)
 
     if fail_after == "completed":
         write = standalone.write_journal
@@ -60,15 +72,25 @@ def test_install_replays_each_commit_boundary(
             if step == "completed":
                 raise PowerLoss
 
-        patch = mock.patch.object(standalone, "write_journal", side_effect=stop_at_completion)
+        patch = mock.patch.object(standalone_install, "write_journal", side_effect=stop_at_completion)
     else:
-        original_function = getattr(standalone, fail_after)
+        _owner = {
+            "resolve_game_icon": standalone_launch,
+            "_write_game_launcher": standalone_launch,
+            "_write_manifest": standalone_model,
+            "_register_standalone_game": standalone_model,
+            "record_game": standalone_install,
+            "_write_desktop_file": standalone_install,
+            "record_receipt": standalone_install,
+            "move_dir_safely": standalone_install,
+        }.get(fail_after, standalone)
+        original_function = getattr(_owner, fail_after)
 
         def stop_after(*args, **kwargs) -> None:
             original_function(*args, **kwargs)
             raise PowerLoss
 
-        patch = mock.patch.object(standalone, fail_after, side_effect=stop_after)
+        patch = mock.patch.object(_owner, fail_after, side_effect=stop_after)
 
     with patch, pytest.raises(PowerLoss):
         standalone.install_standalone_game(
@@ -127,7 +149,7 @@ def test_recovery_preserves_the_menu_shortcut_path_after_slug_collision(tmp_path
     source.mkdir()
     exe = source / "game.exe"
     exe.write_bytes(b"original")
-    with mock.patch.object(standalone, "_register_standalone_game", side_effect=PowerLoss), pytest.raises(PowerLoss):
+    with mock.patch.object(standalone_model, "_register_standalone_game", side_effect=PowerLoss), pytest.raises(PowerLoss):
         standalone.install_standalone_game("Game", exe, source, library=lib)
     assert operations.reconcile_operations() == (1, [])
     game = standalone._load_manifest(source / MANIFEST_V2)
@@ -157,7 +179,7 @@ def test_cross_device_install_keeps_original_until_commit(
     monkeypatch.setattr(fsutil.os, "rename", cross_device)
     monkeypatch.setattr(fsutil, "sync_filesystem", lambda _path: None)
     fail_at = "_register_standalone_game" if commit else "_write_manifest"
-    with mock.patch.object(standalone, fail_at, side_effect=PowerLoss), pytest.raises(PowerLoss):
+    with mock.patch.object(standalone_model, fail_at, side_effect=PowerLoss), pytest.raises(PowerLoss):
         standalone.install_standalone_game("Game", exe, source, library=lib, single_exe_only=single)
     assert exe.read_bytes() == b"complete"
     target = lib.games_dir / "Game"
@@ -182,7 +204,7 @@ def test_install_purges_unpublished_cross_device_staging(tmp_path: Path, monkeyp
         (stage_dir / "partial").write_bytes(b"copy")
         raise PowerLoss
 
-    monkeypatch.setattr(standalone, "move_dir_safely", interrupted_move)
+    monkeypatch.setattr(standalone_install, "move_dir_safely", interrupted_move)
     with pytest.raises(PowerLoss):
         standalone.install_standalone_game("Game", exe, source, library=lib)
     assert list(lib.games_dir.glob(".deckinstall-move-*"))
@@ -200,7 +222,7 @@ def test_existing_manifest_is_preserved_when_reinstall_does_not_commit(tmp_path:
     game = standalone.install_standalone_game("Game", exe, source, library=lib)
     old_manifest = (source / MANIFEST_V2).read_bytes()
     old_launcher = game.launch_script.read_bytes()
-    with mock.patch.object(standalone, "_write_manifest", side_effect=PowerLoss), pytest.raises(PowerLoss):
+    with mock.patch.object(standalone_model, "_write_manifest", side_effect=PowerLoss), pytest.raises(PowerLoss):
         standalone.install_standalone_game("Another Name", exe, source, library=lib)
     assert operations.reconcile_operations() == (1, [])
     assert (source / MANIFEST_V2).read_bytes() == old_manifest
@@ -352,7 +374,7 @@ def _uncommitted_install(tmp_path: Path) -> tuple[Path, Path, Path]:
     source.mkdir()
     (source / "game.exe").write_bytes(b"payload")
     (source / "launch.sh").write_bytes(b"original script")
-    with mock.patch.object(standalone, "_write_manifest", side_effect=PowerLoss), pytest.raises(PowerLoss):
+    with mock.patch.object(standalone_model, "_write_manifest", side_effect=PowerLoss), pytest.raises(PowerLoss):
         standalone.install_standalone_game("Game", source / "game.exe", source, library=lib)
     journal, = operations.journal_dir("install").glob("*.json")
     return journal, source, lib.games_dir / "Game"
@@ -371,7 +393,7 @@ def test_unavailable_install_destination_keeps_everything_pending(tmp_path: Path
             return [0, 0]  # another filesystem at the original mount point
         return identity(path)
 
-    with mock.patch.object(standalone, "path_identity", side_effect=unavailable):
+    with mock.patch.object(standalone_install, "path_identity", side_effect=unavailable):
         assert operations.reconcile_operations() == (0, [journal])
     assert journal.exists() and not source.exists()
     assert {p.name: p.read_bytes() for p in target.iterdir()} == before
@@ -390,7 +412,7 @@ def test_install_rollback_can_itself_be_interrupted(tmp_path: Path, step: str) -
             if dst == target / "launch.sh":
                 raise PowerLoss
 
-        patch = mock.patch.object(standalone, "atomic_copy_file", side_effect=stop_after_copy)
+        patch = mock.patch.object(standalone_install, "atomic_copy_file", side_effect=stop_after_copy)
     else:
         rename = os.rename
 
@@ -424,7 +446,7 @@ def test_receipt_corruption_does_not_reopen_committed_operation(
         source = tmp_path / "download"
         source.mkdir()
         (source / "game.exe").write_bytes(b"payload")
-        with mock.patch.object(standalone, "record_receipt", side_effect=PowerLoss), pytest.raises(PowerLoss):
+        with mock.patch.object(standalone_install, "record_receipt", side_effect=PowerLoss), pytest.raises(PowerLoss):
             standalone.install_standalone_game("Game", source / "game.exe", source, library=lib)
         assert (lib.games_dir / "Game" / MANIFEST_V2).is_file()
         assert standalone._library_index_path(lib.games_dir / "Game").is_file()
@@ -500,11 +522,11 @@ def test_registered_install_finishes_when_source_cleanup_fails(
 
     monkeypatch.setattr(fsutil.os, "rename", cross_device)
     monkeypatch.setattr(fsutil, "sync_filesystem", lambda _path: None)
-    with mock.patch.object(standalone, "write_journal", side_effect=stop_after_registration), pytest.raises(PowerLoss):
+    with mock.patch.object(standalone_install, "write_journal", side_effect=stop_after_registration), pytest.raises(PowerLoss):
         standalone.install_standalone_game("Game", source / "game.exe", source, library=lib)
     assert (source / "game.exe").read_bytes() == b"payload"
-    monkeypatch.setattr(standalone, "remove_path_or_tree", deny_source)
-    with mock.patch.object(standalone, "_register_install", side_effect=AssertionError("already registered")):
+    monkeypatch.setattr(standalone_install, "remove_path_or_tree", deny_source)
+    with mock.patch.object(standalone_install, "_register_install", side_effect=AssertionError("already registered")):
         assert operations.reconcile_operations() == (1, [])
     assert operations.reconcile_operations() == (0, [])
     assert (source / "game.exe").read_bytes() == b"payload"

@@ -203,6 +203,9 @@ from .adopt_plan import (
     _hydra_config_dirs as _hydra_config_dirs,
 )
 from .adopt_plan import (
+    _resolved as _resolved,
+)
+from .adopt_plan import (
     _saves_hints as _saves_hints,
 )
 from .adopt_plan import (

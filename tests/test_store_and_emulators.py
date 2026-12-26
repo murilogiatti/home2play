@@ -10,7 +10,7 @@ from unittest import mock
 import pytest
 from launcher_fixtures import run_plan_text
 
-from home2play import runtime_catalog, runtime_manager, scanner, standalone
+from home2play import runtime_catalog, runtime_manager, scanner, standalone, standalone_launch
 from home2play.manifest import MANIFEST_V2
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
@@ -61,7 +61,7 @@ def test_merge_dll_overrides_keeps_user_choice() -> None:
 
 def test_install_applies_onlinefix_overrides(tmp_path: Path) -> None:
     exe = _game(tmp_path / "Downloads" / "Game", "OnlineFix.ini", "OnlineFix64.dll")
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         game = standalone.install_standalone_game("Game", exe, exe.parent, winedlloverrides="dxgi=n,b")
     # Wine DLL names are case-insensitive; the override helper stores them in lower case.
     assert "onlinefix64=n" in game.winedlloverrides.lower() and "dxgi=n,b" in game.winedlloverrides
@@ -81,7 +81,7 @@ def test_gog_game_gets_store_gog_and_gameid(tmp_path: Path) -> None:
     (src / "goggame-1207658883.info").write_text(json.dumps({"gameId": "1207658883"}), encoding="utf-8")
     assert scanner.gog_product_id(src) == "1207658883"
 
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         game = standalone.install_standalone_game("Age of Wonders", exe, src)
     script = run_plan_text(game)
     assert "export GAMEID=umu-61500" in script

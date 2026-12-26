@@ -29,7 +29,15 @@ import pytest
 import vdf as real_vdf
 from launcher_fixtures import PE, fake_umu_run
 
-from home2play import runtime_catalog, runtime_install, runtime_manager, standalone, steam_vdf
+from home2play import (
+    runtime_catalog,
+    runtime_install,
+    runtime_manager,
+    standalone,
+    standalone_launch,
+    standalone_model,
+    steam_vdf,
+)
 from home2play import runtime_manager as rm
 from home2play.cleanup import find_cleanup_candidates
 from home2play.fsutil import copy_or_move_dir_contents
@@ -303,7 +311,7 @@ class StandaloneAndVdfTests(unittest.TestCase):
             (source / "save.dat").write_bytes(b"keep-save")
             outside_exe = root / "outside.exe"
             outside_exe.write_bytes(b"MZ")
-            with mock.patch.object(standalone, "get_games_dir", return_value=games_dir):
+            with mock.patch.object(standalone_model, "get_games_dir", return_value=games_dir):
                 with self.assertRaises(ValueError):
                     standalone.install_standalone_game("Invalid", outside_exe, source)
                 with self.assertRaises(FileNotFoundError):
@@ -321,9 +329,9 @@ class StandaloneAndVdfTests(unittest.TestCase):
             exe = source / "game.exe"
             exe.write_bytes(b"MZ")
             with (
-                mock.patch.object(standalone, "get_games_dir", return_value=games_dir),
-                mock.patch.object(standalone, "get_applications_dir", return_value=apps_dir),
-                mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+                mock.patch.object(standalone_model, "get_games_dir", return_value=games_dir),
+                mock.patch.object(standalone_model, "get_applications_dir", return_value=apps_dir),
+                mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
             ):
                 cache = standalone.get_game_cache_dir(source)
                 cache.mkdir(parents=True)
@@ -357,9 +365,9 @@ class StandaloneAndVdfTests(unittest.TestCase):
             (src_game / "steam_appid.txt").write_text("1293170\n", encoding="utf-8")
 
             with (
-                mock.patch.object(standalone, "GAMES_DIR", games_dir),
-                mock.patch.object(standalone, "PREFIXES_DIR", prefixes_dir),
-                mock.patch.object(standalone, "APPLICATIONS_DIR", apps_dir),
+                mock.patch.object(standalone_model, "GAMES_DIR", games_dir),
+                mock.patch.object(standalone_model, "PREFIXES_DIR", prefixes_dir),
+                mock.patch.object(standalone_model, "APPLICATIONS_DIR", apps_dir),
             ):
                 installed = standalone.install_standalone_game(
                     game_name="My Indie Game",
@@ -523,10 +531,10 @@ class StandaloneAndVdfTests(unittest.TestCase):
             self.assertIsNone(standalone.extract_pe_icon(bad_exe, root / "bad.ico"))
 
             with (
-                mock.patch.object(standalone, "GAMES_DIR", games_dir),
-                mock.patch.object(standalone, "PREFIXES_DIR", prefixes_dir),
-                mock.patch.object(standalone, "APPLICATIONS_DIR", apps_dir),
-                mock.patch.object(standalone, "get_desktop_dir", return_value=desktop_dir),
+                mock.patch.object(standalone_model, "GAMES_DIR", games_dir),
+                mock.patch.object(standalone_model, "PREFIXES_DIR", prefixes_dir),
+                mock.patch.object(standalone_model, "APPLICATIONS_DIR", apps_dir),
+                mock.patch.object(standalone_model, "get_desktop_dir", return_value=desktop_dir),
             ):
                 installed = standalone.install_standalone_game(
                     game_name="IconGame",
@@ -564,9 +572,9 @@ class StandaloneAndVdfTests(unittest.TestCase):
             nested_ico.write_bytes(b"\x00\x00\x01\x00NESTED")
 
             with (
-                mock.patch.object(standalone, "GAMES_DIR", games_dir),
-                mock.patch.object(standalone, "PREFIXES_DIR", prefixes_dir),
-                mock.patch.object(standalone, "APPLICATIONS_DIR", apps_dir),
+                mock.patch.object(standalone_model, "GAMES_DIR", games_dir),
+                mock.patch.object(standalone_model, "PREFIXES_DIR", prefixes_dir),
+                mock.patch.object(standalone_model, "APPLICATIONS_DIR", apps_dir),
             ):
                 kept = standalone.install_standalone_game(
                     game_name="PixelQuest",
@@ -785,8 +793,8 @@ def test_refresh_launcher_ignores_valid_subfolder_exe_and_rewrites_stale(tmp_pat
         "cd /run/media/deck/OLD/Games/G/Binaries/Win64\nexport WINEPREFIX=/run/media/deck/OLD/Prefixes/G\n",
         encoding="utf-8",
     )
-    with mock.patch.object(standalone, "_write_game_launcher") as m_write, mock.patch.object(
-        standalone, "_write_manifest"
+    with mock.patch.object(standalone_launch, "_write_game_launcher") as m_write, mock.patch.object(
+        standalone_model, "_write_manifest"
     ):
         assert standalone.refresh_launcher_if_outdated(game) is True
         m_write.assert_called_once()
@@ -875,9 +883,9 @@ def test_import_standalone_to_steam_drops_the_old_prime_variables(tmp_path: Path
         return 12345
 
     with (
-        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
-        mock.patch.object(standalone, "add_or_update_shortcut", side_effect=fake_add),
-        mock.patch.object(standalone, "set_shortcut_proton"),
+        mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone_launch, "add_or_update_shortcut", side_effect=fake_add),
+        mock.patch.object(standalone_launch, "set_shortcut_proton"),
     ):
         standalone.import_standalone_to_steam(paths, game)
     assert "PRIME" not in captured["launch_options"]  # the GPU is always automatic
@@ -928,7 +936,7 @@ def test_list_standalone_games_does_not_reparse_library_json_per_game(tmp_path: 
 
     with (
         mock.patch.object(lib_mod, "read_library_file", side_effect=counting_read),
-        mock.patch.object(standalone, "_library_roots_on_disks", return_value=[lib_root]),
+        mock.patch.object(standalone_model, "_library_roots_on_disks", return_value=[lib_root]),
     ):
         loaded = standalone.list_standalone_games(games_dir=games_dir)
     assert len(loaded) == 25
@@ -951,8 +959,8 @@ class TestStandaloneNewFeatures(unittest.TestCase):
             exe_path.write_bytes(b"MZ-exe")
 
             with (
-                patch("home2play.standalone.get_games_dir", return_value=games_dir),
-                patch("home2play.standalone.get_applications_dir", return_value=app_dir),
+                patch("home2play.standalone_model.get_games_dir", return_value=games_dir),
+                patch("home2play.standalone_model.get_applications_dir", return_value=app_dir),
             ):
                 game = install_standalone_game(
                     game_name="My Standalone",
@@ -1044,7 +1052,7 @@ def test_add_installed_game_to_steam_links_existing_and_cleans_pfx_on_rollback(
     _make_home_p3(tmp_path, monkeypatch)
     src_dir = tmp_path / "Downloads" / "LinkRollbackGame"
     exe = _make_game_p3(src_dir, "LinkGame.exe")
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         game = standalone.install_standalone_game("LinkRollbackGame", exe, src_dir)
 
     paths = _steam_paths_p3(tmp_path / "steam")
@@ -1060,12 +1068,12 @@ def test_add_installed_game_to_steam_links_existing_and_cleans_pfx_on_rollback(
     # Case 2: fresh game where import fails after creating compatdata & pfx -> rollback cleans both.
     src2 = tmp_path / "Downloads" / "RollbackFresh"
     exe2 = _make_game_p3(src2, "Fresh.exe")
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         game2 = standalone.install_standalone_game("RollbackFresh", exe2, src2)
     paths2 = _steam_paths_p3(tmp_path / "steam2")
     with (
-        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
-        mock.patch.object(standalone, "_write_manifest", side_effect=OSError("manifest write failed")),
+        mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone_model, "_write_manifest", side_effect=OSError("manifest write failed")),
         pytest.raises(OSError, match="manifest write failed"),
     ):
         standalone.add_installed_game_to_steam(paths2, game2.game_dir, game2.uid)
@@ -1095,14 +1103,14 @@ class StandaloneDesktopWMClassTests(unittest.TestCase):
         exe_path.write_bytes(b"MZ")
 
         with (
-            patch("home2play.standalone.get_games_dir", return_value=games_dir),
-            patch("home2play.standalone.get_prefixes_dir", return_value=prefixes_dir),
-            patch("home2play.standalone.APPLICATIONS_DIR", apps_dir),
-            patch("home2play.standalone.get_desktop_dir", return_value=desktop_dir),
+            patch("home2play.standalone_model.get_games_dir", return_value=games_dir),
+            patch("home2play.standalone_model.get_prefixes_dir", return_value=prefixes_dir),
+            patch("home2play.standalone_model.APPLICATIONS_DIR", apps_dir),
+            patch("home2play.standalone_model.get_desktop_dir", return_value=desktop_dir),
             patch("home2play.scanner.detect_exe_kind", return_value="windows_pe"),
-            patch("home2play.standalone.resolve_game_icon", return_value=None),
-            patch("home2play.standalone.detect_steam_appid", return_value=steam_appid),
-            patch("home2play.standalone.check_disk_space", return_value=None),
+            patch("home2play.standalone_launch.resolve_game_icon", return_value=None),
+            patch("home2play.standalone_install.detect_steam_appid", return_value=steam_appid),
+            patch("home2play.standalone_install.check_disk_space", return_value=None),
         ):
             game = install_standalone_game(
                 game_name=app_name,
@@ -1138,7 +1146,7 @@ def _install_game_p4(tmp_path: Path, name: str, proton_name: str = "") -> standa
     src.mkdir(parents=True, exist_ok=True)
     exe = src / "Game.exe"
     exe.write_bytes(PE)
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         return standalone.install_standalone_game(name, exe, src, proton_name=proton_name)
 
 
@@ -1200,8 +1208,8 @@ class TestStandaloneRegressions(unittest.TestCase):
 
             with (
                 mock.patch("pathlib.Path.home", return_value=fake_home),
-                mock.patch("home2play.standalone.get_games_dir", return_value=games_dir),
-                mock.patch("home2play.standalone.get_prefixes_dir", return_value=prefixes_dir),
+                mock.patch("home2play.standalone_model.get_games_dir", return_value=games_dir),
+                mock.patch("home2play.standalone_model.get_prefixes_dir", return_value=prefixes_dir),
             ):
                 with self.assertRaises(ValueError):
                     install_standalone_game("BadDesktop", desktop_exe, desktop_dir, keep_in_place=False)
@@ -1240,8 +1248,8 @@ class TestStandaloneRegressions(unittest.TestCase):
             )
 
             with (
-                mock.patch("home2play.standalone.APPLICATIONS_DIR", apps_dir),
-                mock.patch("home2play.standalone.get_desktop_dir", return_value=desktop_dir),
+                mock.patch("home2play.standalone_model.APPLICATIONS_DIR", apps_dir),
+                mock.patch("home2play.standalone_model.get_desktop_dir", return_value=desktop_dir),
             ):
                 remove_standalone_game(game, delete_files=False, delete_prefix=False)
 
@@ -1274,7 +1282,7 @@ class TestStandaloneRegressions(unittest.TestCase):
 
             with (
                 mock.patch("home2play.runtime_catalog.get_compat_tools_dir", return_value=compat),
-                mock.patch("home2play.standalone.find_steam_root", return_value=root),
+                mock.patch("home2play.standalone_model.find_steam_root", return_value=root),
             ):
                 self.assertEqual(resolve_standalone_proton_fallback(game), (None, None))
                 self.assertEqual(_resolve_proton_path(""), "UMU-Proton")
@@ -1315,9 +1323,9 @@ class TestStandaloneRegressions(unittest.TestCase):
                 compatdata_dir=root / "compatdata",
             )
             with (
-                mock.patch("home2play.standalone.resolve_game_icon", return_value=None) as m_icon,
-                mock.patch("home2play.standalone.add_or_update_shortcut", return_value=999),
-                mock.patch("home2play.standalone.set_shortcut_proton"),
+                mock.patch("home2play.standalone_launch.resolve_game_icon", return_value=None) as m_icon,
+                mock.patch("home2play.standalone_launch.add_or_update_shortcut", return_value=999),
+                mock.patch("home2play.standalone_launch.set_shortcut_proton"),
             ):
                 import_standalone_to_steam(paths, game)
             m_icon.assert_called_once_with(exe_path, game_dir, steam_appid=None)

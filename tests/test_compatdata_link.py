@@ -13,7 +13,15 @@ from unittest.mock import patch
 
 import pytest
 
-from home2play import save_sync, sdcard_compat, standalone, steam_prefixes, steam_vdf
+from home2play import (
+    save_sync,
+    sdcard_compat,
+    standalone,
+    standalone_launch,
+    standalone_model,
+    steam_prefixes,
+    steam_vdf,
+)
 from home2play.cleanup import find_cleanup_candidates
 from home2play.manifest import MANIFEST_V2
 from home2play.sdcard_compat import migrate_compatdata_to_microsd, restore_compatdata_from_microsd
@@ -102,14 +110,14 @@ def test_import_links_records_and_uninstall_unlinks(tmp_path: Path) -> None:
     src.mkdir(parents=True)
     (src / "game.exe").write_bytes(b"MZ")
     with (
-        mock.patch.object(standalone, "APPLICATIONS_DIR", tmp_path / "applications"),
-        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone_model, "APPLICATIONS_DIR", tmp_path / "applications"),
+        mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
     ):
         game = standalone.install_standalone_game("Indie", src / "game.exe", src, proton_name="GE-Proton11-1")
         with (
-            mock.patch.object(standalone, "add_or_update_shortcut", return_value=APPID),
-            mock.patch.object(standalone, "set_shortcut_proton"),
-            mock.patch.object(standalone, "sync_prefix_symlinks"),
+            mock.patch.object(standalone_launch, "add_or_update_shortcut", return_value=APPID),
+            mock.patch.object(standalone_launch, "set_shortcut_proton"),
+            mock.patch.object(standalone_launch, "sync_prefix_symlinks"),
         ):
             assert standalone.import_standalone_to_steam(paths, game) == APPID
 

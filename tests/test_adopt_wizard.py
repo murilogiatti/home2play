@@ -11,7 +11,7 @@ import pytest
 from PySide6.QtCore import QEvent, QSettings
 from PySide6.QtWidgets import QApplication
 
-from home2play import adopt, library, standalone, steam_vdf, ui, ui_workers_adopt
+from home2play import adopt, library, standalone, standalone_launch, steam_vdf, ui, ui_workers_adopt
 from home2play import adopt as ad
 from home2play.i18n import tr
 from home2play.steam_paths import SteamPaths
@@ -402,7 +402,7 @@ def test_open_adopt_wizard_single_confirm_and_unified_mixed_batch(
     lib = library.ensure_library(library.internal_library_root(), internal=True)
     exe_a = _write_pe_pa(lib.games_dir / "Repointed" / "a.exe")
     exe_b = _write_pe_pa(lib.games_dir / "Added" / "b.exe")
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         game_a = standalone.install_standalone_game(
             "Repointed",
             exe_a,

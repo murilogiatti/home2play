@@ -11,7 +11,7 @@ from unittest import mock
 import pytest
 from launcher_fixtures import run_plan_text
 
-from home2play import fsutil, library, manifest, relocate, standalone, steam_vdf
+from home2play import fsutil, library, manifest, relocate, standalone, standalone_launch, standalone_model, steam_vdf
 from home2play.manifest import MANIFEST_V2, encode_path
 from home2play.steam_paths import SteamPaths
 
@@ -35,7 +35,7 @@ def _install(tmp_path: Path, name: str = "Alpha") -> standalone.StandaloneGame:
     src.mkdir(parents=True)
     (src / "Game.exe").write_bytes(PE)
     (src / "data.pak").write_bytes(b"d" * 500)
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         game = standalone.install_standalone_game(name, src / "Game.exe", src)
     saves = game.prefix_dir / "drive_c" / "users" / "steamuser" / "Saved Games"
     saves.mkdir(parents=True)
@@ -280,14 +280,14 @@ def test_relocate_game_records_previous_dirs_and_matches_steam_shortcut_in_place
 
     src_dir = tmp_path / "Downloads" / "RelocGame"
     exe = _make_game_p3(src_dir, "Reloc.exe")
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         game = standalone.install_standalone_game("RelocGame", exe, src_dir)
     old_dir = game.game_dir
 
     paths = _steam_paths_p3(home / ".local" / "share" / "Steam")
     with (
-        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
-        mock.patch.object(standalone, "find_steam_root", return_value=paths.steam_root),
+        mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone_model, "find_steam_root", return_value=paths.steam_root),
     ):
         appid = standalone.add_installed_game_to_steam(paths, game.game_dir, game.uid)
     game = standalone.list_standalone_games()[0]

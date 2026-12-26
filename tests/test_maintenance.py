@@ -23,7 +23,15 @@ except ImportError:
     fake_vdf.dumps = lambda d, pretty=True: "{}"
     sys.modules["vdf"] = fake_vdf
 
-from home2play import cleanup, cleanup_scan, launch_options, runtime_manager, standalone, steam_prefixes
+from home2play import (
+    cleanup,
+    cleanup_scan,
+    launch_options,
+    runtime_manager,
+    standalone,
+    standalone_model,
+    steam_prefixes,
+)
 from home2play.cleanup import delete_cleanup_candidates_checked, find_cleanup_candidates
 
 
@@ -175,9 +183,9 @@ class MaintenanceTests(unittest.TestCase):
             exe_two.write_bytes(b"MZ")
 
             with (
-                mock.patch.object(standalone, "GAMES_DIR", games_dir),
-                mock.patch.object(standalone, "PREFIXES_DIR", prefixes_dir),
-                mock.patch.object(standalone, "APPLICATIONS_DIR", apps_dir),
+                mock.patch.object(standalone_model, "GAMES_DIR", games_dir),
+                mock.patch.object(standalone_model, "PREFIXES_DIR", prefixes_dir),
+                mock.patch.object(standalone_model, "APPLICATIONS_DIR", apps_dir),
             ):
                 installed_one = standalone.install_standalone_game(
                     game_name="My Game!",

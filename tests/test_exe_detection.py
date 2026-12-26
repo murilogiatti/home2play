@@ -14,7 +14,7 @@ import pytest
 from conftest import pe_exe_bytes
 from launcher_fixtures import run_plan_text
 
-from home2play import extractor, scanner, standalone
+from home2play import extractor, scanner, standalone, standalone_launch
 from home2play.manifest import MANIFEST_V2
 from home2play.scanner import scan_game_folder
 from home2play.steam_paths import dir_size_bytes
@@ -95,14 +95,14 @@ def _installed_game(tmp_path: Path) -> standalone.StandaloneGame:
     _write(src / "Game.exe")
     _write(src / "Binaries" / "Win64" / "Game-Win64-Shipping.exe")
     _write(src / "linux" / "game.x86_64", b"\x7fELF" + b"\x00" * 60)
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         return standalone.install_standalone_game("Game", src / "Game.exe", src, proton_name="GE-Proton11-1")
 
 
 def test_switch_exe_in_one_step(tmp_path: Path) -> None:
     game = _installed_game(tmp_path)
     shipping = game.game_dir / "Binaries" / "Win64" / "Game-Win64-Shipping.exe"
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         updated = standalone.change_standalone_exe(game.game_dir, shipping)
     assert updated.exe_path == shipping
     data = json.loads((game.game_dir / MANIFEST_V2).read_text(encoding="utf-8"))
@@ -151,7 +151,7 @@ def test_configure_dialog_switches_exe(tmp_path: Path, monkeypatch: pytest.Monke
         mock.patch.object(ui, "find_steam_root", return_value=None),
         mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
-        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
     ):
         win = ui.MainWindow(app)
         monkeypatch.setattr(win, "_selected_library_item", lambda: ("standalone", game))

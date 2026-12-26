@@ -8,6 +8,7 @@ from unittest import mock
 import pytest
 import requests
 
+from home2play import runtime_catalog
 from home2play import runtime_manager as rm
 
 URL = "https://api.github.com/repos/x/y/releases/latest"
@@ -46,7 +47,7 @@ def test_etag_is_sent_and_304_returns_cached_body() -> None:
         calls.append(dict(headers))
         return next(answers)
 
-    with mock.patch.object(rm, "_request_github_with_validated_redirects", side_effect=fake):
+    with mock.patch.object(runtime_catalog, "_request_github_with_validated_redirects", side_effect=fake):
         assert rm._fetch_json(URL) == {"tag_name": "v1"}
         assert rm._fetch_json(URL) == {"tag_name": "v1"}
     assert "If-None-Match" not in calls[0]
@@ -55,23 +56,23 @@ def test_etag_is_sent_and_304_returns_cached_body() -> None:
 
 def test_server_errors_are_retried() -> None:
     answers = iter([_Resp(502), _Resp(503), _Resp(200, [1, 2])])
-    with mock.patch.object(rm, "_request_github_with_validated_redirects", side_effect=lambda *a, **k: next(answers)):
+    with mock.patch.object(runtime_catalog, "_request_github_with_validated_redirects", side_effect=lambda *a, **k: next(answers)):
         assert rm._fetch_json(URL) == [1, 2]
 
 
 def test_rate_limit_and_network_errors_fall_back_to_cache() -> None:
     rm._write_github_cache(URL, '"e"', {"cached": True})
-    with mock.patch.object(rm, "_request_github_with_validated_redirects", return_value=_Resp(403)):
+    with mock.patch.object(runtime_catalog, "_request_github_with_validated_redirects", return_value=_Resp(403)):
         assert rm._fetch_json(URL) == {"cached": True}
     with mock.patch.object(
-        rm, "_request_github_with_validated_redirects", side_effect=requests.ConnectionError("offline")
+        runtime_catalog, "_request_github_with_validated_redirects", side_effect=requests.ConnectionError("offline")
     ):
         assert rm._fetch_json(URL) == {"cached": True}
 
 
 def test_network_error_without_cache_raises() -> None:
     with mock.patch.object(
-        rm, "_request_github_with_validated_redirects", side_effect=requests.ConnectionError("offline")
+        runtime_catalog, "_request_github_with_validated_redirects", side_effect=requests.ConnectionError("offline")
     ) as req:
         with pytest.raises(requests.ConnectionError):
             rm._fetch_json(URL)
@@ -86,7 +87,7 @@ def test_token_only_goes_to_the_api_host(monkeypatch: pytest.MonkeyPatch) -> Non
         seen.append(dict(headers))
         return _Resp(200, {})
 
-    with mock.patch.object(rm, "_request_github_with_validated_redirects", side_effect=fake):
+    with mock.patch.object(runtime_catalog, "_request_github_with_validated_redirects", side_effect=fake):
         rm._fetch_json(URL)
         rm._fetch_json("https://github.com/x/y/releases.atom")
     assert seen[0]["Authorization"] == "Bearer secret"

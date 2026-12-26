@@ -11,7 +11,7 @@ from unittest import mock
 import pytest
 from launcher_fixtures import PE, fake_umu_run
 
-from home2play import cli, game_runner, standalone
+from home2play import cli, game_runner, standalone, standalone_launch
 from home2play.launch_presets import apply_launch_presets
 from home2play.manifest import MANIFEST_V2
 
@@ -31,7 +31,7 @@ def _install(
     exe.write_bytes(PE)
     with (
         fake_umu_run(tmp_path, runner_body),
-        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
     ):
         return standalone.install_standalone_game(
             name,

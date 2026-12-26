@@ -11,7 +11,7 @@ from unittest import mock
 
 import pytest
 
-from home2play import artwork, library, manifest, standalone, steam_paths
+from home2play import artwork, library, manifest, standalone, standalone_model, steam_paths
 from home2play.cleanup import find_cleanup_candidates
 from home2play.manifest import (
     MANIFEST_V2,
@@ -25,9 +25,9 @@ from home2play.steam_paths import SteamPaths
 @contextmanager
 def _library(games_dir: Path, apps_dir: Path) -> Iterator[None]:
     with (
-        mock.patch.object(standalone, "GAMES_DIR", games_dir),
-        mock.patch.object(standalone, "PREFIXES_DIR", games_dir / ".prefixes"),
-        mock.patch.object(standalone, "APPLICATIONS_DIR", apps_dir),
+        mock.patch.object(standalone_model, "GAMES_DIR", games_dir),
+        mock.patch.object(standalone_model, "PREFIXES_DIR", games_dir / ".prefixes"),
+        mock.patch.object(standalone_model, "APPLICATIONS_DIR", apps_dir),
         mock.patch.dict("os.environ", {"HOME2PLAY_GAMES_DIR": ""}),
     ):
         yield
@@ -211,8 +211,8 @@ def test_manifest_sanitizes_traversal_uid_and_desktop_paths(tmp_path: Path, monk
     desk = tmp_path / "desktop"
     apps.mkdir()
     desk.mkdir()
-    monkeypatch.setattr(standalone, "get_applications_dir", lambda: apps)
-    monkeypatch.setattr(standalone, "get_desktop_dir", lambda: desk)
+    monkeypatch.setattr(standalone_model, "get_applications_dir", lambda: apps)
+    monkeypatch.setattr(standalone_model, "get_desktop_dir", lambda: desk)
 
     evil_target = tmp_path / ".bashrc"
     evil_target.write_text("# keep me safe\n", encoding="utf-8")

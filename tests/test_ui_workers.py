@@ -7,7 +7,7 @@ from unittest import mock
 
 import pytest
 
-from home2play import library, proton_policy, standalone, ui_workers, ui_workers_maint
+from home2play import library, proton_policy, standalone, standalone_launch, ui_workers, ui_workers_maint
 from home2play import runtime_manager as rm
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40
@@ -76,7 +76,7 @@ def test_standalone_install_worker_steam_only_skips_downloads_and_keeps_default_
     with (
         mock.patch.object(ui_workers, "ensure_umu_run") as m_umu,
         mock.patch.object(ui_workers, "ensure_umu_proton") as m_ge,
-        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
     ):
         worker.run()
         m_umu.assert_not_called()

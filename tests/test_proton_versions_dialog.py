@@ -11,7 +11,7 @@ import vdf
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
-from home2play import library, proton_policy, runtime_manager, standalone, steam_compat, steam_vdf
+from home2play import library, proton_policy, runtime_manager, standalone, standalone_launch, steam_compat, steam_vdf
 from home2play import runtime_manager as rm
 from home2play.manifest import MANIFEST_V2
 from home2play.standalone import StandaloneGame
@@ -34,7 +34,7 @@ def _install(tmp_path: Path, name: str) -> standalone.StandaloneGame:
     src = tmp_path / name
     src.mkdir()
     (src / "Game.exe").write_bytes(PE)
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         return standalone.install_standalone_game(name, src / "Game.exe", src)
 
 
@@ -187,7 +187,7 @@ def _install_game_p4(tmp_path: Path, name: str, proton_name: str = "") -> standa
     src.mkdir(parents=True, exist_ok=True)
     exe = src / "Game.exe"
     exe.write_bytes(PE)
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         return standalone.install_standalone_game(name, exe, src, proton_name=proton_name)
 
 
@@ -400,7 +400,7 @@ def test_proton_bulk_options_and_cancel_steam_preserves_manifests(
     lib = library.ensure_library(library.internal_library_root(), internal=True)
     game_dir = lib.games_dir / "Alpha"
     exe = _write_pe_pa(game_dir / "alpha.exe")
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         standalone.install_standalone_game(
             "Alpha",
             exe,

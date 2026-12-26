@@ -13,7 +13,7 @@ from unittest import mock
 
 import pytest
 
-from home2play import library, mode_switch, operations, standalone
+from home2play import library, mode_switch, operations, standalone, standalone_launch
 from home2play import uninstall as un
 from home2play.steam_paths import SteamPaths
 from home2play.steam_vdf import load_shortcuts, remove_shortcut
@@ -132,8 +132,8 @@ def _uninstall_everything(game: standalone.StandaloneGame) -> un.UninstallResult
 @pytest.fixture(autouse=True)
 def _quiet() -> object:
     with (
-        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
-        mock.patch.object(standalone, "sync_prefix_symlinks"),
+        mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone_launch, "sync_prefix_symlinks"),
     ):
         yield
 

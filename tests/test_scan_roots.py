@@ -9,7 +9,7 @@ from unittest import mock
 
 import pytest
 
-from home2play import library, scanner, standalone
+from home2play import library, scanner, standalone, standalone_launch
 from home2play.scanner import scan_all_games
 
 MOUNTINFO = "\n".join(
@@ -70,7 +70,7 @@ def _lib_game(tmp_path: Path, lib: library.Library | None = None) -> standalone.
     src = tmp_path / "Downloads" / "Indie"
     src.mkdir(parents=True)
     (src / "game.exe").write_bytes(b"MZ")
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         return standalone.install_standalone_game("Indie", src / "game.exe", src, library=lib)
 
 

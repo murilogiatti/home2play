@@ -303,8 +303,8 @@ class LaunchPresetsAndStandaloneGuardTests(unittest.TestCase):
                 desktop_file=desktop_file,
             )
             with (
-                patch("home2play.standalone.get_games_dir", return_value=protected_games_dir),
-                patch("home2play.standalone.APPLICATIONS_DIR", apps_dir),
+                patch("home2play.standalone_model.get_games_dir", return_value=protected_games_dir),
+                patch("home2play.standalone_model.APPLICATIONS_DIR", apps_dir),
             ):
                 remove_standalone_game(game, delete_files=True, delete_prefix=False)
 

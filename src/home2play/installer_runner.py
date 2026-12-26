@@ -17,7 +17,7 @@ from typing import NamedTuple
 from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import HTTPError, SSLError, Timeout
 
-from . import library, runtime_manager
+from . import library, runtime_catalog, runtime_manager
 from .app_paths import data_dir
 from .archive_extract import (
     _collect_regular_files,
@@ -268,7 +268,7 @@ def _installer_command(
             on_log(tr("install.umu_offline_wine", name=installer_exe.name))
         return [wine, *run_target, *args], env, tmp_pfx
 
-    steamrt4_dir = runtime_manager.get_steamrt4_dir()
+    steamrt4_dir = runtime_catalog.get_steamrt4_dir()
     had_runtime = steamrt4_dir.is_dir()
     try:
         valid = runtime_manager.validate_steamrt4_integrity()

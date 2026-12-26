@@ -8,7 +8,7 @@ from unittest import mock
 
 from PySide6.QtWidgets import QApplication, QDialog, QPushButton
 
-from home2play import mode_switch, standalone, ui_flow_library
+from home2play import mode_switch, standalone, standalone_launch, ui_flow_library
 from home2play.i18n import tr
 from home2play.manifest import MANIFEST_V2
 from home2play.modes import STANDALONE, STEAM
@@ -52,8 +52,8 @@ def _manifest(game: standalone.StandaloneGame) -> dict:
 def test_round_trip_keeps_prefix_and_leaves_no_residue(tmp_path: Path) -> None:
     paths = _steam(tmp_path / "Steam")
     with (
-        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
-        mock.patch.object(standalone, "sync_prefix_symlinks"),
+        mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone_launch, "sync_prefix_symlinks"),
     ):
         game = _install(tmp_path, "MANGOHUD=1 gamemoderun %command%")
         launchers = standalone.find_game_launchers(game)
@@ -88,8 +88,8 @@ def test_round_trip_keeps_prefix_and_leaves_no_residue(tmp_path: Path) -> None:
 def test_switch_back_restores_the_steam_prefix_the_link_replaced(tmp_path: Path) -> None:
     paths = _steam(tmp_path / "Steam")
     with (
-        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
-        mock.patch.object(standalone, "sync_prefix_symlinks"),
+        mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone_launch, "sync_prefix_symlinks"),
     ):
         game = _install(tmp_path)
         appid, _ = standalone.compute_shortcut_appid(f'"{game.exe_path}"', game.name)
@@ -133,7 +133,7 @@ def _configure_buttons(win, game, kind: str, monkeypatch) -> list:
 
 def test_configure_offers_the_other_mode_and_greys_it_out_where_unavailable(tmp_path: Path, monkeypatch) -> None:
     app = QApplication.instance() or QApplication([])
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+    with mock.patch.object(standalone_launch, "resolve_game_icon", return_value=None):
         game = _install(tmp_path)
         win = _make_window(tmp_path, app)
         try:

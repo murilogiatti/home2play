@@ -13,8 +13,8 @@ import requests
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QCheckBox
 
+from home2play import runtime_catalog, ui, ui_flow_install, ui_updates, updates
 from home2play import runtime_manager as rm
-from home2play import ui, ui_flow_install, ui_updates, updates
 
 
 def _app_info(**kw: object) -> SimpleNamespace:
@@ -75,14 +75,14 @@ def test_missing_runtime_needed_by_standalone_mode_counts_as_install(monkeypatch
 
 
 def test_cached_github_answer_marks_the_component_stale(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(rm, "_read_github_cache", lambda url: {"etag": "x", "body": {"tag_name": "v0.9.5"}})
+    monkeypatch.setattr(runtime_catalog, "_read_github_cache", lambda url: {"etag": "x", "body": {"tag_name": "v0.9.5"}})
     monkeypatch.setattr(rm.time, "sleep", lambda _s: None)
 
     def offline(*_a: object, **_k: object) -> None:
         raise requests.ConnectionError("down")
 
-    monkeypatch.setattr(rm, "_request_github_with_validated_redirects", offline)
-    monkeypatch.setattr(rm, "optiscaler_downloaded", lambda: False)
+    monkeypatch.setattr(runtime_catalog, "_request_github_with_validated_redirects", offline)
+    monkeypatch.setattr(runtime_catalog, "optiscaler_downloaded", lambda: False)
     monkeypatch.setattr(updates, "check_app_update", lambda **_k: _app_info(has_update=False))
     res = updates.check_all(("optiscaler",))
     assert res["optiscaler"]["latest"] == "v0.9.5" and res["optiscaler"]["stale"]
@@ -91,8 +91,8 @@ def test_cached_github_answer_marks_the_component_stale(monkeypatch: pytest.Monk
 
 def test_optiscaler_versions_reads_the_cache_and_force_asks_again(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
-    monkeypatch.setattr(rm, "optiscaler_downloaded", lambda: True)
-    monkeypatch.setattr(rm, "_fetch_json", lambda url: calls.append(url) or {"tag_name": "v0.9.5"})
+    monkeypatch.setattr(runtime_catalog, "optiscaler_downloaded", lambda: True)
+    monkeypatch.setattr(runtime_catalog, "_fetch_json", lambda url: calls.append(url) or {"tag_name": "v0.9.5"})
     rm._update_versions(lambda d: d.update(optiscaler_installed_version="v0.9.4"))
     assert rm.optiscaler_versions() == ("v0.9.4", "v0.9.5")
     assert rm.optiscaler_versions() == ("v0.9.4", "v0.9.5") and len(calls) == 1  # 24 h cache
@@ -245,13 +245,13 @@ class _FakeWorker:
 
 def test_app_check_uses_the_cached_release_when_github_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
     body = {"tag_name": "v99.0.0", "assets": [], "html_url": "https://github.com/murilogiatti/home2play/releases"}
-    monkeypatch.setattr(rm, "_read_github_cache", lambda url: {"etag": "x", "body": body})
+    monkeypatch.setattr(runtime_catalog, "_read_github_cache", lambda url: {"etag": "x", "body": body})
     monkeypatch.setattr(rm.time, "sleep", lambda _s: None)
 
     def offline(*_a: object, **_k: object) -> None:
         raise requests.ConnectionError("down")
 
-    monkeypatch.setattr(rm, "_request_github_with_validated_redirects", offline)
+    monkeypatch.setattr(runtime_catalog, "_request_github_with_validated_redirects", offline)
     res = updates.check_all(())
     assert res["app"]["latest"] == "99.0.0" and res["app"]["stale"] and not res["app"]["error"]
     assert res["app"]["reason"] == "not_appimage"  # tests run from source, not an AppImage

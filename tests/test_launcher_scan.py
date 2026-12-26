@@ -362,13 +362,13 @@ def test_cleanup_roots_leave_out_configured_ones(tmp_path, monkeypatch):
     """Config-derived roots can be broad (~/Games): they find prefixes, never list them to delete."""
     from pathlib import Path
 
-    from home2play import cleanup, launcher_scan, steam_prefixes
+    from home2play import cleanup_scan, launcher_scan, steam_prefixes
 
     extra = tmp_path / "Games"
     monkeypatch.setattr(launcher_scan, "configured_prefix_roots", lambda home: [extra])
     assert extra in steam_prefixes.external_prefix_roots()
     assert extra not in steam_prefixes.external_prefix_roots(include_configured=False)
-    assert "external_prefix_roots(include_configured=False)" in Path(cleanup.__file__).read_text(encoding="utf-8")
+    assert "external_prefix_roots(include_configured=False)" in Path(cleanup_scan.__file__).read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("windows_path", [r"C:\Games\RPG\game.exe", "drive_c/Games/RPG/game.exe"])
