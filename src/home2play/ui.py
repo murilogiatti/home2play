@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 from PySide6.QtCore import (
     QCoreApplication,
+    QEventLoop,
     QLibraryInfo,
     QSettings,
     Qt,
@@ -1157,6 +1158,31 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         worker.finished.connect(_finished)
         worker.start()
 
+    def _probe_network_available(self) -> bool:
+        """Run is_network_available() on a worker thread so Qt stays responsive during DNS/socket waits."""
+        result: list[bool] = [False]
+        done: list[bool] = [False]
+        loop = QEventLoop(self)
+        worker = SteamOpWorker(lambda: bool(is_network_available()), read_only=True)
+        self._track_worker(worker)
+
+        def _ok(val: object) -> None:
+            result[0] = bool(val)
+            done[0] = True
+            loop.quit()
+
+        def _stop(_err: object = None) -> None:
+            done[0] = True
+            loop.quit()
+
+        worker.finished_ok.connect(_ok)
+        worker.failed.connect(_stop)
+        worker.finished.connect(_stop)
+        worker.start()
+        if not done[0]:
+            loop.exec(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+        return result[0]
+
     def _check_standalone_runtime_online(self, *, require_umu: bool = True) -> bool:
         """Ask whether to proceed when a required runtime is missing and connectivity is unknown."""
         from .runtime_manager import find_system_umu_run
@@ -1166,8 +1192,10 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             missing_parts.append("UMU-Proton")
         if require_umu and find_system_umu_run() is None and not get_umu_run_path().is_file():
             missing_parts.append("umu-launcher")
-        if not missing_parts or is_network_available():
+        if not missing_parts or self._probe_network_available():
             return True
+        if self._closing_pending or self._closed:
+            return False
         box = QMessageBox(
             QMessageBox.Icon.Warning, __app_name__,
             tr("standalone.offline_runtime_missing", missing=" + ".join(missing_parts)),

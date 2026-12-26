@@ -127,13 +127,33 @@ def configure_logging() -> None:
     threading.excepthook = _thread_excepthook
 
 
+_CLI_HELP = """\
+Usage: home2play [OPTIONS]
+       home2play run <uid> [args...]
+
+Launch the home2play GUI or run a lightweight CLI subcommand without starting Qt.
+
+Options:
+  -h, --help         Show this help message and exit
+  --version          Print the application version and exit
+  --doctor [--json]  Inspect system, Steam, runtime, and library health
+  --smoke-test       Start the GUI briefly to verify startup and exit
+
+Subcommands:
+  run <uid> [args...]  Launch an installed standalone game by manifest UID
+"""
+
+
 def run(argv: list[str] | None = None) -> NoReturn:
     """Entry point for both main.py and the 'home2play' console script.
 
-    Handles --version and --doctor without importing PySide6 or touching Qt/GL.
+    Handles --help, --version and --doctor without importing PySide6 or touching Qt/GL.
     """
     args = sys.argv[1:] if argv is None else list(argv)
     if args and args[0] == "run":
+        if len(args) == 2 and args[1] in ("-h", "--help"):
+            print("Usage: home2play run <uid> [args...]")
+            raise SystemExit(0)
         if len(args) < 2 or not args[1].strip():
             print("Usage: home2play run <uid> [args...]", file=sys.stderr)
             raise SystemExit(2)
@@ -142,6 +162,9 @@ def run(argv: list[str] | None = None) -> NoReturn:
         os.umask(0o077)  # caches, stamps and logs the runner creates stay private, as with launch.sh
         raise SystemExit(run_game(args[1], args[2:]))
 
+    if "-h" in args or "--help" in args:
+        print(_CLI_HELP, end="")
+        raise SystemExit(0)
     if "--version" in args:
         print(f"{__app_name__} {__version__}")
         raise SystemExit(0)

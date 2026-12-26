@@ -298,7 +298,16 @@ def test_standalone_offline_warning_defaults_to_cancel_and_allows_play(tmp_path:
         monkeypatch.setattr(ui_flow_library, "find_steam_root", lambda: None)
         monkeypatch.setattr(ui, "list_umu_proton_dirs", lambda: [])
         monkeypatch.setattr(ui_flow_library, "list_default_proton_dirs", lambda: [])
-        monkeypatch.setattr(ui, "is_network_available", lambda: False)
+        probe_off_ui: list[bool] = []
+        main_thread = app.thread()
+
+        def _offline_probe() -> bool:
+            from PySide6.QtCore import QThread
+
+            probe_off_ui.append(QThread.currentThread() is not main_thread)
+            return False
+
+        monkeypatch.setattr(ui, "is_network_available", _offline_probe)
         monkeypatch.setattr(win, "_confirm_play_with_low_memory", lambda _name: True)
         monkeypatch.setattr(win, "_close_stale_instance", lambda _key, _obj, start: start())
         exe = tmp_path / "game.exe"
@@ -313,7 +322,9 @@ def test_standalone_offline_warning_defaults_to_cancel_and_allows_play(tmp_path:
 
         def answer_warning() -> None:
             box = app.activeModalWidget()
-            assert isinstance(box, QMessageBox)
+            if not isinstance(box, QMessageBox):
+                QTimer.singleShot(10, answer_warning)
+                return
             warnings.append(box.text())
             assert box.defaultButton() is box.button(QMessageBox.StandardButton.Cancel)
             if len(warnings) == 1:
@@ -327,6 +338,7 @@ def test_standalone_offline_warning_defaults_to_cancel_and_allows_play(tmp_path:
         QTimer.singleShot(0, answer_warning)
         win._play_selected_game()
         assert len(launched) == 1 and len(warnings) == 2
+        assert probe_off_ui == [True, True]
         assert all("UMU-Proton" in text for text in warnings)
     finally:
         win.close()
