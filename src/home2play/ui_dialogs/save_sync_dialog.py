@@ -610,6 +610,7 @@ def build_saves_page(win: MainWindow) -> QWidget:
                 and res[0] > 0
                 and not _window_stopping()
             ):
+                win._save_archives_gen = int(getattr(win, "_save_archives_gen", 0)) + 1  # type: ignore[attr-defined]
                 win._save_archives_cache = res[1]  # type: ignore[attr-defined]
                 refresh_saves_page(win, after_play=False, scan_sources=False, archives=res[1])
             _finish_prune()
@@ -805,6 +806,7 @@ def _start_sources_scan(win: MainWindow) -> None:
     if win._save_sources_running:
         win._save_sources_pending = True
         return
+    scan_gen = int(getattr(win, "_save_archives_gen", 0))
     paths = win.paths
     base = collect_save_targets(win)
     default_sync = str(sync_dir())
@@ -848,8 +850,13 @@ def _start_sources_scan(win: MainWindow) -> None:
             win._external_save_targets = extra
             win._save_sizes = sizes
             win._save_sync_origins = origins  # type: ignore[attr-defined]
-            win._save_archives_cache = archives  # type: ignore[attr-defined]
-            refresh_saves_page(win, after_play=False, scan_sources=False, archives=archives)
+            if int(getattr(win, "_save_archives_gen", 0)) == scan_gen:
+                win._save_archives_cache = archives  # type: ignore[attr-defined]
+                fresh_archives: list[SaveArchiveEntry] | None = archives
+            else:
+                cached = getattr(win, "_save_archives_cache", None)
+                fresh_archives = list(cached) if isinstance(cached, list) else archives
+            refresh_saves_page(win, after_play=False, scan_sources=False, archives=fresh_archives)
         _maybe_rerun_pending()
 
     def _err(_e: str) -> None:
@@ -1000,13 +1007,24 @@ def _run(
     """Run job() in a worker with the window busy; on_ok(result) on the UI thread."""
     win._begin_busy()
     win.status_label.setText(status)
-    worker = SteamOpWorker(job, need_steam_closed=need_steam_closed, restart_if_was_running=False)
+
+    def _wrapped() -> tuple[object, list[SaveArchiveEntry]]:
+        res = job()
+        return res, list_save_archives()
+
+    worker = SteamOpWorker(_wrapped, need_steam_closed=need_steam_closed, restart_if_was_running=False)
     win._track_worker(worker)
 
-    def _done(res: object) -> None:
+    def _done(payload: object) -> None:
         win._end_busy()
         win.status_label.setText(tr("status.ready"))
-        refresh_saves_page(win, after_play=False)
+        if isinstance(payload, tuple) and len(payload) == 2:
+            res, archives = payload
+            win._save_archives_gen = int(getattr(win, "_save_archives_gen", 0)) + 1  # type: ignore[attr-defined]
+            refresh_saves_page(win, after_play=False, archives=archives)
+        else:
+            res = payload
+            refresh_saves_page(win, after_play=False)
         if not win._closing_pending:
             on_ok(res)
 
