@@ -9,22 +9,17 @@ import shutil
 import subprocess
 import time
 import zipfile
-from collections import Counter
 from collections.abc import Callable, Mapping
-from html import escape
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QCloseEvent, QDesktopServices, QFont, QPalette
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QDialog,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QInputDialog,
     QLabel,
-    QLineEdit,
     QMenu,
     QMessageBox,
     QPushButton,
@@ -32,8 +27,6 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QToolButton,
-    QTreeWidget,
-    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -49,9 +42,6 @@ from ..save_sync import (
     ExtraDirs,
     SaveArchiveEntry,
     SteamCloudAppMismatch,
-    StoredSyncCopy,
-    SyncDryRunPreview,
-    SyncGameTarget,
     SyncPlanItem,
     SyncRemoteChangedError,
     _game_slug_hashed,
@@ -83,13 +73,11 @@ from ..steam_vdf import shutdown_steam
 from ..ui_cards import (
     PlainMessageBox,
     _dialog_parent,
-    _format_worker_error,
     _is_wine_game_running,
     _pick_dir_async,
     _setting_bool,
     _SortableTableItem,
     ask_yes_no,
-    dialog_footer,
     format_size_bytes,
     page_layout,
     section_card,
@@ -98,7 +86,33 @@ from ..ui_cards import (
 from ..ui_kit import Banner, Collapsible, SideSplitter, UniformRowLayout, WrapCheckBox, link_button
 from ..ui_kit import label as kit_label
 from ..ui_workers import SteamOpWorker
-from ..ui_workers_library import close_steam_for_edit
+from .save_conflict_dialog import (
+    _SYNC_REASON_TRANSLATORS as _SYNC_REASON_TRANSLATORS,
+)
+from .save_conflict_dialog import (
+    ConflictResolutionDialog as ConflictResolutionDialog,
+)
+from .save_conflict_dialog import (
+    ask_conflict_choice,
+    confirm_sync_game,
+    format_version_date,
+    local_saves_line,
+    localize_sync_reason,
+    newer_elsewhere_note,
+)
+from .save_conflict_dialog import (
+    describe_shared_versions as describe_shared_versions,
+)
+from .save_conflict_dialog import (
+    show_sync_preview as show_sync_preview,
+)
+from .save_folder_sync_dialog import FolderSaveSyncDialog, FolderSyncOps
+
+_ask_conflict_choice = ask_conflict_choice
+_format_version_date = format_version_date
+_local_saves_line = local_saves_line
+_localize_sync_reason = localize_sync_reason
+_newer_elsewhere_note = newer_elsewhere_note
 
 if TYPE_CHECKING:
     from ..ui import MainWindow
@@ -120,22 +134,6 @@ class SaveTarget(NamedTuple):
     source: str = "deckinstall"  # deckinstall, shortcut, steam, heroic, lutris, bottles, hydra, umu, nexus
     extra_dirs: ExtraDirs = ()  # e.g. Steam's local cloud folder
 
-
-
-def _format_version_date(ts: float) -> str:
-    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts > 0 else "?"
-
-
-def describe_shared_versions(heads: tuple[Any, ...]) -> str:
-    """One line per shared version: device, date, size and number of files."""
-    lines = []
-    for head in heads:
-        lines.append(tr(
-            "save_sync.version_line", device=head.device_label or "?", date=_format_version_date(head.created_at),
-            size=format_size_bytes(head.uncompressed_bytes or head.stored_bytes), files=head.file_count,
-            version=head.app_version or "?",
-        ))
-    return "\n".join(lines)
 
 def source_label(source: str) -> str:
     """Name shown in the "Origin" column."""
@@ -428,88 +426,6 @@ class _SavesResponsiveFilter(QObject):
         return super().eventFilter(watched, event)
 
 
-_PREVIEW_FILES_SHOWN = 8
-
-
-def show_sync_preview(
-    parent: QWidget, rows: list[tuple[SyncPlanItem, SyncDryRunPreview]], action_labels: dict[str, str]
-) -> None:
-    """The dry-run of Sync Now as a tree: one line per game (what happens, files, size), its reason in
-    grey underneath and the first files below. Nothing here changes any save."""
-    dlg = QDialog(parent)
-    dlg.setWindowTitle(tr("save_sync.preview_title"))
-    from ..ui_cards import clamp_dialog_size
-
-    clamp_dialog_size(dlg, 760, 520, parent)
-    lay = QVBoxLayout(dlg)
-    lay.setSpacing(10)
-    lay.addWidget(kit_label(tr("save_sync.preview_intro"), "H2", wrap=True))
-    counts: dict[str, int] = {}
-    for _item, pv in rows:
-        label = action_labels.get(pv.action, "")
-        counts[label] = counts.get(label, 0) + 1
-    if counts:
-        lay.addWidget(kit_label("   ·   ".join(f"{k}: {v}" for k, v in counts.items()), "MutedText", wrap=True))
-    else:
-        lay.addWidget(kit_label(tr("save_sync.preview_nothing"), "MutedText", wrap=True))
-
-    tree = QTreeWidget()
-    tree.setColumnCount(4)
-    tree.setHeaderLabels([
-        tr("add.detected_name_column"), tr("save_sync.preview_col_what"),
-        tr("save_sync.preview_col_files"), tr("maint.column_size"),
-    ])
-    tree.setRootIsDecorated(True)
-    tree.setUniformRowHeights(False)
-    tree.setSelectionMode(QTreeWidget.SelectionMode.NoSelection)
-    tree.setEditTriggers(QTreeWidget.EditTrigger.NoEditTriggers)
-    head = tree.header()
-    head.setStretchLastSection(False)
-    head.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-    head.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-    for col in (2, 3):
-        head.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
-    tree.setTextElideMode(Qt.TextElideMode.ElideMiddle)
-    muted = tree.palette().color(QPalette.ColorRole.PlaceholderText)
-    right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-    bold = QFont(tree.font())
-    bold.setBold(True)
-    for item, pv in rows:
-        top = QTreeWidgetItem([
-            pv.game_name, action_labels.get(pv.action, ""), str(len(pv.files)), format_size_bytes(pv.total_bytes),
-        ])
-        top.setFont(0, bold)
-        top.setTextAlignment(2, right)
-        top.setTextAlignment(3, right)
-        tree.addTopLevelItem(top)
-        reason = item.reason if item.action == pv.action else pv.reason
-        extra = tr("save_sync.preview_registry", count=pv.registry_entries) if pv.registry_entries else ""
-        note = "  ·  ".join(t for t in (reason, extra) if t)
-        if note:
-            line = QTreeWidgetItem([note])
-            line.setForeground(0, muted)
-            top.addChild(line)
-            line.setFirstColumnSpanned(True)
-        for f in pv.files[:_PREVIEW_FILES_SHOWN]:
-            tail = "/".join(f.rel_path.replace("\\", "/").split("/")[-3:])  # the game folder and the file
-            child = QTreeWidgetItem([tail, "", "", format_size_bytes(f.size_bytes)])
-            child.setToolTip(0, f.rel_path)
-            child.setTextAlignment(3, right)
-            top.addChild(child)
-        if len(pv.files) > _PREVIEW_FILES_SHOWN:
-            more = QTreeWidgetItem([tr("save_sync.preview_more_files", extra=len(pv.files) - _PREVIEW_FILES_SHOWN)])
-            more.setForeground(0, muted)
-            top.addChild(more)
-            more.setFirstColumnSpanned(True)
-        top.setExpanded(True)
-    lay.addWidget(tree, 1)
-    btn_ok = QPushButton(tr("proton_mgr.btn_close"))
-    btn_ok.clicked.connect(dlg.accept)
-    lay.addLayout(dialog_footer(btn_ok))
-    dlg.exec()
-    dlg.deleteLater()
-
-
 def build_saves_page(win: MainWindow) -> QWidget:
     """The Saves page: protection banner, per-game table, other-devices sync, and collapsible settings."""
     page, layout = page_layout(tr("saves.page_title"), tr("saves.page_subtitle"))
@@ -663,8 +579,25 @@ def build_saves_page(win: MainWindow) -> QWidget:
         prev = snapshot_keep(win.settings)
         new_val = int(value)
         win.settings.setValue(KEEP_KEY, new_val)
-        if new_val < prev and prune_all_snapshots(new_val) > 0:
-            refresh_saves_page(win, after_play=False, scan_sources=False)
+        if new_val < prev and not getattr(win, "_closing_pending", False):
+            def _prune_job() -> tuple[int, list[SaveArchiveEntry]]:
+                removed = prune_all_snapshots(new_val)
+                return removed, (list_save_archives() if removed > 0 else [])
+
+            def _prune_done(res: object) -> None:
+                if (
+                    isinstance(res, tuple)
+                    and len(res) == 2
+                    and res[0] > 0
+                    and not getattr(win, "_closing_pending", False)
+                ):
+                    win._save_archives_cache = res[1]  # type: ignore[attr-defined]
+                    refresh_saves_page(win, after_play=False, scan_sources=False, archives=res[1])
+
+            worker = SteamOpWorker(_prune_job)
+            win._track_worker(worker)
+            worker.finished_ok.connect(_prune_done)
+            worker.start()
 
     spin_keep.valueChanged.connect(_on_keep_changed)
     keep_row.addWidget(spin_keep)
@@ -740,11 +673,16 @@ def update_saves_action_states(win: MainWindow) -> None:
         win.btn_saves_backup_missing.setEnabled(idle)
 
 
-def refresh_saves_page(win: MainWindow, after_play: bool = True, scan_sources: bool = True) -> None:
+def refresh_saves_page(
+    win: MainWindow,
+    after_play: bool = True,
+    scan_sources: bool = True,
+    archives: list[SaveArchiveEntry] | None = None,
+) -> None:
     """Reload the per-game table; with after_play, snapshot games played since the last look.
 
-    With scan_sources, Steam/Hydra/UMU/Nexus games and the current save sizes are looked up in a
-    worker, and the table is filled again when they arrive.
+    With scan_sources, Steam/Hydra/UMU/Nexus games, save archives and current save sizes are
+    looked up in a worker, and the table is filled again when they arrive.
     """
     if not hasattr(win, "saves_list"):
         return  # the page is not built yet
@@ -752,7 +690,16 @@ def refresh_saves_page(win: MainWindow, after_play: bool = True, scan_sources: b
     if scan_sources:
         _start_sources_scan(win)
     selected = _selected_row(win)
-    rows = build_save_rows(targets, list_save_archives())
+    if archives is not None:
+        archive_list = archives
+        win._save_archives_cache = archive_list  # type: ignore[attr-defined]
+    elif scan_sources:
+        cached = getattr(win, "_save_archives_cache", None)
+        archive_list = list(cached) if isinstance(cached, list) else []
+    else:
+        archive_list = list_save_archives()
+        win._save_archives_cache = archive_list  # type: ignore[attr-defined]
+    rows = build_save_rows(targets, archive_list)
     from .. import save_sync_repo as repo
 
     table = win.saves_list
@@ -852,7 +799,8 @@ def _start_sources_scan(win: MainWindow) -> None:
                 sizes[skey] = sz
                 sizes.setdefault(_slugify(t.name), sz)
         origins = _scan_sync_origins(sync_roots, repo.device_label())
-        return extra, sizes, origins
+        archives = list_save_archives()
+        return extra, sizes, origins, archives
 
     worker = SteamOpWorker(_job)
     win._track_worker(worker)
@@ -865,9 +813,13 @@ def _start_sources_scan(win: MainWindow) -> None:
 
     def _done(res: object) -> None:
         win._save_sources_running = False
-        if isinstance(res, tuple) and not win._closing_pending:
-            win._external_save_targets, win._save_sizes, win._save_sync_origins = res  # type: ignore[attr-defined]
-            refresh_saves_page(win, after_play=False, scan_sources=False)
+        if isinstance(res, tuple) and len(res) == 4 and not win._closing_pending:
+            extra, sizes, origins, archives = res
+            win._external_save_targets = extra
+            win._save_sizes = sizes
+            win._save_sync_origins = origins  # type: ignore[attr-defined]
+            win._save_archives_cache = archives  # type: ignore[attr-defined]
+            refresh_saves_page(win, after_play=False, scan_sources=False, archives=archives)
         _maybe_rerun_pending()
 
     def _err(_e: str) -> None:
@@ -1571,787 +1523,58 @@ def _ludusavi_pick(win: MainWindow, *, export: bool) -> None:
     _pick_dir_async(_dialog_parent(win), tr("saves.pick_export"), start, _picked)
 
 
-_SYNC_REASON_TRANSLATORS: dict[str, Callable[[dict[str, str]], str]] = {
-    "match": lambda _p: tr("save_sync.reason_match"),
-    "local_only": lambda _p: tr("save_sync.reason_local_only"),
-    "remote_only": lambda _p: tr("save_sync.reason_remote_only"),
-    "local_changed": lambda _p: tr("save_sync.reason_local_changed"),
-    "remote_changed": lambda _p: tr("save_sync.reason_remote_changed"),
-    "both_changed": lambda _p: tr("save_sync.reason_both_changed"),
-    "no_base": lambda _p: tr("save_sync.reason_no_base"),
-    "none": lambda _p: tr("save_sync.reason_none"),
-    "arriving": lambda _p: tr("save_sync.reason_arriving"),
-    "diverged": lambda _p: tr("save_sync.reason_diverged"),
-    "multi_heads": lambda p: tr("save_sync.reason_multi_heads", count=p.get("count", "")),
-    "identity_save_id": lambda _p: tr("save_sync.reason_identity_save_id"),
-    "identity_appid": lambda p: tr(
-        "save_sync.reason_identity_appid",
-        appids=p.get("appids", ""),
-        steam_appid=p.get("steam_appid", ""),
-    ),
-    "sync_root_unavailable": lambda p: tr("save_sync.reason_sync_root_unavailable", detail=p.get("detail", "")),
-    "excluded": lambda _p: tr("save_sync.reason_excluded"),
-}
-
-
-def _localize_sync_reason(
-    reason_or_item: SyncPlanItem | str,
-    reason_code: str = "",
-    reason_params: tuple[tuple[str, str], ...] = (),
-) -> str:
-    """Translate sync plan reasons using stable reason codes produced by save_sync."""
-    if isinstance(reason_or_item, SyncPlanItem):
-        code = reason_or_item.reason_code
-        params = dict(reason_or_item.reason_params)
-        fallback = reason_or_item.reason
-    else:
-        code = reason_code
-        params = dict(reason_params)
-        fallback = reason_or_item
-
-    translator = _SYNC_REASON_TRANSLATORS.get(code)
-    text = translator(params) if translator is not None else fallback
-    if translator is not None and (waiting := params.get("waiting")):
-        text = f"{text} {tr('save_sync.reason_waiting_note', count=waiting)}"
-    return text
-
-
-def _newer_elsewhere_note(item: SyncPlanItem) -> str:
-    """The LAN copies hold a newer version than the folder this plan compared with."""
-    head = item.newer_elsewhere
-    if head is None:
-        return ""
-    return tr(
-        "save_sync.reason_newer_in_lan", device=head.device_label or "?", date=_format_version_date(head.created_at),
-    )
-
-
-def _local_saves_line(item: SyncPlanItem) -> str:
-    """When this device's saves last changed and how big they are, to weigh against the shared ones."""
-    newest = newest_save_mtime(item.prefix_dir, item.game_name, item.game_dir, item.steam_appid, item.extra_dirs)
-    size, files = saves_size(
-        item.prefix_dir, item.extra_dirs, game_name=item.game_name, game_dir=item.game_dir,
-        steam_appid=item.steam_appid,
-    )
-    return tr(
-        "save_sync.local_version_line", date=_format_version_date(newest), size=format_size_bytes(size), files=files,
-    )
-
-
-def _ask_conflict_choice(parent: QWidget, item: SyncPlanItem, local_line: str = "") -> str:
-    """Show a vertical conflict-resolution dialog so long device labels never clip inside buttons.
-
-    Returns ``"PUSH_RESOLVE"``, ``"PULL:<rev_id>"``, or ``""`` when skipped/cancelled.
-    """
-    from ..ui_cards import clamp_dialog_size
-
-    box = QDialog(parent)
-    box.setWindowTitle(tr("save_sync.conflict_title"))
-    clamp_dialog_size(box, 580, 440, parent)
-    box.setMinimumWidth(460)
-
-    lay = QVBoxLayout(box)
-    lay.setContentsMargins(16, 14, 16, 14)
-    lay.setSpacing(10)
-
-    prompt = QLabel(tr("save_sync.conflict_prompt", name=item.game_name, reason=_localize_sync_reason(item)))
-    prompt.setWordWrap(True)
-    lay.addWidget(prompt)
-    if item.newer_elsewhere is not None:
-        newer = QLabel(_newer_elsewhere_note(item))
-        newer.setWordWrap(True)
-        lay.addWidget(newer)
-
-    choose_lbl = QLabel(tr("save_sync.conflict_choose"))
-    choose_lbl.setObjectName("MutedText")
-    lay.addWidget(choose_lbl)
-
-    choice = [""]
-
-    def _pick(val: str) -> None:
-        choice[0] = val
-        box.accept()
-
-    heads: list[Any] = list(item.heads)
-    for head in heads:
-        label = (
-            tr(
-                "save_sync.conflict_use_version",
-                device=head.device_label or "?",
-                date=_format_version_date(head.created_at),
-            )
-            if (len(heads) > 1 or head.device_label)
-            else tr("save_sync.conflict_use_remote")
-        )
-        btn = QPushButton(label)
-        btn.clicked.connect(lambda _checked=False, rid=head.rev_id: _pick(f"PULL:{rid}"))
-        lay.addWidget(btn)
-        detail = QLabel(describe_shared_versions((head,)))
-        detail.setObjectName("MutedText")
-        detail.setWordWrap(True)
-        detail.setContentsMargins(12, 0, 0, 4)
-        lay.addWidget(detail)
-
-    btn_push = QPushButton(tr("save_sync.conflict_keep_local"))
-    btn_push.clicked.connect(lambda _checked=False: _pick("PUSH_RESOLVE"))
-    lay.addWidget(btn_push)
-    local_detail = QLabel(local_line or _local_saves_line(item))
-    local_detail.setObjectName("MutedText")
-    local_detail.setWordWrap(True)
-    local_detail.setContentsMargins(12, 0, 0, 4)
-    lay.addWidget(local_detail)
-
-    lay.addStretch(1)
-    foot = QHBoxLayout()
-    foot.addStretch(1)
-    btn_skip = QPushButton(tr("save_sync.conflict_skip"))
-    btn_skip.setDefault(True)
-    btn_skip.clicked.connect(box.reject)
-    foot.addWidget(btn_skip)
-    lay.addLayout(foot)
-
-    box.adjustSize()
-    box.exec()
-    box.deleteLater()
-    return choice[0]
-
 
 def _confirm_sync_game(
-    item: SyncPlanItem, *, sending: bool, local_device: str, peer_running: Mapping[str, str],
+    item: SyncPlanItem,
+    *,
+    sending: bool,
+    local_device: str,
+    peer_running: Mapping[str, str],
     confirm: Callable[[str], bool],
 ) -> tuple[bool, bool]:
-    """Return whether to sync and whether the local game was already confirmed open."""
-    peer_device = peer_running.get(item.slug)
-    if not sending and peer_device is not None:
-        if not confirm(tr("lan_sync.peer_running", name=item.game_name, device=peer_device)):
-            return False, False
-    if running_game_prefixes((item.prefix_dir,)):
-        accepted = confirm(tr("save_sync.local_running", name=item.game_name, device=local_device))
-        return accepted, accepted
-    return True, False
+    return confirm_sync_game(
+        item,
+        sending=sending,
+        local_device=local_device,
+        peer_running=peer_running,
+        confirm=confirm,
+        running_prefixes_fn=running_game_prefixes,
+    )
 
 
 def open_save_sync_dialog(
-    win: MainWindow, *, folder_override: Path | None = None, peer_running: Mapping[str, str] | None = None,
+    win: MainWindow,
+    *,
+    folder_override: Path | None = None,
+    peer_running: Mapping[str, str] | None = None,
     review_old_versions: bool = False,
 ) -> None:
     """Open the folder-based Save Sync dialog, optionally starting the existing cleanup review."""
-    dlg_alive = {"open": True}
-    syncing = {"active": False}
-
-    class _BusySyncDialog(QDialog):
-        def reject(self) -> None:
-            if syncing["active"]:
-                return
-            super().reject()
-
-        def closeEvent(self, event: QCloseEvent) -> None:
-            if syncing["active"]:
-                event.ignore()
-                return
-            super().closeEvent(event)
-
-    dlg = _BusySyncDialog(_dialog_parent(win))
-    dlg.setWindowTitle(tr("save_sync.title"))
-    from .. import save_sync_repo as repo
-    from ..ui_cards import clamp_dialog_size
-
-    clamp_dialog_size(dlg, 780, 540, dlg.parentWidget())
-    local_device = repo.device_label()
-    running_on_peer = dict(peer_running or {})
-    lay = QVBoxLayout(dlg)
-
-    def _on_finished(_r: int) -> None:
-        dlg_alive["open"] = False
-
-    dlg.finished.connect(_on_finished)
-
-    folder_row = QHBoxLayout()
-    folder_row.addWidget(QLabel(tr("save_sync.folder_label")))
-    if folder_override is not None:
-        saved_dir = str(folder_override)
-    else:
-        default_sync = str(sync_dir())
-        saved_dir = str(win.settings.value("save_sync/folder", default_sync) or default_sync)
-    sync_dir_edit = QLineEdit(saved_dir)
-    btn_browse = QPushButton(tr("install.browse"))
-    folder_row.addWidget(sync_dir_edit, 1)
-    folder_row.addWidget(btn_browse)
-    lay.addLayout(folder_row)
-
-    plan_top = QHBoxLayout()
-    plan_top.addWidget(QLabel(tr("save_sync.plan_label")))
-    plan_top.addStretch()
-    btn_refresh = QPushButton(tr("save_sync.btn_refresh"))
-    btn_cleanup = QPushButton(tr("save_sync.btn_cleanup"))
-    btn_cleanup.setToolTip(tr("save_sync.cleanup_tip"))
-    plan_top.addWidget(btn_cleanup)
-    plan_top.addWidget(btn_refresh)
-    lay.addLayout(plan_top)
-
-    plan_list = QTableWidget(0, 4)
-    plan_list.setHorizontalHeaderLabels(
-        [
-            tr("add.detected_name_column"),
-            tr("save_sync.table_origin"),
-            tr("save_sync.table_action"),
-            tr("save_sync.table_reason"),
-        ]
+    ops = FolderSyncOps(
+        collect_targets=collect_save_targets,
+        snapshot_keep=snapshot_keep,
+        refresh_saves_page=refresh_saves_page,
+        confirm_steam_restore=_confirm_steam_restore,
+        pull_targets_cloud=_pull_targets_cloud,
+        steam_running_for_restore=_steam_running_for_restore,
+        plan_sync_all=plan_sync_all,
+        mark_newer_elsewhere=mark_newer_elsewhere,
+        list_unlinked_sync_copies=list_unlinked_sync_copies,
+        push_game_saves=push_game_saves,
+        pull_game_saves=pull_game_saves,
+        preview_sync_operation=preview_sync_operation,
+        running_game_prefixes=running_game_prefixes,
+        shutdown_steam=shutdown_steam,
+        saves_dir=saves_dir,
+        sync_dir=sync_dir,
+        ask_conflict_choice=_ask_conflict_choice,
     )
-    plan_list.verticalHeader().setVisible(False)
-    plan_list.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-    plan_list.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-    plan_list.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-    plan_list.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-    plan_list.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-    plan_list.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-    plan_list.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-    plan_list.horizontalHeader().setStretchLastSection(True)
-    plan_list.horizontalHeader().setSectionsClickable(True)
-    plan_list.setSortingEnabled(True)
-    lay.addWidget(plan_list, 1)
-
-    lbl_status = QLabel(tr("status.ready"))
-    lbl_status.setObjectName("MutedText")
-    lbl_status.setWordWrap(True)
-    lay.addWidget(lbl_status)
-
-    btn_preview = QPushButton(tr("save_sync.btn_preview"))
-    btn_preview.setEnabled(False)
-    btn_sync = QPushButton(tr("save_sync.btn_sync_now"))
-    btn_sync.setObjectName("primaryBtn")
-    btn_close = QPushButton(tr("proton_mgr.btn_close"))
-    btn_close.clicked.connect(dlg.reject)
-    lay.addLayout(dialog_footer(btn_sync, btn_close, left=(btn_preview,)))
-
-    no_saves_label = tr("save_sync.action_skip")
-    action_labels = {
-        "PUSH": tr("save_sync.action_push"),
-        "PULL": tr("save_sync.action_pull"),
-        "CONFLICT": tr("save_sync.action_conflict"),
-        "IN_SYNC": tr("save_sync.action_in_sync"),
-        "SKIP": no_saves_label,
-        "NO_SAVES": no_saves_label,
-        "EXCLUDED": tr("save_sync.action_excluded"),
-        "UNAVAILABLE": tr("save_sync.action_unavailable"),
-    }
-    action_order = {"CONFLICT": 0, "PULL": 1, "PUSH": 2}
-    current_plan: list[SyncPlanItem] = []
-    planned_root: Path | None = None
-    plan_summary = ""
-    local_lines: dict[tuple[str, str], str] = {}  # conflicts: this device's saves, read off the UI thread
-
-    def _collect_games_for_sync() -> list[SyncGameTarget]:
-        return [
-            SyncGameTarget(
-                game_name=t.name,
-                prefix_dir=t.prefix_dir,
-                game_dir=t.game_dir,
-                steam_appid=t.steam_appid,
-                extra_dirs=t.extra_dirs,
-                source=t.source,
-            )
-            for t in collect_save_targets(win)
-        ]
-
-    def _current_sync_root() -> Path:
-        raw = sync_dir_edit.text().strip() or str(sync_dir())
-        if folder_override is None:
-            win.settings.setValue("save_sync/folder", raw)
-        return Path(raw).expanduser()
-
-    plan_req = {"id": 0}
-
-    class _PlanSyncWorker(QThread):
-        ready = Signal(int, list, list, object)  # tuple keys cannot pass through QVariantMap
-        failed = Signal(int, str)
-
-        def __init__(
-            self, req_id: int, games: list[SyncGameTarget], sync_root: Path
-        ) -> None:
-            super().__init__()
-            self._req_id = req_id
-            self._games = games
-            self._sync_root = sync_root
-
-        def run(self) -> None:
-            try:
-                if self.isInterruptionRequested():
-                    return
-                items = plan_sync_all(self._games, self._sync_root)
-                if self.isInterruptionRequested():
-                    return
-                items = mark_newer_elsewhere(items, self._sync_root, saves_dir() / "lan_sync_replica")
-                if self.isInterruptionRequested():
-                    return
-                copies = list_unlinked_sync_copies(self._sync_root, items)
-                lines = {
-                    (item.slug, str(item.prefix_dir)): _local_saves_line(item)
-                    for item in items if item.action == "CONFLICT"
-                }
-                if not self.isInterruptionRequested():
-                    self.ready.emit(self._req_id, items, copies, lines)
-            except Exception as exc:
-                self.failed.emit(self._req_id, _format_worker_error(exc))
-
-    def _plan_item_origin(item: SyncPlanItem | StoredSyncCopy) -> str:
-        devices = list(
-            dict.fromkeys((h.device_label or "").strip() for h in item.heads if (h.device_label or "").strip())
-        )
-        return " / ".join(devices) if devices else "—"
-
-    def _apply_plan_items(items: list[SyncPlanItem], copies: list[StoredSyncCopy]) -> None:
-        nonlocal plan_summary
-        plan_list.setSortingEnabled(False)
-        plan_list.clearSpans()
-        plan_list.setRowCount(0)
-        current_plan.clear()
-        current_plan.extend(items)
-        counts = Counter(item.action for item in items)
-        plan_summary = tr(
-            "save_sync.plan_summary",
-            pull=counts["PULL"], push=counts["PUSH"], conflict=counts["CONFLICT"], ok=counts["IN_SYNC"],
-        ) + "\n" + tr("save_sync.plan_safety")
-        if copies:
-            plan_summary += "\n" + tr("save_sync.backups_without_install", count=len(copies))
-        lbl_status.setText(plan_summary)
-        if not items and not copies:
-            plan_list.setRowCount(1)
-            plan_list.setSpan(0, 0, 1, 4)
-            empty = QTableWidgetItem(tr("save_sync.no_games"))
-            empty.setFlags(Qt.ItemFlag.NoItemFlags)
-            plan_list.setItem(0, 0, empty)
-            btn_sync.setEnabled(False)
-            btn_preview.setEnabled(False)
-            return
-        rows: list[SyncPlanItem | StoredSyncCopy] = [*items, *copies]
-        for row, item in enumerate(rows):
-            plan_list.insertRow(row)
-            it = QTableWidgetItem(item.game_name)
-            it.setData(Qt.ItemDataRole.UserRole, item)
-            plan_list.setItem(row, 0, it)
-            origin_text = _plan_item_origin(item)
-            origin_cell = QTableWidgetItem(origin_text)
-            origin_cell.setToolTip(f"<qt>{escape(origin_text)}</qt>")
-            plan_list.setItem(row, 1, origin_cell)
-            if isinstance(item, StoredSyncCopy):
-                order = len(action_order) + 1
-                action = tr("save_sync.action_backup_only")
-                localized_reason = tr("save_sync.reason_backup_only")
-            else:
-                order = action_order.get(item.action, len(action_order))
-                action = action_labels.get(item.action, "")
-                localized_reason = _localize_sync_reason(item)
-                if item.newer_elsewhere is not None:
-                    localized_reason += " " + _newer_elsewhere_note(item)
-            plan_list.setItem(row, 2, _SortableTableItem(action, sort_key=order))
-            reason = QTableWidgetItem(localized_reason)
-            reason.setToolTip(localized_reason)
-            plan_list.setItem(row, 3, reason)
-        plan_list.horizontalHeader().setSortIndicator(2, Qt.SortOrder.AscendingOrder)
-        plan_list.setSortingEnabled(True)
-        btn_sync.setEnabled(any(counts[action] for action in action_order))
-        btn_preview.setEnabled(bool(items))
-
-    def _refresh_plan() -> None:
-        nonlocal planned_root
-        if not dlg_alive["open"] or win._closing_pending or syncing["active"]:
-            return
-        plan_req["id"] += 1
-        req_id = plan_req["id"]
-        sync_root = _current_sync_root()
-        games = _collect_games_for_sync()
-        planned_root = None
-        btn_sync.setEnabled(False)
-        btn_preview.setEnabled(False)
-        btn_refresh.setEnabled(False)
-        lbl_status.setText(tr("save_sync.loading_plan"))
-
-        worker = _PlanSyncWorker(req_id, games, sync_root)
-        win._track_worker(worker)
-
-        def _on_plan_ready(
-            r_id: int, items: list[SyncPlanItem], copies: list[StoredSyncCopy], lines: dict[tuple[str, str], str],
-        ) -> None:
-            nonlocal planned_root
-            if not dlg_alive["open"] or win._closing_pending or syncing["active"] or r_id != plan_req["id"]:
-                return
-            local_lines.clear()
-            local_lines.update(lines)
-            btn_refresh.setEnabled(True)
-            planned_root = sync_root
-            _apply_plan_items(items, copies)
-
-        def _on_plan_err(r_id: int, err: str) -> None:
-            if not dlg_alive["open"] or win._closing_pending or syncing["active"] or r_id != plan_req["id"]:
-                return
-            btn_refresh.setEnabled(True)
-            lbl_status.setText(tr("save_sync.error", err=err))
-
-        worker.ready.connect(_on_plan_ready)
-        worker.failed.connect(_on_plan_err)
-        worker.start()
-
-    def _on_browse() -> None:
-        def _picked(picked: str) -> None:
-            if picked and dlg_alive["open"] and not win._closing_pending and not syncing["active"]:
-                sync_dir_edit.setText(picked)
-                _refresh_plan()
-
-        _pick_dir_async(dlg, tr("save_sync.pick_folder"), _current_sync_root(), _picked)
-
-    class _FolderSaveSyncWorker(QThread):
-        status = Signal(str)
-        confirmation = Signal(str, bool, object)
-        finished_ok = Signal(int, int, list)
-        failed = Signal(str)
-
-        def __init__(
-            self,
-            ops: list[tuple[SyncPlanItem, str]],
-            sync_root: Path,
-            max_keep: int,
-        ) -> None:
-            super().__init__()
-            self._ops = ops
-            self._sync_root = sync_root
-            self._max_keep = max_keep
-            self.closed_steam = False
-
-        def _confirm(self, message: str, *, close_steam: bool = False) -> bool:
-            answer: list[bool] = [False]
-            self.confirmation.emit(message, close_steam, answer)
-            return answer[0] and not self.isInterruptionRequested()
-
-        def run(self) -> None:
-            try:
-                pushed = 0
-                pulled = 0
-                errors: list[str] = []
-                for item, action in self._ops:
-                    if self.isInterruptionRequested():
-                        break
-                    sending = action in ("PUSH", "PUSH_RESOLVE")
-                    proceed, confirmed_open = _confirm_sync_game(
-                        item, sending=sending, local_device=local_device, peer_running=running_on_peer,
-                        confirm=self._confirm,
-                    )
-                    if not proceed:
-                        continue
-                    self.status.emit(
-                        tr("save_sync.syncing_game", name=item.game_name,
-                           action=action_labels["PUSH" if sending else "PULL"])
-                    )
-                    try:
-                        expected_heads = frozenset(h.rev_id for h in item.heads)
-                        pull_rev = action.split(":", 1)[1] if action.startswith("PULL:") else ""
-                        if sending:
-                            if (
-                                push_game_saves(
-                                    item.game_name,
-                                    item.prefix_dir,
-                                    self._sync_root,
-                                    game_dir=item.game_dir,
-                                    steam_appid=item.steam_appid,
-                                    extra_dirs=item.extra_dirs,
-                                    resolve_heads=action == "PUSH_RESOLVE",
-                                    expected_heads=expected_heads,
-                                )
-                                is not None
-                            ):
-                                pushed += 1
-                        elif action == "PULL" or pull_rev:
-                            if item.source == "nexus" and is_nexus_running():
-                                raise RuntimeError(tr("saves.nexus_running"))
-                            has_cloud = _pull_targets_cloud(item, pull_rev)
-                            if has_cloud and _steam_running_for_restore():
-                                if not self._confirm("", close_steam=True):
-                                    continue
-                                if close_steam_for_edit(_steam_running_for_restore, shutdown_steam, self.status.emit):
-                                    self.closed_steam = True
-                                if not confirmed_open:
-                                    proceed, _ = _confirm_sync_game(
-                                        item, sending=False, local_device=local_device, peer_running={},
-                                        confirm=self._confirm,
-                                    )
-                                    if not proceed:
-                                        continue
-                            if has_cloud and _steam_running_for_restore():
-                                raise RuntimeError(tr("saves.steam_running"))
-                            restored, _ = pull_game_saves(
-                                item.game_name,
-                                item.prefix_dir,
-                                self._sync_root,
-                                game_dir=item.game_dir,
-                                steam_appid=item.steam_appid,
-                                max_keep=self._max_keep,
-                                extra_dirs=item.extra_dirs,
-                                rev_id=pull_rev,
-                                steam_running=_steam_running_for_restore,
-                                expected_heads=expected_heads,
-                            )
-                            if restored > 0:
-                                pulled += 1
-                            if pull_rev and len(item.heads) > 1:
-                                # Publish the chosen saves only if the reviewed versions are still current.
-                                push_game_saves(
-                                    item.game_name, item.prefix_dir, self._sync_root,
-                                    game_dir=item.game_dir, steam_appid=item.steam_appid,
-                                    extra_dirs=item.extra_dirs, resolve_heads=True,
-                                    expected_heads=expected_heads,
-                                )
-                    except SyncRemoteChangedError:
-                        errors.append(tr("save_sync.remote_changed", name=item.game_name))
-                    except Exception as exc:
-                        errors.append(f"{item.game_name}: {_format_worker_error(exc)}")
-                self.finished_ok.emit(pushed, pulled, errors)
-            except Exception as exc:
-                self.failed.emit(_format_worker_error(exc))
-
-    def _on_sync_now() -> None:
-        if syncing["active"] or win._steam_busy or win._closing_pending:
-            return
-        sync_root = _current_sync_root()
-        if sync_root != planned_root:
-            _refresh_plan()
-            return
-        req_id = plan_req["id"]
-        ops: list[tuple[SyncPlanItem, str]] = []
-        for item in list(current_plan):
-            if not dlg_alive["open"] or win._closing_pending:
-                return
-            if item.action in ("PUSH", "PULL"):
-                ops.append((item, item.action))
-            elif item.action == "CONFLICT":
-                choice = _ask_conflict_choice(dlg, item, local_lines.get((item.slug, str(item.prefix_dir)), ""))
-                if choice:
-                    ops.append((item, choice))
-
-        if not dlg_alive["open"] or win._closing_pending or req_id != plan_req["id"]:
-            return
-        if not ops:
-            PlainMessageBox.information(dlg, __app_name__, tr("save_sync.nothing_to_sync"))
-            return
-
-        keep = snapshot_keep(win.settings)
-        syncing["active"] = True
-        win._begin_busy()
-        for w in (btn_sync, btn_preview, btn_refresh, btn_browse, btn_close, sync_dir_edit):
-            w.setEnabled(False)
-        lbl_status.setText(tr("save_sync.syncing"))
-        worker = _FolderSaveSyncWorker(ops, sync_root, keep)
-        win._track_worker(worker)
-
-        def _finish_sync_state() -> None:
-            syncing["active"] = False
-            win._end_busy()
-            if not win._closing_pending:
-                refresh_saves_page(win, after_play=False)
-
-        def _ok(pushed: int, pulled: int, errors: list[str]) -> None:
-            _finish_sync_state()
-            if not dlg_alive["open"] or win._closing_pending:
-                return
-            for w in (btn_refresh, btn_browse, btn_close, sync_dir_edit):
-                w.setEnabled(True)
-            msg = tr("save_sync.done", pushed=pushed, pulled=pulled)
-            if errors:
-                msg += tr("save_sync.partial_errors", errs="\n".join(errors))
-            lbl_status.setText(msg.splitlines()[0])
-            _refresh_plan()
-            if errors:
-                PlainMessageBox.warning(dlg, __app_name__, msg)
-            else:
-                PlainMessageBox.information(dlg, __app_name__, msg)
-
-        def _err(err: str) -> None:
-            _finish_sync_state()
-            if not dlg_alive["open"] or win._closing_pending:
-                return
-            for w in (btn_sync, btn_refresh, btn_browse, btn_close, sync_dir_edit):
-                w.setEnabled(True)
-            btn_preview.setEnabled(bool(current_plan))
-            lbl_status.setText(tr("save_sync.error", err=err))
-            PlainMessageBox.critical(dlg, __app_name__, tr("save_sync.error", err=err))
-
-        def _on_sync_status(m: str) -> None:
-            if dlg_alive["open"]:
-                lbl_status.setText(m)
-
-        def _confirm_operation(message: str, close_steam: bool, answer: list[bool]) -> None:
-            if dlg_alive["open"] and not win._closing_pending:
-                answer[0] = _confirm_steam_restore(dlg) if close_steam else ask_yes_no(dlg, message)
-
-        worker.status.connect(_on_sync_status)
-        # Wait for the UI's answer before the worker reads or writes the game's saves.
-        worker.confirmation.connect(_confirm_operation, Qt.ConnectionType.BlockingQueuedConnection)
-        worker.finished_ok.connect(_ok)
-        worker.failed.connect(_err)
-        worker.start()
-
-    def _on_preview() -> None:
-        if syncing["active"]:
-            return
-        sync_root = _current_sync_root()
-        if sync_root != planned_root:
-            _refresh_plan()
-            return
-        req_id = plan_req["id"]
-        cur_item = plan_list.item(plan_list.currentRow(), 0)
-        selected_plan = cur_item.data(Qt.ItemDataRole.UserRole) if cur_item is not None else None
-        if isinstance(selected_plan, StoredSyncCopy):
-            PlainMessageBox.information(dlg, __app_name__, tr("save_sync.reason_backup_only"))
-            return
-        if isinstance(selected_plan, SyncPlanItem):
-            targets = [selected_plan]
-        else:
-            targets = [it for it in current_plan if it.action in action_order]
-            if not targets:
-                targets = list(current_plan)
-        if not targets:
-            PlainMessageBox.information(dlg, __app_name__, tr("save_sync.nothing_to_sync"))
-            return
-
-        btn_preview.setEnabled(False)
-        lbl_status.setText(tr("save_sync.preview_loading"))
-
-        class _PreviewSyncWorker(QThread):
-            ready = Signal(list)
-            failed = Signal(str)
-
-            def run(self) -> None:
-                try:
-                    previews: list[SyncDryRunPreview] = []
-                    for item in targets:
-                        if self.isInterruptionRequested():
-                            return
-                        action_arg = item.action if item.action in ("PUSH", "PULL") else None
-                        previews.append(
-                            preview_sync_operation(
-                                item.game_name,
-                                item.prefix_dir,
-                                sync_root,
-                                action=action_arg,
-                                game_dir=item.game_dir,
-                                steam_appid=item.steam_appid,
-                                extra_dirs=item.extra_dirs,
-                            )
-                        )
-                    if self.isInterruptionRequested():
-                        return
-                    self.ready.emit(previews)
-                except Exception as exc:
-                    self.failed.emit(_format_worker_error(exc))
-
-        p_worker = _PreviewSyncWorker()
-        win._track_worker(p_worker)
-
-        def _on_prev_ok(previews: list[SyncDryRunPreview]) -> None:
-            if not dlg_alive["open"] or win._closing_pending or syncing["active"] or req_id != plan_req["id"]:
-                return
-            btn_preview.setEnabled(True)
-            lbl_status.setText(plan_summary)
-            show_sync_preview(dlg, list(zip(targets, previews, strict=True)), action_labels)
-
-        def _on_prev_err(err: str) -> None:
-            if not dlg_alive["open"] or win._closing_pending or syncing["active"] or req_id != plan_req["id"]:
-                return
-            btn_preview.setEnabled(True)
-            lbl_status.setText(tr("save_sync.error", err=err))
-            PlainMessageBox.critical(dlg, __app_name__, tr("save_sync.error", err=err))
-
-        p_worker.ready.connect(_on_prev_ok)
-        p_worker.failed.connect(_on_prev_err)
-        p_worker.start()
-
-    btn_browse.clicked.connect(_on_browse)
-    btn_refresh.clicked.connect(_refresh_plan)
-
-    def _cleanup_old_versions() -> None:
-        """Show what a cleanup of old shared versions frees, and do it only when confirmed."""
-        from .. import save_sync_repo as repo
-
-        if syncing["active"] or win._closing_pending:
-            return
-        root = _current_sync_root()
-
-        def _plan() -> object:
-            try:
-                games = sorted(
-                    p for p in root.iterdir()
-                    if not p.is_symlink() and p.is_dir() and not p.name.startswith(".")
-                )
-            except OSError:
-                games = []
-            plans = [repo.plan_cleanup(g) for g in games]
-            return sum(pl.used_bytes for pl in plans), [pl for pl in plans if pl.remove]
-
-        def _planned(result: object) -> None:
-            if not dlg_alive["open"] or not isinstance(result, tuple):
-                return
-            used, plans = result
-            freed = sum(pl.freed_bytes for pl in plans)
-            count = sum(len(pl.remove) for pl in plans)
-            if not count:
-                PlainMessageBox.information(
-                    dlg, __app_name__, tr("save_sync.cleanup_nothing", used=format_size_bytes(used))
-                )
-                return
-            ans = PlainMessageBox.question(
-                dlg, __app_name__,
-                tr("save_sync.cleanup_confirm", used=format_size_bytes(used), count=count,
-                   games=len(plans), freed=format_size_bytes(freed), keep=repo.KEEP_ANCESTORS),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if ans != QMessageBox.StandardButton.Yes:
-                return
-            from ..ui_maintenance import _show_old_save_notices, save_review_roots
-            from ..ui_workers_maint import find_old_save_notices
-
-            roots = save_review_roots(win) if win._maint_scanned else ()
-
-            def _apply() -> object:
-                released = sum(repo.apply_cleanup(pl) for pl in plans)
-                notices = find_old_save_notices(roots, cancelled=lambda: False) if roots else None
-                return released, notices
-
-            def _finished(result: object) -> None:
-                if win._closing_pending or not isinstance(result, tuple):
-                    return
-                released, notices = result
-                if notices is not None:
-                    _show_old_save_notices(win, notices)
-                win.cleanup_space.refresh()
-                if dlg_alive["open"]:
-                    lbl_status.setText(tr("save_sync.cleanup_done", freed=format_size_bytes(released)))
-
-            def _cleanup_err(err: str) -> None:
-                if dlg_alive["open"]:
-                    lbl_status.setText(tr("worker.failed", err=err))
-
-            worker2 = SteamOpWorker(_apply)
-            win._track_worker(worker2)
-            worker2.finished_ok.connect(_finished)
-            worker2.failed.connect(_cleanup_err)
-            worker2.start()
-
-        def _plan_err(err: str) -> None:
-            if dlg_alive["open"]:
-                lbl_status.setText(tr("worker.failed", err=err))
-
-        worker = SteamOpWorker(_plan)
-        win._track_worker(worker)
-        worker.finished_ok.connect(_planned)
-        worker.failed.connect(_plan_err)
-        worker.start()
-
-    btn_cleanup.clicked.connect(_cleanup_old_versions)
-    btn_preview.clicked.connect(_on_preview)
-    btn_sync.clicked.connect(_on_sync_now)
-    sync_dir_edit.editingFinished.connect(_refresh_plan)
-    _refresh_plan()
-    if review_old_versions:
-        QTimer.singleShot(0, dlg, _cleanup_old_versions)
+    dlg = FolderSaveSyncDialog(
+        win,
+        ops,
+        folder_override=folder_override,
+        peer_running=peer_running,
+        review_old_versions=review_old_versions,
+    )
     dlg.exec()
     dlg.deleteLater()
