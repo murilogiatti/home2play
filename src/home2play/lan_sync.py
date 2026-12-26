@@ -36,14 +36,39 @@ from . import save_sync_repo
 from .app_paths import config_dir
 from .fsutil import FileIdentity, file_identity, file_lock, open_regular_fd
 from .i18n import tr
+from .lan_transport import (
+    DEFAULT_PORT as DEFAULT_PORT,
+)
+from .lan_transport import (
+    HEADER_DEADLINE_SECS as HEADER_DEADLINE_SECS,
+)
+from .lan_transport import (
+    PROTO_VERSION as PROTO_VERSION,
+)
+from .lan_transport import (
+    TRANSFER_BASE_SECS as TRANSFER_BASE_SECS,
+)
+from .lan_transport import (
+    TRANSFER_IDLE_SECS as TRANSFER_IDLE_SECS,
+)
+from .lan_transport import (
+    TRANSFER_MIN_BYTES_PER_SEC as TRANSFER_MIN_BYTES_PER_SEC,
+)
+from .lan_transport import (
+    DeadlineReader,
+    client_ssl_context,
+)
+from .lan_transport import (
+    format_address as format_address,
+)
+
+_DeadlineReader = DeadlineReader
+_client_ssl_context = client_ssl_context
 
 if TYPE_CHECKING:
     from .save_sync import SyncGameTarget
 
-# Below Linux's ephemeral range (32768-60999 by default), so an outgoing connection of another
-# program never holds the port; if it is still taken, the server falls back to a free port.
-DEFAULT_PORT = 28842
-DISCOVERY_PORT = 28842
+DISCOVERY_PORT = DEFAULT_PORT
 _DISCOVERY_MAX_BYTES = 256
 # Receive a whole UDP datagram so oversize packets can be rejected on every platform.
 _DISCOVERY_RECV_BYTES = 65535
@@ -51,7 +76,6 @@ _DISCOVERY_CGNAT = ipaddress.IPv4Network("100.64.0.0/10")
 _DISCOVERY_QUERIES_PER_SECOND = 64
 _DISCOVERY_RESPONSES_PER_SECOND = 16
 TRUSTED_PEERS_VERSION = 2
-PROTO_VERSION = "home2play-sync-v4"
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 PEER_ID_RE = re.compile(r"^[a-f0-9]{16,64}$")
 CERT_FP_RE = re.compile(r"^[a-f0-9]{64}$")
@@ -69,10 +93,6 @@ MAX_ZIP_DIRECTORY_BYTES = save_sync_repo.MAX_ZIP_DIRECTORY_BYTES
 MAX_REV_BYTES = MAX_ZIP_UNCOMPRESSED_BYTES + 2 * MAX_ZIP_DIRECTORY_BYTES
 TRANSFER_CHUNK_BYTES = 1024 * 1024
 TLS_RECORD_BYTES = 16 * 1024
-TRANSFER_IDLE_SECS = 60.0
-# Total upload deadline: fixed allowance plus the time at a slow-but-acceptable rate.
-TRANSFER_BASE_SECS = 120.0
-TRANSFER_MIN_BYTES_PER_SEC = 256 * 1024
 MAX_GAME_NAMES = 5000
 MAX_GAME_NAME_CHARS = 200
 REVISION_CACHE_ENTRIES = 512
@@ -93,7 +113,6 @@ MAX_HANDSHAKES = MAX_CONCURRENT_CONNS
 MAX_CONNS_PER_IP = 4
 MAX_TRUSTED_CONNS_PER_IP = 8
 MAX_PREAUTH_CONNS = 8
-HEADER_DEADLINE_SECS = 30.0
 MIN_FREE_DISK_BYTES = 1 * 1024 * 1024 * 1024  # 1 GiB minimum free space after PUT
 MAX_PEER_SESSION_BYTES = 8 * 1024 * 1024 * 1024
 _TRUSTED_PEERS_FILENAME = "lan_trusted_peers.json"
@@ -243,13 +262,6 @@ def parse_address(address: str) -> tuple[str, int]:
         return host, port
     except (ValueError, OSError) as exc:
         raise LanSyncError(tr("lan_sync.err_addr")) from exc
-
-
-def format_address(host: str, port: int) -> str:
-    """The address to show and type: the default port is left out, so it is just the IP."""
-    if port == DEFAULT_PORT:
-        return host
-    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
 
 
 def _certificate_fingerprint(pem: str) -> str:
@@ -629,6 +641,11 @@ def _revision_io_reason(exc: OSError | http.client.HTTPException) -> str:
     if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
         return "disk_full"
     return "transfer"
+
+
+def ensure_device_tls(trusted_path: Path | None = None) -> tuple[Path, Path, str]:
+    """Return a persistent per-device ECDSA P-256 TLS cert/key and SHA-256 fingerprint."""
+    return _ensure_device_tls(trusted_path)
 
 
 def _ensure_device_tls(trusted_path: Path | None = None) -> tuple[Path, Path, str]:
@@ -1366,97 +1383,6 @@ def _free_disk_bytes(path: Path) -> int:
     while not probe.exists() and probe.parent != probe:
         probe = probe.parent
     return shutil.disk_usage(probe).free
-
-
-class _DeadlineReader:
-    """Buffered reader wrapper enforcing a total monotonic deadline across slow reads."""
-
-    def __init__(self, rfile: Any, sock: Any, *, io_timeout: float = 15.0) -> None:
-        self._rfile = rfile
-        self._sock = sock
-        self._io_timeout = io_timeout
-        self._deadline = time.monotonic() + HEADER_DEADLINE_SECS
-        self._buf = bytearray()
-
-    def set_deadline(self, deadline: float) -> None:
-        self._deadline = deadline
-
-    def set_timeout(self, seconds: float) -> None:
-        self._io_timeout = seconds
-        self.set_deadline(time.monotonic() + seconds)
-
-    def set_transfer_timeout(self, length: int) -> None:
-        self._deadline = time.monotonic() + TRANSFER_BASE_SECS + length / TRANSFER_MIN_BYTES_PER_SEC
-        self._io_timeout = TRANSFER_IDLE_SECS
-
-    def read1(self, size: int) -> bytes:
-        if self._buf:
-            chunk = bytes(self._buf[:size])
-            del self._buf[:size]
-            return chunk
-        return self._fill_chunk(size)
-
-    def set_idle_only(self, idle_seconds: float) -> None:
-        self._io_timeout = idle_seconds
-        self._deadline = float("inf")
-        try:
-            self._sock.settimeout(max(0.01, idle_seconds))
-        except OSError:
-            pass
-
-    def _fill_chunk(self, need: int) -> bytes:
-        if self._deadline == float("inf"):
-            return bytes(self._rfile.read1(need))
-        remaining = self._deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError("Request deadline exceeded")
-        try:
-            self._sock.settimeout(min(self._io_timeout, max(0.01, remaining)))
-        except OSError:
-            pass
-        chunk: bytes = self._rfile.read1(need)
-        if time.monotonic() > self._deadline:
-            raise TimeoutError("Request deadline exceeded")
-        return chunk
-
-    def readline(self, limit: int = -1) -> bytes:
-        while True:
-            nl = self._buf.find(b"\n")
-            if nl != -1:
-                end = nl + 1 if limit < 0 else min(nl + 1, limit)
-                out = bytes(self._buf[:end])
-                del self._buf[:end]
-                return out
-            if limit >= 0 and len(self._buf) >= limit:
-                out = bytes(self._buf[:limit])
-                del self._buf[:limit]
-                return out
-            chunk = self._fill_chunk(4096)
-            if not chunk:
-                out = bytes(self._buf)
-                self._buf.clear()
-                return out
-            self._buf.extend(chunk)
-
-    def read(self, size: int = -1) -> bytes:
-        if size == 0:
-            return b""
-        while size < 0 or len(self._buf) < size:
-            need = 524288 if size < 0 else min(524288, size - len(self._buf))
-            chunk = self._fill_chunk(need)
-            if not chunk:
-                break
-            self._buf.extend(chunk)
-        if size < 0:
-            out = bytes(self._buf)
-            self._buf.clear()
-            return out
-        out = bytes(self._buf[:size])
-        del self._buf[:size]
-        return out
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._rfile, name)
 
 
 class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
@@ -2258,16 +2184,6 @@ class LanSyncServer:
 
     def __exit__(self, *_exc: object) -> None:
         self.stop()
-
-
-def _client_ssl_context(identity: tuple[Path, Path, str] | None = None) -> ssl.SSLContext:
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
-    if identity is not None:
-        ctx.load_cert_chain(str(identity[0]), str(identity[1]))
-    return ctx
 
 
 @contextmanager
