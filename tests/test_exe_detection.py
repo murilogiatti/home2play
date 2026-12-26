@@ -131,8 +131,15 @@ def test_configure_dialog_switches_exe(tmp_path: Path, monkeypatch: pytest.Monke
     seen: dict[str, Any] = {}
 
     def fake_exec(dlg: QDialog) -> int:
-        combos = [c for c in dlg.findChildren(QComboBox) if c.toolTip() and c.count() > 1]
-        combo = combos[0]
+        from PySide6.QtTest import QTest
+
+        combo = dlg.findChild(QComboBox, "gameExe")
+        assert combo is not None
+        for _ in range(200):
+            if combo.count() > 1:
+                break
+            QTest.qWait(10)
+        assert combo.count() > 1
         seen["items"] = [combo.itemText(i) for i in range(combo.count())]
         idx = combo.findText("Binaries/Win64/Game-Win64-Shipping.exe")
         combo.setCurrentIndex(idx)
