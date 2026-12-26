@@ -385,6 +385,26 @@ jobs:
           sha256sum -c SHA256SUMS
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
+      - name: Prepare release notes from CHANGELOG
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          python3 - "$RELEASE_VERSION" <<'PYNOTES'
+          import re
+          import sys
+          from pathlib import Path
+
+          heading = f"## {sys.argv[1]}"
+          sections = re.split(r"(?m)^(?=## )", Path("CHANGELOG.md").read_text(encoding="utf-8"))
+          matches = [section for section in sections if section.splitlines()[:1] == [heading]]
+          if len(matches) != 1:
+              sys.exit(f"Expected exactly one CHANGELOG section: {heading}")
+          notes = matches[0].partition("\n")[2].strip()
+          if not notes:
+              sys.exit(f"Empty CHANGELOG section: {heading}")
+          Path("dist/release-notes.md").write_text(notes + "\n", encoding="utf-8")
+          PYNOTES
+
       - name: Sign release manifest and SHA256SUMS
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
@@ -429,6 +449,7 @@ jobs:
         if: github.ref_name == format('v{0}', steps.meta.outputs.version)
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
+          body_path: dist/release-notes.md
           files: |
             dist/home2play-${{ steps.meta.outputs.version }}-x86_64.AppImage
             dist/SHA256SUMS
