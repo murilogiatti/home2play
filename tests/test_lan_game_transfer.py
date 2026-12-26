@@ -962,6 +962,260 @@ def test_apply_lan_saves_auto_applies_pull_without_prompt(tmp_path: Path) -> Non
     assert (dst_pfx / save_rel).read_bytes() == b"PROGRESS-100%"
 
 
+# ---------------------------------------------------------------------------
+# Stage 0.1 characterization tests: push vs pull finalization parity & recovery
+# ---------------------------------------------------------------------------
+
+
+def test_push_and_pull_finalization_already_exists_parity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both push and pull reject commit when final_dir already exists; push sets declined/409."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg_data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg_config"))
+
+    src_game = _make_source_game(tmp_path / "sender_lib", name="Exists Game")
+    dst_push = ensure_library(tmp_path / "dst_push", internal=True)
+    dst_pull = ensure_library(tmp_path / "dst_pull", internal=False)
+    host_trusted = tmp_path / "host_peers.json"
+    client_trusted = tmp_path / "client_peers.json"
+
+    # Pre-create final_dir only right before commit (simulating a race after offer acceptance).
+    push_final = dst_push.games_dir / "Exists Game"
+    pull_final = dst_pull.games_dir / "Exists Game"
+
+    orig_handle_commit = lgt.GameReceiveController._handle_commit
+
+    def _race_before_push_commit(self: lgt.GameReceiveController, req, body: bytes) -> None:
+        push_final.mkdir(parents=True, exist_ok=True)
+        (push_final / "sentinel.txt").write_text("keep-push", encoding="utf-8")
+        orig_handle_commit(self, req, body)
+
+    monkeypatch.setattr(lgt.GameReceiveController, "_handle_commit", _race_before_push_commit)
+
+    controller = lgt.GameReceiveController(
+        on_offer=lambda offer: controller.accept_offer(offer.session_id, dst_push, mode="standalone"),
+        catalog_provider=lambda: [src_game],
+    )
+    svc = LanService(bind_host="127.0.0.1", port=0, discovery_port=None, trusted_path=host_trusted)
+    with svc.acquire("game_receive", "pairing", game_transfer_handler=controller) as lease:
+        peer_id = _pair_devices(lease.server, client_trusted)
+        with pytest.raises(lgt.GameTransferError):
+            lgt.send_game_to_peer(peer_id, src_game, trusted_path=client_trusted)
+        sess = controller._session
+        assert sess is not None
+        assert sess.state == "declined"
+        assert sess.reason == "already_exists"
+        assert (push_final / "sentinel.txt").read_text(encoding="utf-8") == "keep-push"
+
+        # Pull path: create final_dir while files are still being downloaded.
+        pull_final.mkdir(parents=True, exist_ok=True)
+        (pull_final / "sentinel.txt").write_text("keep-pull", encoding="utf-8")
+        remote_games, _ = lgt.fetch_remote_catalog(peer_id, trusted_path=client_trusted)
+        with pytest.raises(lgt.GameTransferError):
+            lgt.pull_game_from_peer(peer_id, remote_games[0], dst_pull, trusted_path=client_trusted)
+        assert (pull_final / "sentinel.txt").read_text(encoding="utf-8") == "keep-pull"
+
+
+def test_push_and_pull_finalization_os_replace_failure_restores_marker_and_clears_journal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When os.replace(staging, final_dir) fails, both push and pull restore STAGING_MARKER and clear journal."""
+    import os
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg_data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg_config"))
+
+    src_game = _make_source_game(tmp_path / "sender_lib", name="ReplaceFail")
+    dst_push = ensure_library(tmp_path / "dst_push", internal=True)
+    dst_pull = ensure_library(tmp_path / "dst_pull", internal=False)
+    host_trusted = tmp_path / "host_peers.json"
+    client_trusted = tmp_path / "client_peers.json"
+
+    real_replace = os.replace
+
+    def _fail_final_replace(src, dst) -> None:
+        if Path(dst).name == "ReplaceFail":
+            raise OSError("simulated os.replace failure")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(lgt.os, "replace", _fail_final_replace)
+
+    controller = lgt.GameReceiveController(
+        on_offer=lambda offer: controller.accept_offer(offer.session_id, dst_push, mode="standalone"),
+        catalog_provider=lambda: [src_game],
+    )
+    svc = LanService(bind_host="127.0.0.1", port=0, discovery_port=None, trusted_path=host_trusted)
+    with svc.acquire("game_receive", "pairing", game_transfer_handler=controller) as lease:
+        peer_id = _pair_devices(lease.server, client_trusted)
+        with pytest.raises(lgt.GameTransferError):
+            lgt.send_game_to_peer(peer_id, src_game, trusted_path=client_trusted)
+
+        sess = controller._session
+        assert sess is not None
+        assert sess.state == "cancelled"
+        assert sess.reason == "commit_failed"
+        assert sess.staging_dir is not None and (sess.staging_dir / lgt.STAGING_MARKER).is_file()
+        assert not (dst_push.games_dir / "ReplaceFail").exists()
+        assert list(lgt.journal_dir("lan_transfer").glob("*.json")) == []
+
+        remote_games, _ = lgt.fetch_remote_catalog(peer_id, trusted_path=client_trusted)
+        with pytest.raises(OSError, match="simulated os.replace failure"):
+            lgt.pull_game_from_peer(peer_id, remote_games[0], dst_pull, trusted_path=client_trusted)
+
+        pull_stagings = list(dst_pull.games_dir.glob(f"{lgt.STAGING_PREFIX}*"))
+        assert len(pull_stagings) == 1
+        assert (pull_stagings[0] / lgt.STAGING_MARKER).is_file()
+        assert not (dst_pull.games_dir / "ReplaceFail").exists()
+        assert list(lgt.journal_dir("lan_transfer").glob("*.json")) == []
+
+
+def test_push_and_pull_finalization_install_failure_rolls_back_to_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When install_standalone_game fails after os.replace, both push and pull roll back final_dir to staging."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg_data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg_config"))
+
+    src_game = _make_source_game(tmp_path / "sender_lib", name="InstallFail")
+    dst_push = ensure_library(tmp_path / "dst_push", internal=True)
+    dst_pull = ensure_library(tmp_path / "dst_pull", internal=False)
+    host_trusted = tmp_path / "host_peers.json"
+    client_trusted = tmp_path / "client_peers.json"
+
+    def _boom(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("simulated install failure")
+
+    monkeypatch.setattr(lgt, "install_standalone_game", _boom)
+
+    controller = lgt.GameReceiveController(
+        on_offer=lambda offer: controller.accept_offer(offer.session_id, dst_push, mode="standalone"),
+        catalog_provider=lambda: [src_game],
+    )
+    svc = LanService(bind_host="127.0.0.1", port=0, discovery_port=None, trusted_path=host_trusted)
+    with svc.acquire("game_receive", "pairing", game_transfer_handler=controller) as lease:
+        peer_id = _pair_devices(lease.server, client_trusted)
+        with pytest.raises(lgt.GameTransferError):
+            lgt.send_game_to_peer(peer_id, src_game, trusted_path=client_trusted)
+
+        sess = controller._session
+        assert sess is not None
+        assert sess.state == "cancelled"
+        assert sess.reason == "commit_failed"
+        assert sess.staging_dir is not None
+        assert (sess.staging_dir / lgt.STAGING_MARKER).is_file()
+        assert (sess.staging_dir / "data.pak").is_file()
+        assert not (dst_push.games_dir / "InstallFail").exists()
+        assert list(lgt.journal_dir("lan_transfer").glob("*.json")) == []
+
+        remote_games, _ = lgt.fetch_remote_catalog(peer_id, trusted_path=client_trusted)
+        with pytest.raises(RuntimeError, match="simulated install failure"):
+            lgt.pull_game_from_peer(peer_id, remote_games[0], dst_pull, trusted_path=client_trusted)
+
+        pull_stagings = list(dst_pull.games_dir.glob(f"{lgt.STAGING_PREFIX}*"))
+        assert len(pull_stagings) == 1
+        assert (pull_stagings[0] / lgt.STAGING_MARKER).is_file()
+        assert (pull_stagings[0] / "data.pak").is_file()
+        assert not (dst_pull.games_dir / "InstallFail").exists()
+        assert list(lgt.journal_dir("lan_transfer").glob("*.json")) == []
+
+
+def test_reconcile_lan_transfer_all_recovery_branches(tmp_path: Path) -> None:
+    """Characterize reconcile_lan_transfer across rollback, inode mismatch, manifest present, marker restore & missing parent."""
+    from home2play.operations import path_identity
+
+    games = tmp_path / "Games"
+    games.mkdir()
+
+    # 1) Crash after os.replace(staging, final_dir) before manifest: matching staging_id rolls back.
+    final_ok = games / "MovedGame"
+    staging_ok = games / f"{lgt.STAGING_PREFIX}ok1"
+    final_ok.mkdir()
+    (final_ok / "game.exe").write_bytes(b"MZ")
+    j1 = tmp_path / "j1.json"
+    j1.write_text("{}", encoding="utf-8")
+    lgt.reconcile_lan_transfer(
+        j1,
+        {
+            "staging": str(staging_ok),
+            "final_dir": str(final_ok),
+            "staging_id": path_identity(final_ok),
+        },
+    )
+    assert not final_ok.exists()
+    assert (staging_ok / lgt.STAGING_MARKER).is_file()
+    assert (staging_ok / "game.exe").is_file()
+    assert not j1.exists()
+
+    # 2) staging_id mismatch: another directory now occupies final_dir -> do NOT touch final_dir.
+    final_other = games / "OtherGame"
+    staging_other = games / f"{lgt.STAGING_PREFIX}other1"
+    final_other.mkdir()
+    (final_other / "keep.txt").write_text("unrelated", encoding="utf-8")
+    j2 = tmp_path / "j2.json"
+    j2.write_text("{}", encoding="utf-8")
+    lgt.reconcile_lan_transfer(
+        j2,
+        {
+            "staging": str(staging_other),
+            "final_dir": str(final_other),
+            "staging_id": [-1, -1],
+        },
+    )
+    assert (final_other / "keep.txt").read_text(encoding="utf-8") == "unrelated"
+    assert not staging_other.exists()
+    assert not j2.exists()
+
+    # 3) Manifest already exists in final_dir: keep final_dir and drop stale journal.
+    final_done = games / "DoneGame"
+    staging_done = games / f"{lgt.STAGING_PREFIX}done1"
+    final_done.mkdir()
+    (final_done / ".deckinstall.json").write_text('{"schema": 2}', encoding="utf-8")
+    j3 = tmp_path / "j3.json"
+    j3.write_text("{}", encoding="utf-8")
+    lgt.reconcile_lan_transfer(
+        j3,
+        {
+            "staging": str(staging_done),
+            "final_dir": str(final_done),
+            "staging_id": path_identity(final_done),
+        },
+    )
+    assert final_done.is_dir()
+    assert not staging_done.exists()
+    assert not j3.exists()
+
+    # 4) Staging still exists without marker: recreate STAGING_MARKER and drop journal.
+    staging_nomark = games / f"{lgt.STAGING_PREFIX}nomark"
+    staging_nomark.mkdir()
+    j4 = tmp_path / "j4.json"
+    j4.write_text("{}", encoding="utf-8")
+    lgt.reconcile_lan_transfer(
+        j4,
+        {
+            "staging": str(staging_nomark),
+            "final_dir": str(games / "NoMarkGame"),
+        },
+    )
+    assert (staging_nomark / lgt.STAGING_MARKER).is_file()
+    assert not j4.exists()
+
+    # 5) Unavailable parent filesystem: raise OSError and keep journal for retry on next boot.
+    missing_parent = tmp_path / "unmounted_sd" / "Games"
+    j5 = tmp_path / "j5.json"
+    j5.write_text("{}", encoding="utf-8")
+    with pytest.raises(OSError, match="Target filesystem unavailable"):
+        lgt.reconcile_lan_transfer(
+            j5,
+            {
+                "staging": str(missing_parent / f"{lgt.STAGING_PREFIX}offline"),
+                "final_dir": str(missing_parent / "OfflineGame"),
+            },
+        )
+    assert j5.exists()
+
+
+
 
 
 

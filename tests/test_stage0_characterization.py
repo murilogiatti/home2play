@@ -1,0 +1,454 @@
+"""Stage 0 characterization tests before structural refactoring (plano_refatoracao.txt):
+
+- 0.2: Dialog lifecycle with active worker (close/cancel/late callbacks) in sync_all_dialog & game_transfer_dialog.
+- 0.3: Transactional journal rollback/recovery in save_sync.py and standalone.py.
+- 0.4: Clean-subprocess import order checks (circular-import guard) and lan_sync private-hook inventory.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import pytest
+from PySide6.QtCore import QSettings, QThread
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialog, QListWidget, QPushButton, QWidget
+
+from home2play import lan_sync, save_sync, standalone
+from home2play.i18n import tr
+from home2play.lan_game_transfer import DestinationSpace, GameTransferProgress, GameTransferResult, RemoteGameInfo
+from home2play.library import Library
+from home2play.manifest import MANIFEST_V2
+from home2play.operations import path_identity, write_journal
+from home2play.standalone import StandaloneGame
+
+
+def _find_button(dlg: QDialog, key: str) -> QPushButton:
+    label = tr(key)
+    for btn in dlg.findChildren(QPushButton):
+        if btn.text() == label:
+            return btn
+    raise AssertionError(f"Button not found for key {key!r} ({label!r})")
+
+
+def _make_game(tmp_path: Path, name: str = "Demo") -> StandaloneGame:
+    gdir = tmp_path / "Games" / name
+    gdir.mkdir(parents=True)
+    exe = gdir / "game.exe"
+    exe.write_bytes(b"MZ")
+    pfx = tmp_path / "Prefixes" / "uid-demo"
+    pfx.mkdir(parents=True)
+    return StandaloneGame(
+        name=name,
+        game_dir=gdir,
+        exe_path=exe,
+        prefix_dir=pfx,
+        proton_name="",
+        winedlloverrides="",
+        launch_options="",
+        desktop_file=None,
+        launch_script=gdir / "launch.sh",
+        uid="uid-demo",
+        steam_appid=42,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Stage 0.2: Dialog lifecycle with active workers (sync_all & game_transfer)
+# ---------------------------------------------------------------------------
+
+
+def test_sync_all_dialog_close_while_running_cancels_and_ignores_late_finish(tmp_path: Path) -> None:
+    from home2play.ui_dialogs import sync_all_dialog as dialog
+
+    app = QApplication.instance() or QApplication([])
+    win = QWidget()
+    win.mode_env = SimpleNamespace(steamos=False, default_mode="standalone")  # type: ignore[attr-defined]
+    win.paths = None  # type: ignore[attr-defined]
+    win.settings = QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat)  # type: ignore[attr-defined]
+    win._closing_pending = False  # type: ignore[attr-defined]
+    workers: list[QThread] = []
+    win._track_worker = workers.append  # type: ignore[attr-defined]
+
+    local = _make_game(tmp_path, "LocalOnly")
+    lib = Library("disk", tmp_path, "Internal", True, True)
+    started = threading.Event()
+    saw_cancel = threading.Event()
+    release_worker = threading.Event()
+
+    def _blocking_send(_peer, _game, *, on_progress=None, cancelled=None, **_kwargs):
+        started.set()
+        if on_progress is not None:
+            on_progress(GameTransferProgress("transferring", 10, 100, 0, 1))
+        for _ in range(400):
+            if cancelled is not None and cancelled():
+                saw_cancel.set()
+                break
+            if release_worker.wait(0.01):
+                break
+        # Return a normal result AFTER the dialog closed to exercise the late _done guard.
+        return GameTransferResult("LocalOnly", 1, 0, 100, 100)
+
+    def _drive_dialog(dlg: QDialog) -> int:
+        dlg.show()
+        items = dlg.findChild(QListWidget, "sync_all_items")
+        assert items is not None
+        for _ in range(100):
+            if items.count() == 1:
+                break
+            QTest.qWait(10)
+        assert items.count() == 1
+        _find_button(dlg, "sync_all.btn_sync_selected").click()
+        assert started.wait(3.0)
+        # Reject dialog while worker is still executing -> must set cancel_ev and mark state["open"]=False.
+        dlg.reject()
+        assert saw_cancel.wait(3.0)
+        release_worker.set()
+        return 0
+
+    try:
+        with (
+            mock.patch.object(dialog, "list_trusted_peers", return_value={"id": {"device": "Peer"}}),
+            mock.patch.object(dialog, "list_standalone_games", return_value=[local]),
+            mock.patch.object(dialog, "fetch_remote_plan", return_value=([], False, DestinationSpace(10 * 1024**3))),
+            mock.patch.object(dialog, "quick_game_size", return_value=(1, 100)),
+            mock.patch.object(dialog, "discover_libraries", return_value=[lib]),
+            mock.patch.object(dialog, "send_game_to_peer", side_effect=_blocking_send),
+            mock.patch.object(QDialog, "exec", _drive_dialog),
+        ):
+            dialog.open_sync_all_dialog(win, "id")  # type: ignore[arg-type]
+        for w in list(workers):
+            assert w.wait(3000)
+        app.processEvents()
+    finally:
+        win.close()
+        app.processEvents()
+
+
+def test_game_transfer_send_dialog_close_while_running_cancels_cleanly(tmp_path: Path) -> None:
+    from home2play.ui_dialogs import game_transfer_dialog as dialog
+
+    app = QApplication.instance() or QApplication([])
+    win = QWidget()
+    win._closing_pending = False  # type: ignore[attr-defined]
+    win.paths = None  # type: ignore[attr-defined]
+    win.settings = QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat)  # type: ignore[attr-defined]
+    workers: list[QThread] = []
+    win._track_worker = workers.append  # type: ignore[attr-defined]
+
+    game = _make_game(tmp_path, "SendClose")
+    started = threading.Event()
+    saw_cancel = threading.Event()
+
+    def _blocking_send(_peer, _game, *, on_progress=None, cancelled=None, **_kwargs):
+        started.set()
+        if on_progress is not None:
+            on_progress(GameTransferProgress("transferring", 20, 100, 0, 1))
+        for _ in range(400):
+            if cancelled is not None and cancelled():
+                saw_cancel.set()
+                return GameTransferResult("SendClose", 0, 0, 20, 100)
+            QTest.qSleep(5)
+        raise AssertionError("cancel was never signaled on dialog close")
+
+    def _drive_send(dlg: QDialog) -> int:
+        dlg.show()
+        app.processEvents()
+        _find_button(dlg, "game_transfer.btn_send").click()
+        assert started.wait(3.0)
+        dlg.reject()
+        assert saw_cancel.wait(3.0)
+        return 0
+
+    try:
+        with (
+            mock.patch.object(dialog, "running_game_prefixes", return_value=set()),
+            mock.patch.object(dialog, "cover_path", return_value=None),
+            mock.patch.object(dialog, "list_trusted_peers", return_value={"id": {"device": "Deck", "address": "10.0.0.2"}}),
+            mock.patch.object(dialog, "quick_game_size", return_value=(1, 100)),
+            mock.patch.object(dialog, "send_game_to_peer", side_effect=_blocking_send),
+            mock.patch.object(QDialog, "exec", _drive_send),
+        ):
+            dialog.open_send_game_dialog(win, game)  # type: ignore[arg-type]
+        for w in list(workers):
+            assert w.wait(3000)
+        app.processEvents()
+    finally:
+        win.close()
+        app.processEvents()
+
+
+def test_game_transfer_receive_dialog_close_releases_lease_and_cancels(tmp_path: Path) -> None:
+    from home2play.ui_dialogs import game_transfer_dialog as dialog
+
+    app = QApplication.instance() or QApplication([])
+    win = QWidget()
+    win._closing_pending = False  # type: ignore[attr-defined]
+    win.mode_env = SimpleNamespace(steamos=False, default_mode="standalone")  # type: ignore[attr-defined]
+    win.paths = None  # type: ignore[attr-defined]
+    win.settings = QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat)  # type: ignore[attr-defined]
+    fake_lease = mock.Mock()
+    fake_lease.server = SimpleNamespace(port=28842)
+    captured_controller: list[object] = []
+
+    def _acquire(*_services: str, game_transfer_handler=None, **_kwargs):
+        captured_controller.append(game_transfer_handler)
+        return fake_lease
+
+    win.lan_service = SimpleNamespace(acquire=_acquire)  # type: ignore[attr-defined]
+    lib = Library("internal", tmp_path, "Internal", True, True)
+
+    def _drive_recv(dlg: QDialog) -> int:
+        dlg.show()
+        for _ in range(50):
+            if captured_controller:
+                break
+            QTest.qWait(10)
+        assert len(captured_controller) == 1
+        ctrl = captured_controller[0]
+        with mock.patch.object(ctrl, "cancel_active") as cancel_spy:
+            dlg.reject()
+            cancel_spy.assert_called_once_with()
+        return 0
+
+    try:
+        with (
+            mock.patch.object(dialog, "discover_libraries", return_value=[lib]),
+            mock.patch.object(dialog, "list_trusted_peers", return_value={}),
+            mock.patch.object(dialog, "get_local_ips", return_value=["127.0.0.1"]),
+            mock.patch.object(QDialog, "exec", _drive_recv),
+        ):
+            dialog.open_receive_game_dialog(win)  # type: ignore[arg-type]
+        fake_lease.release.assert_called_once_with()
+        app.processEvents()
+    finally:
+        win.close()
+        app.processEvents()
+
+
+# ---------------------------------------------------------------------------
+# Stage 0.3: Transactional journal rollback/recovery in save_sync & standalone
+# ---------------------------------------------------------------------------
+
+
+def test_save_sync_commit_staged_files_rolls_back_on_post_commit_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg_data"))
+    pfx = tmp_path / "pfx"
+    pfx.mkdir()
+    existing = pfx / "slot1.sav"
+    existing.write_bytes(b"ORIGINAL")
+    created = pfx / "slot2.sav"
+
+    tmp1 = pfx / ".slot1.tmp"
+    tmp1.write_bytes(b"NEW-1")
+    tmp2 = pfx / ".slot2.tmp"
+    tmp2.write_bytes(b"NEW-2")
+
+    def _fail_post() -> None:
+        raise RuntimeError("post-commit boom")
+
+    with pytest.raises(RuntimeError, match="post-commit boom"):
+        save_sync._commit_staged_files(
+            [(tmp1, existing), (tmp2, created)],
+            post_commit=_fail_post,
+            lock_root=pfx,
+        )
+
+    assert existing.read_bytes() == b"ORIGINAL"
+    assert not created.exists()
+    assert not tmp1.exists()
+    assert not tmp2.exists()
+    assert list(pfx.glob("*.bak.tmp")) == []
+
+
+def test_reconcile_save_restore_committing_preserves_independently_modified_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg_data"))
+    pfx = tmp_path / "pfx"
+    pfx.mkdir()
+
+    # File A: target still has tmp_id -> should roll back to bak (orig_id).
+    target_a = pfx / "a.sav"
+    target_a.write_bytes(b"TMP-A")
+    bak_a = pfx / ".a.sav.bak.tmp"
+    bak_a.write_bytes(b"ORIG-A")
+
+    # File B: target was modified after crash (different inode from tmp_id) -> preserve both target and bak.
+    target_b = pfx / "b.sav"
+    target_b.write_bytes(b"USER-EDITED-B")
+    bak_b = pfx / ".b.sav.bak.tmp"
+    bak_b.write_bytes(b"ORIG-B")
+
+    # File C: did not exist before restore, still holds tmp_id -> remove target.
+    target_c = pfx / "c.sav"
+    target_c.write_bytes(b"NEW-C")
+
+    jpath = tmp_path / "restore.json"
+    data = {
+        "lock_root": str(pfx),
+        "step": "committing",
+        "entries": [
+            {
+                "target": str(target_a),
+                "tmp": str(pfx / ".a.tmp"),
+                "bak": str(bak_a),
+                "existed": True,
+                "orig_id": path_identity(bak_a),
+                "tmp_id": path_identity(target_a),
+                "bak_placeholder_id": None,
+            },
+            {
+                "target": str(target_b),
+                "tmp": str(pfx / ".b.tmp"),
+                "bak": str(bak_b),
+                "existed": True,
+                "orig_id": path_identity(bak_b),
+                "tmp_id": [-1, -1],
+                "bak_placeholder_id": None,
+            },
+            {
+                "target": str(target_c),
+                "tmp": str(pfx / ".c.tmp"),
+                "bak": None,
+                "existed": False,
+                "orig_id": None,
+                "tmp_id": path_identity(target_c),
+                "bak_placeholder_id": None,
+            },
+        ],
+    }
+    write_journal(jpath, data, "committing")
+    save_sync.reconcile_save_restore(jpath, data)
+
+    assert target_a.read_bytes() == b"ORIG-A"
+    assert not bak_a.exists()
+    assert target_b.read_bytes() == b"USER-EDITED-B"
+    assert bak_b.read_bytes() == b"ORIG-B"
+    assert not target_c.exists()
+    assert not jpath.exists()
+
+    # Committed step cleans up leftover backups matching orig_id.
+    j_done = tmp_path / "restore_done.json"
+    done_data = {
+        "lock_root": str(pfx),
+        "step": "committed",
+        "entries": [{"bak": str(bak_b), "orig_id": path_identity(bak_b)}],
+    }
+    write_journal(j_done, done_data, "committed")
+    save_sync.reconcile_save_restore(j_done, done_data)
+    assert not bak_b.exists()
+    assert not j_done.exists()
+
+
+def test_standalone_reconcile_install_rolls_back_moved_folder_and_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg_data"))
+    src_parent = tmp_path / "Downloads"
+    dst_parent = tmp_path / "Games"
+    src_parent.mkdir()
+    dst_parent.mkdir()
+
+    src = src_parent / "MovedTitle"
+    src.mkdir()
+    (src / "game.exe").write_bytes(b"MZ")
+    src_id = path_identity(src)
+
+    # Simulate crash after moving src -> target and writing launch.sh (before manifest).
+    target = dst_parent / "MovedTitle"
+    os.rename(src, target)
+    launch = target / "launch.sh"
+    launch.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    op_id = "op-rollback-1"
+    stage = dst_parent / f".deckinstall-move-{op_id}"
+    stage.mkdir()
+    jpath = tmp_path / f"{op_id}.json"
+    state = {
+        "type": "install",
+        "title": "MovedTitle",
+        "target": str(target.resolve()),
+        "target_parent": path_identity(dst_parent),
+        "target_before": None,
+        "target_id": path_identity(target),
+        "source": str(src),
+        "source_id": src_id,
+        "source_parent": path_identity(src_parent),
+        "destination": str(target),
+        "stage": str(stage),
+        "single_exe": False,
+        "empty_target": False,
+        "new_dirs": [],
+        "files": [{"path": str(launch)}],
+        "foreign_backup": None,
+        "manifest_before": None,
+        "uid": "uid-1",
+        "step": "integrating",
+    }
+    write_journal(jpath, state, "integrating")
+
+    recovered = standalone.reconcile_install(jpath, state)
+    assert recovered is None
+    assert not target.exists()
+    assert not stage.exists()
+    assert not jpath.exists()
+    assert (src / "game.exe").is_file()
+    assert not (src / "launch.sh").exists()
+    assert not (src / MANIFEST_V2).exists()
+
+
+# ---------------------------------------------------------------------------
+# Stage 0.4: Clean-subprocess import checks & lan_sync private-hook inventory
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "import_order",
+    [
+        "home2play.lan_game_transfer, home2play.lan_sync, home2play.save_sync, home2play.runtime_manager, home2play.standalone, home2play.ui",
+        "home2play.runtime_manager, home2play.save_sync, home2play.standalone, home2play.lan_sync, home2play.lan_game_transfer",
+        "home2play.standalone, home2play.runtime_manager, home2play.save_sync, home2play.library, home2play.sdcard_compat",
+        "home2play.save_sync, home2play.standalone, home2play.runtime_manager, home2play.ui_flow_saves",
+    ],
+)
+def test_clean_subprocess_imports_no_circular_errors(import_order: str) -> None:
+    env = dict(os.environ)
+    env["QT_QPA_PLATFORM"] = "offscreen"
+    src_path = str(Path(__file__).resolve().parent.parent / "src")
+    env["PYTHONPATH"] = f"{src_path}:{env['PYTHONPATH']}" if env.get("PYTHONPATH") else src_path
+    proc = subprocess.run(
+        [sys.executable, "-c", f"import {import_order}"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Import order failed ({import_order}):\n{proc.stderr}"
+
+
+def test_lan_sync_shared_hooks_inventory_present() -> None:
+    """Track lan_sync hooks currently monkeypatched by tests or used by lan_game_transfer before Stage 2.1."""
+    expected_attrs = (
+        "_DeadlineReader",
+        "_client_ssl_context",
+        "_ensure_device_tls",
+        "_peer_info",
+        "_https_request",
+        "_https_response",
+        "_trusted_path",
+        "DEFAULT_TRUSTED_PEERS_PATH",
+        "replica_prepare_lock",
+    )
+    for attr in expected_attrs:
+        assert hasattr(lan_sync, attr), f"Missing expected lan_sync symbol {attr!r} before Stage 2.1 migration"
+    assert RemoteGameInfo is not None
