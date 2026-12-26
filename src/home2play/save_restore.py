@@ -190,26 +190,39 @@ def _commit_staged_files(
             jpath = journal_dir("save_restore") / f"{new_uid()}.json"
             write_journal(jpath, journal_data, "committing")
 
-        committed: list[tuple[Path, Path | None, bool, list[int] | None]] = []
+        committed: list[tuple[Path, Path | None, bool, list[int] | None, list[int] | None]] = []
         remaining_idx = 0
         try:
-            for idx, (tmp_path, target, bak_path, existed, orig_id, _tmp_id, _bp_id) in enumerate(prepared):
+            for idx, (tmp_path, target, bak_path, existed, orig_id, tmp_id, _bp_id) in enumerate(prepared):
                 remaining_idx = idx
                 if existed and bak_path is not None:
                     os.replace(target, bak_path)
-                committed.append((target, bak_path, existed, orig_id))
+                committed.append((target, bak_path, existed, orig_id, tmp_id))
                 os.replace(tmp_path, target)
                 remaining_idx = idx + 1
             if post_commit is not None:
                 post_commit()
         except BaseException:
             rollback_ok = True
-            for target, bak_path, existed, orig_id in reversed(committed):
+            for target, bak_path, existed, orig_id, tmp_id in reversed(committed):
                 try:
-                    if existed and bak_path is not None and path_identity(bak_path) == orig_id:
-                        os.replace(bak_path, target)
+                    target_id = path_identity(target)
+                    if existed and bak_path is not None:
+                        if path_identity(bak_path) == orig_id and target_id in (None, tmp_id):
+                            os.replace(bak_path, target)
+                        else:
+                            rollback_ok = False
+                            logging.warning(
+                                "Skipping rollback of save file %s due to concurrent modification", target
+                            )
                     elif not existed:
-                        target.unlink(missing_ok=True)
+                        if target_id == tmp_id:
+                            target.unlink(missing_ok=True)
+                        elif target_id is not None:
+                            rollback_ok = False
+                            logging.warning(
+                                "Skipping unlink of save file %s due to concurrent modification", target
+                            )
                 except OSError as rb_exc:
                     rollback_ok = False
                     logging.warning("Could not roll back save file %s: %s", target, rb_exc)
@@ -226,7 +239,7 @@ def _commit_staged_files(
             _fsync_dir(parent_dir)
         if jpath is not None:
             write_journal(jpath, journal_data, "committed")
-        for _target, bak_path, _existed, _orig_id in committed:
+        for _target, bak_path, _existed, _orig_id, _tmp_id in committed:
             if bak_path is not None:
                 bak_path.unlink(missing_ok=True)
         if jpath is not None:
@@ -299,11 +312,11 @@ def restore_prefix_state_snapshot(snapshot_zip: Path, prefix_dir: Path) -> tuple
                 fd, tmp_name = tempfile.mkstemp(
                     prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent)
                 )
-                os.close(fd)
                 tmp_path = Path(tmp_name)
                 try:
                     copied = 0
-                    with zf.open(info, "r") as src_fh, tmp_path.open("wb") as dst_fh:
+                    with zf.open(info, "r") as src_fh, os.fdopen(fd, "wb") as dst_fh:
+                        fd = -1
                         while chunk := src_fh.read(65536):
                             copied += len(chunk)
                             total_bytes += len(chunk)
@@ -315,7 +328,15 @@ def restore_prefix_state_snapshot(snapshot_zip: Path, prefix_dir: Path) -> tuple
                                     f"Decompression limit exceeded on {info.filename}"
                                 )
                             dst_fh.write(chunk)
+                        dst_fh.flush()
+                        os.fsync(dst_fh.fileno())
+                        st_fd = os.fstat(dst_fh.fileno())
+                    st_path = tmp_path.lstat()
+                    if (st_path.st_dev, st_path.st_ino) != (st_fd.st_dev, st_fd.st_ino):
+                        raise RuntimeError(f"Staged temporary file changed unexpectedly: {tmp_path}")
                 except BaseException:
+                    if fd >= 0:
+                        os.close(fd)
                     tmp_path.unlink(missing_ok=True)
                     raise
 

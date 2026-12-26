@@ -5,10 +5,12 @@ from __future__ import annotations
 import logging
 import socket
 import threading
+import weakref
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+import shiboken6
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -95,25 +97,41 @@ def _space_summary(
 class _TransferSignalBridge(QWidget):
     progress = Signal(object)
     offer = Signal(object)
-    committed = Signal(object, object, str)
 
 
-class _HeadlessCommitBridge(QObject):
-    """Main-window-owned bridge for delivering committed transfers across threads if ReceiveGameDialog closes."""
+class _CommitDispatchBridge(QObject):
+    """Main-window-owned bridge that delivers all committed transfers across threads safely."""
 
-    committed = Signal(object, object, str)
+    committed = Signal(object, object, object, str)
 
 
-def _headless_commit_bridge(win: MainWindow) -> _HeadlessCommitBridge:
+def _window_closed(win: MainWindow) -> bool:
+    return bool(getattr(win, "_closed", False))
+
+
+def _window_closing(win: MainWindow) -> bool:
+    return bool(getattr(win, "_closing_pending", False) or getattr(win, "_closed", False))
+
+
+def _commit_dispatch_bridge(win: MainWindow) -> _CommitDispatchBridge:
     bridge = getattr(win, "_recv_commit_bridge", None)
-    if isinstance(bridge, _HeadlessCommitBridge):
+    if isinstance(bridge, _CommitDispatchBridge) and shiboken6.isValid(bridge):
         return bridge
     parent = win if isinstance(win, QObject) else None
-    bridge = _HeadlessCommitBridge(parent)
-    bridge.committed.connect(
-        lambda game, offer, mode: _finalize_committed_headless(win, game, offer, mode),
-        Qt.ConnectionType.QueuedConnection,
-    )
+    bridge = _CommitDispatchBridge(parent)
+    win_ref = weakref.ref(win)
+
+    def _deliver(dlg_ref: object, game: StandaloneGame, offer: GameTransferOffer, mode: str) -> None:
+        w = win_ref()
+        if w is None or _window_closed(w):
+            return
+        dlg = dlg_ref() if callable(dlg_ref) else None
+        if isinstance(dlg, ReceiveGameDialog) and shiboken6.isValid(dlg) and dlg._state.open:
+            dlg._on_committed(game, offer, mode)
+        else:
+            _finalize_committed_headless(w, game, offer, mode)
+
+    bridge.committed.connect(_deliver, Qt.ConnectionType.QueuedConnection)
     win._recv_commit_bridge = bridge  # type: ignore[attr-defined]
     return bridge
 
@@ -611,7 +629,7 @@ class ReceiveGameDialog(QDialog):
         self._service: LanService = getattr(win, "lan_service", None) or LanService()
         self._state = _ReceiveDialogState()
         self._bridge = _TransferSignalBridge(self)
-        self._headless_bridge = _headless_commit_bridge(win)
+        self._commit_bridge = _commit_dispatch_bridge(win)
         self._controller = GameReceiveController(
             on_offer=lambda offer: self._safe_emit(self._bridge.offer, offer),
             on_progress=lambda prog: self._safe_emit(self._bridge.progress, prog),
@@ -721,7 +739,6 @@ class ReceiveGameDialog(QDialog):
         self.btn_pause.toggled.connect(self._controller.set_paused)
         self._bridge.offer.connect(self._on_offer, Qt.ConnectionType.QueuedConnection)
         self._bridge.progress.connect(self._on_progress, Qt.ConnectionType.QueuedConnection)
-        self._bridge.committed.connect(self._on_committed, Qt.ConnectionType.QueuedConnection)
         self.btn_accept.clicked.connect(self._accept)
         self.btn_decline.clicked.connect(self._decline)
         self.btn_manage.clicked.connect(self._open_manage)
@@ -738,18 +755,13 @@ class ReceiveGameDialog(QDialog):
             pass
 
     def _dispatch_committed(self, game: StandaloneGame, offer: GameTransferOffer, mode: str) -> None:
-        """Deliver commit to the UI thread even if the dialog already closed."""
-        if self._state.open:
-            try:
-                self._bridge.committed.emit(game, offer, mode)
-                return
-            except RuntimeError:
-                pass
-        if not getattr(self._win, "_closing_pending", False):
-            try:
-                self._headless_bridge.committed.emit(game, offer, mode)
-            except RuntimeError:
-                pass
+        """Deliver commit to the UI thread via the main-window bridge so dialog destruction cannot drop it."""
+        if _window_closed(self._win):
+            return
+        try:
+            self._commit_bridge.committed.emit(weakref.ref(self), game, offer, mode)
+        except RuntimeError:
+            pass
 
     def _show_capacity(self, index: int) -> None:
         offer = self._state.current_offer
@@ -788,7 +800,7 @@ class ReceiveGameDialog(QDialog):
         steam_pending: bool = False,
         steam_warn: str = "",
     ) -> None:
-        if not getattr(self._win, "_closing_pending", False) and hasattr(self._win, "_refresh_shortcuts"):
+        if not _window_closing(self._win) and hasattr(self._win, "_refresh_shortcuts"):
             self._win._refresh_shortcuts()
         if not self._state.open:
             return
@@ -1038,21 +1050,31 @@ def _finalize_committed_headless(
     target_mode: str,
 ) -> None:
     """Finalize an already-committed received game if ReceiveGameDialog closed before UI delivery."""
-    if getattr(win, "_closing_pending", False):
+    if _window_closed(win):
         return
     _apply_received_extras(win, game, offer)
-    run_steam_switch = False
-    if target_mode == STEAM and win.paths is not None and not getattr(win, "_vdf_corrupt", False):
-        if is_gamescope_session() or is_steam_running():
-            win.enqueue_vdf_edit(
-                QueuedVdfEdit(
-                    f"add_installed_game:{game.uid}",
-                    "add_installed_game",
-                    0,
-                    game.name,
-                    {"game_dir": str(game.game_dir), "uid": game.uid},
-                )
+
+    def _enqueue_steam() -> None:
+        win.enqueue_vdf_edit(
+            QueuedVdfEdit(
+                f"add_installed_game:{game.uid}",
+                "add_installed_game",
+                0,
+                game.name,
+                {"game_dir": str(game.game_dir), "uid": game.uid},
             )
+        )
+
+    want_steam = target_mode == STEAM and win.paths is not None and not getattr(win, "_vdf_corrupt", False)
+    if _window_closing(win):
+        if want_steam:
+            _enqueue_steam()
+        return
+
+    run_steam_switch = False
+    if want_steam:
+        if is_gamescope_session() or is_steam_running():
+            _enqueue_steam()
         else:
             run_steam_switch = True
     paths = win.paths
@@ -1062,12 +1084,30 @@ def _finalize_committed_headless(
     )
     win._track_worker(worker)
 
-    def _done(_res: object) -> None:
-        if not getattr(win, "_closing_pending", False) and hasattr(win, "_refresh_shortcuts"):
+    def _done(res: object) -> None:
+        if _window_closed(win):
+            return
+        if run_steam_switch and isinstance(res, CommittedPostProcessResult) and res.steam_warn:
+            logging.warning(
+                "Headless Steam integration failed for %s; queueing VDF edit: %s",
+                game.name,
+                res.steam_warn,
+            )
+            _enqueue_steam()
+        if not _window_closing(win) and hasattr(win, "_refresh_shortcuts"):
+            win._refresh_shortcuts()
+
+    def _failed(err: str) -> None:
+        if _window_closed(win):
+            return
+        logging.warning("Headless post-transfer finalization failed for %s: %s", game.name, err)
+        if run_steam_switch:
+            _enqueue_steam()
+        if not _window_closing(win) and hasattr(win, "_refresh_shortcuts"):
             win._refresh_shortcuts()
 
     worker.finished_ok.connect(_done)
-    worker.failed.connect(_done)
+    worker.failed.connect(_failed)
     worker.start()
 
 

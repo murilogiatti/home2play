@@ -16,7 +16,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from PySide6.QtCore import QSettings, QThread
+import shiboken6
+from PySide6.QtCore import QEvent, QSettings, QThread
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QListWidget, QPushButton, QWidget
 
@@ -560,19 +561,24 @@ def test_lan_sync_shared_hooks_inventory_present() -> None:
     assert RemoteGameInfo is not None
 
 
-def test_receive_game_dialog_close_before_commit_still_finalizes_headless(tmp_path: Path) -> None:
-    """If ReceiveGameDialog closes right as a background commit finishes, extras/Steam/saves still run."""
+@pytest.mark.parametrize("emit_before_destroy", [True, False])
+def test_receive_game_dialog_close_before_commit_still_finalizes_headless(
+    tmp_path: Path, emit_before_destroy: bool,
+) -> None:
+    """Committed transfers finalize once on the GUI thread even if ReceiveGameDialog is destroyed mid-delivery."""
     from home2play.lan_game_transfer import GameTransferOffer
     from home2play.mode_switch import STEAM
     from home2play.ui_dialogs import game_transfer_dialog as dialog
     from home2play.ui_dialogs.game_transfer_service import CommittedPostProcessResult
 
     app = QApplication.instance() or QApplication([])
+    main_thread = app.thread()
     win = QWidget()
     win.paths = SimpleNamespace(grid_dir=tmp_path / "grid")  # type: ignore[attr-defined]
     win._vdf_corrupt = False  # type: ignore[attr-defined]
     win.settings = QSettings(str(tmp_path / "recv.ini"), QSettings.Format.IniFormat)  # type: ignore[attr-defined]
     win._closing_pending = False  # type: ignore[attr-defined]
+    win._closed = False  # type: ignore[attr-defined]
     win._standalone_games = []  # type: ignore[attr-defined]
     workers: list[QThread] = []
     win._track_worker = workers.append  # type: ignore[attr-defined]
@@ -597,14 +603,14 @@ def test_receive_game_dialog_close_before_commit_still_finalizes_headless(tmp_pa
         status="playing",
     )
     bg_calls: list[tuple[str, bool]] = []
-    applied_extras: list[str] = []
+    applied_extras: list[tuple[str, bool]] = []
 
     try:
         with (
             mock.patch.object(
                 dialog,
                 "_apply_received_extras",
-                side_effect=lambda _w, g, _o: applied_extras.append(g.uid),
+                side_effect=lambda _w, g, _o: applied_extras.append((g.uid, QThread.currentThread() is main_thread)),
             ),
             mock.patch.object(dialog, "is_gamescope_session", return_value=False),
             mock.patch.object(dialog, "is_steam_running", return_value=True),
@@ -620,15 +626,26 @@ def test_receive_game_dialog_close_before_commit_still_finalizes_headless(tmp_pa
             dlg = dialog.ReceiveGameDialog(win)  # type: ignore[arg-type]
             on_committed = dlg._controller._on_committed
             assert on_committed is not None
-            # Close and destroy the dialog before the HTTP thread delivers on_committed.
-            dlg.reject()
-            dlg.deleteLater()
-            app.processEvents()
 
-            t = threading.Thread(target=on_committed, args=(game, offer, STEAM))
-            t.start()
-            t.join(timeout=3.0)
-            assert not t.is_alive()
+            def _destroy_dlg() -> None:
+                dlg.reject()
+                dlg.deleteLater()
+                app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                assert not shiboken6.isValid(dlg)
+
+            if emit_before_destroy:
+                # Emit from background thread while dialog is still open, then destroy dialog BEFORE event delivery.
+                t = threading.Thread(target=on_committed, args=(game, offer, STEAM))
+                t.start()
+                t.join(timeout=3.0)
+                assert not t.is_alive()
+                _destroy_dlg()
+            else:
+                _destroy_dlg()
+                t = threading.Thread(target=on_committed, args=(game, offer, STEAM))
+                t.start()
+                t.join(timeout=3.0)
+                assert not t.is_alive()
 
             for _ in range(100):
                 app.processEvents()
@@ -639,10 +656,151 @@ def test_receive_game_dialog_close_before_commit_still_finalizes_headless(tmp_pa
                 assert w.wait(3000)
             app.processEvents()
 
-        assert applied_extras == [game.uid]
+        assert applied_extras == [(game.uid, True)]
         assert len(queued_edits) == 1
         assert bg_calls == [(game.uid, False)]
         assert refreshed == [True]
     finally:
         win.close()
         app.processEvents()
+
+
+def test_save_sync_keep_spinbox_raise_cancels_lower_pending_prune(tmp_path: Path) -> None:
+    """Raising retention while an earlier prune is running must not later prune to a stale lower value."""
+    from home2play.ui_dialogs import save_sync_dialog as ssd
+
+    app = QApplication.instance() or QApplication([])
+    win = QWidget()
+    win.settings = QSettings(str(tmp_path / "keep.ini"), QSettings.Format.IniFormat)  # type: ignore[attr-defined]
+    win.settings.setValue(ssd.KEEP_KEY, 10)  # type: ignore[attr-defined]
+    win._closing_pending = False  # type: ignore[attr-defined]
+    win._closed = False  # type: ignore[attr-defined]
+    win._standalone_games = []  # type: ignore[attr-defined]
+    win._steam_shortcuts = []  # type: ignore[attr-defined]
+    win._external_games = []  # type: ignore[attr-defined]
+    win._external_save_targets = []  # type: ignore[attr-defined]
+    win.paths = None  # type: ignore[attr-defined]
+    workers: list[QThread] = []
+    win._track_worker = workers.append  # type: ignore[attr-defined]
+
+    started_first = threading.Event()
+    release_first = threading.Event()
+    prune_calls: list[int] = []
+
+    def _fake_prune(keep: int) -> int:
+        prune_calls.append(keep)
+        if len(prune_calls) == 1:
+            started_first.set()
+            release_first.wait(3.0)
+        return 0
+
+    try:
+        with (
+            mock.patch.object(ssd, "prune_all_snapshots", side_effect=_fake_prune),
+            mock.patch.object(ssd, "refresh_saves_page"),
+        ):
+            page = ssd.build_saves_page(win)  # type: ignore[arg-type]
+            spin = win.spin_save_keep  # type: ignore[attr-defined]
+            # 10 -> 9 starts first prune; while running, user drops to 3 then raises back to 8.
+            spin.setValue(9)
+            assert started_first.wait(3.0)
+            spin.setValue(3)
+            spin.setValue(8)
+            release_first.set()
+
+            for _ in range(100):
+                app.processEvents()
+                if len(prune_calls) >= 2 and all(not w.isRunning() for w in list(workers)):
+                    break
+                QTest.qWait(10)
+            for w in list(workers):
+                assert w.wait(3000)
+            app.processEvents()
+
+            assert prune_calls == [9, 8]
+            page.deleteLater()
+    finally:
+        win.close()
+        app.processEvents()
+
+
+def test_finalize_staged_game_journal_unlink_failure_does_not_rollback_installed_game(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If removing the lan_transfer journal fails after install_fn succeeds, keep the installed game."""
+    from home2play.lan_transfer import staging as st
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg_data"))
+    lib_root = tmp_path / "Library"
+    lib_root.mkdir()
+    staging_dir = lib_root / ".home2play-staging-rx"
+    staging_dir.mkdir()
+    (staging_dir / st.STAGING_MARKER).write_text("home2play-lan-staging\n", encoding="utf-8")
+    (staging_dir / "game.exe").write_bytes(b"MZ")
+    final_dir = lib_root / "MyGame"
+    lib = Library("disk", lib_root, "Internal", True, True)
+    expected = _make_game(tmp_path / "fake", "MyGame")
+
+    orig_unlink = Path.unlink
+
+    def _fail_journal_unlink(self: Path, missing_ok: bool = False) -> None:
+        if self.suffix == ".json" and "lan_transfer" in self.parts:
+            raise OSError("simulated unlink error")
+        orig_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", _fail_journal_unlink)
+    installed = st.finalize_staged_game(
+        staging=staging_dir,
+        final_dir=final_dir,
+        name="MyGame",
+        exe_rel="game.exe",
+        steam_appid=None,
+        winedlloverrides="",
+        target_library=lib,
+        origin_device="Peer",
+        install_fn=lambda *_a, **_kw: expected,
+        replace_fn=os.replace,
+    )
+    assert installed is expected
+    assert final_dir.is_dir()
+    assert (final_dir / "game.exe").is_file()
+    assert not staging_dir.exists()
+
+
+def test_save_restore_rollback_preserves_concurrent_target_modification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Immediate rollback must not overwrite a target modified concurrently after os.replace."""
+    from home2play import save_restore
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg_data"))
+    pfx = tmp_path / "pfx"
+    pfx.mkdir()
+    target = pfx / "slot1.sav"
+    target.write_bytes(b"ORIGINAL")
+    staged_tmp = pfx / ".slot1.sav.new.tmp"
+    staged_tmp.write_bytes(b"RESTORED")
+
+    def _concurrent_replace_and_fail() -> None:
+        # Simulate another process replacing target with a new inode right before failure.
+        ext = pfx / "concurrent.tmp"
+        ext.write_bytes(b"CONCURRENT-USER-SAVE")
+        os.replace(ext, target)
+        raise RuntimeError("boom after commit")
+
+    with pytest.raises(RuntimeError, match="boom after commit"):
+        save_restore._commit_staged_files(
+            [(staged_tmp, target)],
+            lock_root=pfx,
+            post_commit=_concurrent_replace_and_fail,
+        )
+
+    assert target.read_bytes() == b"CONCURRENT-USER-SAVE"
+    # Backup and journal must remain preserved for safe inspection/reconciliation.
+    baks = list(pfx.glob(".slot1.sav.*.bak.tmp"))
+    assert len(baks) == 1
+    assert baks[0].read_bytes() == b"ORIGINAL"
+    from home2play.operations import journal_dir
+
+    journals = list(journal_dir("save_restore").glob("*.json"))
+    assert len(journals) == 1

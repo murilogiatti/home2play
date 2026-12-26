@@ -361,7 +361,6 @@ def finalize_staged_game(
     Writes a durable ``lan_transfer`` journal before renaming, strips device-specific OptiScaler
     DLLs, and rolls back ``final_dir`` to ``staging`` (recreating ``STAGING_MARKER``) on failure.
     """
-    (staging / STAGING_MARKER).unlink(missing_ok=True)
     op_id = new_uid()
     jpath = journal_dir("lan_transfer") / f"{op_id}.json"
     write_journal(
@@ -378,6 +377,7 @@ def finalize_staged_game(
     )
     moved = False
     try:
+        (staging / STAGING_MARKER).unlink(missing_ok=True)
         replace_fn(staging, final_dir)
         moved = True
         exe_path = final_dir / PurePosixPath(exe_rel)
@@ -393,8 +393,6 @@ def finalize_staged_game(
             uid=new_uid(),
             source={"kind": "lan_transfer", "origin": origin_device},
         )
-        jpath.unlink(missing_ok=True)
-        return installed
     except Exception:
         rolled_back = False
         if moved and final_dir.is_dir() and not staging.exists():
@@ -412,3 +410,8 @@ def finalize_staged_game(
                 pass
             jpath.unlink(missing_ok=True)
         raise
+    try:
+        jpath.unlink(missing_ok=True)
+    except OSError as exc:
+        logging.warning("Could not remove completed lan_transfer journal %s: %s", jpath, exc)
+    return installed

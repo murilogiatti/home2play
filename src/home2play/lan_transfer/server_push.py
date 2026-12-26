@@ -907,13 +907,15 @@ class _PushHandlersMixin:
             sess.state = "committed"
             sess.commit_result = result
         self._sync_inhibitor()
-        req._send(200, json.dumps(result).encode(), "application/json", keep_alive=True)
-        self._emit_progress(sess, "done")
-        if self._on_committed is not None:
-            try:
-                self._on_committed(installed, offer, target_mode)
-            except Exception:
-                logging.exception("Post-commit callback failed for %s", offer.name)
+        try:
+            req._send(200, json.dumps(result).encode(), "application/json", keep_alive=True)
+        finally:
+            self._emit_progress(sess, "done")
+            if self._on_committed is not None:
+                try:
+                    self._on_committed(installed, offer, target_mode)
+                except Exception:
+                    logging.exception("Post-commit callback failed for %s", offer.name)
 
     def _handle_cancel(self, req: Any, sid: str) -> None:
         if not self._drain_optional_empty_body(req):

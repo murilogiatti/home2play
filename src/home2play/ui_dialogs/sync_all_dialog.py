@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -69,6 +70,7 @@ _SyncAllSummary = SyncAllSummary
 class _SyncAllState:
     open: bool = True
     running: bool = False
+    steam_applying: bool = False
     loaded: bool = False
     remote_space: DestinationSpace = field(default_factory=DestinationSpace)
     libraries: list[Library] = field(default_factory=list)
@@ -96,6 +98,27 @@ def _queue_steam_batch(win: MainWindow, pulled_games: list[StandaloneGame]) -> N
         )
 
 
+def _window_closed(win: MainWindow) -> bool:
+    return bool(getattr(win, "_closed", False))
+
+
+def _window_closing(win: MainWindow) -> bool:
+    return bool(getattr(win, "_closing_pending", False) or getattr(win, "_closed", False))
+
+
+def _switch_batch_to_steam(paths: object, pulled_games: list[StandaloneGame]) -> list[tuple[StandaloneGame, str]]:
+    from ..mode_switch import switch_to_steam
+
+    failed: list[tuple[StandaloneGame, str]] = []
+    for g in pulled_games:
+        try:
+            switch_to_steam(paths, g)  # type: ignore[arg-type]
+        except Exception as exc:
+            logging.warning("Steam integration after Sync All failed for %s: %s", g.name, exc)
+            failed.append((g, str(exc)))
+    return failed
+
+
 def _finalize_sync_data(
     win: MainWindow,
     res: SyncAllSummary,
@@ -104,44 +127,46 @@ def _finalize_sync_data(
     dialog_open: bool,
 ) -> list[StandaloneGame]:
     """Apply received extras/saves and, if the dialog already closed, finalize Steam registration."""
-    if getattr(win, "_closing_pending", False):
+    if _window_closed(win):
         return []
     pulled_games: list[StandaloneGame] = []
     for installed, offer in res.pulled_items:
         _apply_received_extras(win, installed, offer)  # type: ignore[arg-type]
         pulled_games.append(installed)
-    if res.saves_applied > 0 and hasattr(win, "saves_list"):
+    if res.saves_applied > 0 and hasattr(win, "saves_list") and not _window_closing(win):
         from .save_sync_dialog import refresh_saves_page
 
         refresh_saves_page(win, after_play=False, scan_sources=True)
     if not dialog_open and pulled_games:
-        if target_mode == STEAM and win.paths is not None and not getattr(win, "_vdf_corrupt", False):
+        want_steam = target_mode == STEAM and win.paths is not None and not getattr(win, "_vdf_corrupt", False)
+        if _window_closing(win):
+            if want_steam:
+                _queue_steam_batch(win, pulled_games)
+            return pulled_games
+        if want_steam:
             if is_gamescope_session() or is_steam_running():
                 _queue_steam_batch(win, pulled_games)
                 if hasattr(win, "_refresh_shortcuts"):
                     win._refresh_shortcuts()
             else:
                 paths = win.paths
-
-                def _switch_bg() -> object:
-                    from ..mode_switch import switch_to_steam
-
-                    for g in pulled_games:
-                        switch_to_steam(paths, g)
-                    return True
-
-                sw = SteamOpWorker(_switch_bg, need_steam_closed=False)
+                sw = SteamOpWorker(lambda: _switch_batch_to_steam(paths, pulled_games), need_steam_closed=False)
                 win._track_worker(sw)
 
-                def _bg_ok(_r: object) -> None:
-                    if not getattr(win, "_closing_pending", False) and hasattr(win, "_refresh_shortcuts"):
+                def _bg_ok(res_list: object) -> None:
+                    if _window_closed(win):
+                        return
+                    if isinstance(res_list, list) and res_list:
+                        _queue_steam_batch(win, [g for g, _err in res_list])
+                    if not _window_closing(win) and hasattr(win, "_refresh_shortcuts"):
                         win._refresh_shortcuts()
 
                 def _bg_fail(_err: str) -> None:
-                    if not getattr(win, "_closing_pending", False):
-                        _queue_steam_batch(win, pulled_games)
-                        if hasattr(win, "_refresh_shortcuts"):
-                            win._refresh_shortcuts()
+                    if _window_closed(win):
+                        return
+                    _queue_steam_batch(win, pulled_games)
+                    if not _window_closing(win) and hasattr(win, "_refresh_shortcuts"):
+                        win._refresh_shortcuts()
 
                 sw.finished_ok.connect(_bg_ok)
                 sw.failed.connect(_bg_fail)
@@ -335,7 +360,7 @@ class SyncAllDialog(QDialog):
         return do_saves, to_send, to_pull
 
     def _update_run_btn(self) -> None:
-        if self._state.running or not self._state.loaded:
+        if self._state.running or self._state.steam_applying or not self._state.loaded:
             self.btn_run.setEnabled(False)
             return
         do_saves, to_send, to_pull = self._checked_items()
@@ -448,95 +473,79 @@ class SyncAllDialog(QDialog):
         if target_mode != STEAM or not pulled_games or win.paths is None or win._vdf_corrupt:
             self.lbl_status.setText(base_msg)
             win._refresh_shortcuts()
+            self._load_plan()
             return
 
         def _queue_all() -> None:
             _queue_steam_batch(win, pulled_games)
             self.lbl_status.setText(base_msg + "\n" + tr("game_transfer.steam_pending_note"))
             win._refresh_shortcuts()
+            self._load_plan()
 
         if is_gamescope_session():
             _queue_all()
             return
+
+        need_close = False
         if is_steam_running():
             if not ask_yes_no(self, tr("sync_all.close_steam_batch_confirm", count=len(pulled_games))):
                 _queue_all()
                 return
-            paths = win.paths
-            self.btn_close.setEnabled(False)
-            self.prog_bar.setRange(0, 0)
-            self.prog_bar.show()
-            self.lbl_status.setText(tr("game_transfer.status_applying_steam"))
+            need_close = True
 
-            def _switch_all() -> object:
-                from ..mode_switch import switch_to_steam
-
-                for g in pulled_games:
-                    switch_to_steam(paths, g)
-                return True
-
-            sw = SteamOpWorker(_switch_all, need_steam_closed=True, restart_if_was_running=True)
-            win._track_worker(sw)
-            sw.status.connect(lambda m: self.lbl_status.setText(m) if self._state.open else None)
-
-            def _sw_ok(_r: object) -> None:
-                if not self._state.open:
-                    return
-                self.prog_bar.hide()
-                self.btn_close.setEnabled(True)
-                warn = ("\n" + tr("steam.restart_failed")) if sw.restart_failed else ""
-                self.lbl_status.setText(base_msg + warn)
-                win._refresh_shortcuts()
-
-            def _sw_fail(err: str) -> None:
-                if not self._state.open:
-                    return
-                self.prog_bar.hide()
-                self.btn_close.setEnabled(True)
-                self.lbl_status.setText(f"{base_msg}\n({err})")
-                win._refresh_shortcuts()
-
-            sw.finished_ok.connect(_sw_ok)
-            sw.failed.connect(_sw_fail)
-            sw.start()
-            return
         paths = win.paths
+        self._state.steam_applying = True
+        self.btn_run.setEnabled(False)
+        self.items_list.setEnabled(False)
+        self.btn_select_all.setEnabled(False)
+        self.btn_select_none.setEnabled(False)
+        self.dest_box.setEnabled(False)
         self.btn_close.setEnabled(False)
         self.prog_bar.setRange(0, 0)
         self.prog_bar.show()
         self.lbl_status.setText(tr("game_transfer.status_applying_steam"))
 
-        def _switch_all_offline() -> object:
-            from ..mode_switch import switch_to_steam
+        sw = SteamOpWorker(
+            lambda: _switch_batch_to_steam(paths, pulled_games),
+            need_steam_closed=need_close,
+            restart_if_was_running=need_close,
+        )
+        win._track_worker(sw)
+        sw.status.connect(lambda m: self.lbl_status.setText(m) if self._state.open else None)
 
-            for g in pulled_games:
-                switch_to_steam(paths, g)
-            return True
-
-        sw_off = SteamOpWorker(_switch_all_offline, need_steam_closed=False)
-        win._track_worker(sw_off)
-
-        def _off_ok(_r: object) -> None:
-            if not getattr(win, "_closing_pending", False):
+        def _complete_ui(status_text: str) -> None:
+            self._state.steam_applying = False
+            if not _window_closing(win):
                 win._refresh_shortcuts()
             if not self._state.open:
                 return
             self.prog_bar.hide()
+            self.dest_box.setEnabled(True)
+            self.items_list.setEnabled(True)
+            self.btn_select_all.setEnabled(True)
+            self.btn_select_none.setEnabled(True)
             self.btn_close.setEnabled(True)
-            self.lbl_status.setText(base_msg)
+            self.lbl_status.setText(status_text)
+            self._load_plan()
 
-        def _off_fail(err: str) -> None:
-            if not getattr(win, "_closing_pending", False):
-                win._refresh_shortcuts()
-            if not self._state.open:
-                return
-            self.prog_bar.hide()
-            self.btn_close.setEnabled(True)
-            self.lbl_status.setText(f"{base_msg}\n({err})")
+        def _sw_ok(res_list: object) -> None:
+            failed = res_list if isinstance(res_list, list) else []
+            if failed and not _window_closed(win):
+                _queue_steam_batch(win, [g for g, _err in failed])
+            warn = ("\n" + tr("steam.restart_failed")) if (need_close and sw.restart_failed) else ""
+            if failed:
+                err_lines = "\n".join(f"({err})" for _g, err in failed[:3])
+                warn += f"\n{err_lines}\n" + tr("game_transfer.steam_pending_note")
+            _complete_ui(base_msg + warn)
 
-        sw_off.finished_ok.connect(_off_ok)
-        sw_off.failed.connect(_off_fail)
-        sw_off.start()
+        def _sw_fail(err: str) -> None:
+            if not _window_closed(win):
+                _queue_steam_batch(win, pulled_games)
+            _complete_ui(f"{base_msg}\n({err})\n" + tr("game_transfer.steam_pending_note"))
+
+        sw.finished_ok.connect(_sw_ok)
+        sw.failed.connect(_sw_fail)
+        sw.start()
 
     def _emit_safe(self, sig: object, *args: object) -> None:
         if self._cancel_ev.is_set() or not self._state.open:
@@ -547,7 +556,7 @@ class SyncAllDialog(QDialog):
             pass
 
     def _run_sync(self) -> None:
-        if self._state.running:
+        if self._state.running or self._state.steam_applying:
             return
         do_saves, to_send, to_pull = self._checked_items()
         if not (do_saves or to_send or to_pull):
@@ -662,7 +671,6 @@ class SyncAllDialog(QDialog):
         if res.errors:
             msg += "\n" + "\n".join(res.errors[:5])
         self._finish_batch_steam(pulled_games, target_mode, msg)
-        self._load_plan()
 
     def _on_sync_failed(self, err: str) -> None:
         self._state.running = False
