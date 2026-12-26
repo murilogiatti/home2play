@@ -257,3 +257,79 @@ def _ensure_no_symlink_components(base: Path, rel: PurePosixPath) -> Path:
         if cur.is_symlink():
             raise GameTransferError(f"Symlink rejected in staging: {part}")
     return cur
+
+
+@dataclass
+class _ActiveReceiveSession:
+    offer: GameTransferOffer
+    state: str = "pending"  # pending | accepted | declined | transferring | committed | cancelled
+    reason: str = ""
+    target_library: Any = None
+    target_mode: str = "standalone"  # "standalone" | "steam"
+    manifest_sha: str = ""
+    manifest_files: dict[str, GameFileEntry] | None = None
+    staging_dir: Path | None = None
+    final_dir: Path | None = None
+    bytes_received: int = 0
+    bytes_transferred: int = 0
+    files_received: int = 0
+    current_file: str = ""
+    started_at: float = 0.0
+    paused_at: float = 0.0
+    last_activity: float = 0.0
+    verified_files: dict[str, tuple[int, int, int]] | None = None
+    received_hashes: dict[str, str] = field(default_factory=dict)
+    received_this_session: set[str] = field(default_factory=set)
+    stream_hash: bool = False
+    commit_result: dict[str, Any] | None = None
+    pausable: bool = False
+    paused: bool = False
+    active_files: set[str] = field(default_factory=set)
+    last_block: tuple[str, int, int] | None = None
+    partial: tuple[str, Path, Any, Any] | None = None
+    prehashed_parts: dict[str, tuple[int, int, int, Any]] = field(default_factory=dict)
+    speed: _SpeedMeter = field(default_factory=_SpeedMeter)
+    last_bat_check: float = 0.0
+
+    def discard_partial(self, *, keep_large: bool = False) -> None:
+        if self.partial is not None:
+            _, path, out, _ = self.partial
+            self.partial = None
+            try:
+                pos = out.tell()
+                out.flush()
+            except OSError:
+                pos = 0
+            out.close()
+            if not (keep_large and pos >= PERSIST_PART_MIN_BYTES):
+                path.unlink(missing_ok=True)
+
+
+@dataclass
+class _ActivePullSession:
+    session_id: str
+    peer_id: str
+    peer_fp: str
+    uid: str
+    game_name: str
+    peer_device: str
+    total_bytes: int
+    file_count: int
+    state: str = "accepted"  # pending | accepted | declined | transferring | done | cancelled
+    reason: str = ""
+    bytes_done: int = 0
+    bytes_sent: int = 0
+    files_done: int = 0
+    files_sent: int = 0
+    current_file: str = ""
+    started_at: float = 0.0
+    last_activity: float = 0.0
+    last_emit: float = 0.0
+    paused: bool = False
+    paused_at: float = 0.0
+    cancelled: bool = False
+    sent_hashes: dict[str, tuple[int, int, str]] = field(default_factory=dict)
+    partial_hashes: dict[str, tuple[int, Any]] = field(default_factory=dict)
+    counted_resume: set[str] = field(default_factory=set)
+    speed: _SpeedMeter = field(default_factory=_SpeedMeter)
+    last_bat_check: float = 0.0
