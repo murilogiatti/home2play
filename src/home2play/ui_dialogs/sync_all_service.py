@@ -23,7 +23,8 @@ from ..lan_sync import LanSyncResult, prepare_lan_replica, sync_with_peer
 from ..library import Library
 from ..save_sync import SyncGameTarget, apply_lan_saves_auto
 from ..standalone import StandaloneGame, list_standalone_games
-from .game_transfer_dialog import _fmt_bytes, _fmt_speed_eta
+from .game_transfer_service import fmt_bytes as _fmt_bytes
+from .game_transfer_service import fmt_speed_eta as _fmt_speed_eta
 
 
 @dataclass(frozen=True)
