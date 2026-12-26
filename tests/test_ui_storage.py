@@ -85,7 +85,7 @@ def test_storage_refreshes_on_show_and_activation_without_timer() -> None:
 
 def test_non_unix_destination_needs_internal_space(tmp_path: Path) -> None:
     disk = Library("usb", tmp_path, "USB", False, True, "exfat")
-    with patch("home2play.lan_game_transfer._free_space", return_value=0):
+    with patch("home2play.lan_transfer.staging._free_space", return_value=0):
         space = destination_space(disk)
     assert space.internal_low
     assert i18n.tr("game_transfer.err_disk_full_internal") in _space_summary("USB", space, [1])

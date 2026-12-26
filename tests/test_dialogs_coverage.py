@@ -569,7 +569,10 @@ def test_lan_edit_and_forget_saved_peer(
     monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", Mock(return_value=(0, ())))
     server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), port=1234)
     monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
+    from home2play import lan_identity
+
     state = tmp_path / "saved.json"
+    monkeypatch.setattr(lan_identity, "DEFAULT_TRUSTED_PEERS_PATH", state)
     monkeypatch.setattr(lan_sync, "DEFAULT_TRUSTED_PEERS_PATH", state)
     peer_state = tmp_path / "peer.json"
     peer_id = lan_sync.get_self_device_id(peer_state)
