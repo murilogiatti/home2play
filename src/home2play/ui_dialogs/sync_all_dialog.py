@@ -113,20 +113,40 @@ def _finalize_sync_data(
     if res.saves_applied > 0 and hasattr(win, "saves_list"):
         from .save_sync_dialog import refresh_saves_page
 
-        refresh_saves_page(win, after_play=False, scan_sources=False)
+        refresh_saves_page(win, after_play=False, scan_sources=True)
     if not dialog_open and pulled_games:
         if target_mode == STEAM and win.paths is not None and not getattr(win, "_vdf_corrupt", False):
             if is_gamescope_session() or is_steam_running():
                 _queue_steam_batch(win, pulled_games)
+                if hasattr(win, "_refresh_shortcuts"):
+                    win._refresh_shortcuts()
             else:
-                try:
+                paths = win.paths
+
+                def _switch_bg() -> object:
                     from ..mode_switch import switch_to_steam
 
                     for g in pulled_games:
-                        switch_to_steam(win.paths, g)
-                except Exception:
-                    _queue_steam_batch(win, pulled_games)
-        if hasattr(win, "_refresh_shortcuts"):
+                        switch_to_steam(paths, g)
+                    return True
+
+                sw = SteamOpWorker(_switch_bg, need_steam_closed=False)
+                win._track_worker(sw)
+
+                def _bg_ok(_r: object) -> None:
+                    if not getattr(win, "_closing_pending", False) and hasattr(win, "_refresh_shortcuts"):
+                        win._refresh_shortcuts()
+
+                def _bg_fail(_err: str) -> None:
+                    if not getattr(win, "_closing_pending", False):
+                        _queue_steam_batch(win, pulled_games)
+                        if hasattr(win, "_refresh_shortcuts"):
+                            win._refresh_shortcuts()
+
+                sw.finished_ok.connect(_bg_ok)
+                sw.failed.connect(_bg_fail)
+                sw.start()
+        elif hasattr(win, "_refresh_shortcuts"):
             win._refresh_shortcuts()
     return pulled_games
 
@@ -480,15 +500,43 @@ class SyncAllDialog(QDialog):
             sw.failed.connect(_sw_fail)
             sw.start()
             return
-        try:
+        paths = win.paths
+        self.btn_close.setEnabled(False)
+        self.prog_bar.setRange(0, 0)
+        self.prog_bar.show()
+        self.lbl_status.setText(tr("game_transfer.status_applying_steam"))
+
+        def _switch_all_offline() -> object:
             from ..mode_switch import switch_to_steam
 
             for g in pulled_games:
-                switch_to_steam(win.paths, g)
+                switch_to_steam(paths, g)
+            return True
+
+        sw_off = SteamOpWorker(_switch_all_offline, need_steam_closed=False)
+        win._track_worker(sw_off)
+
+        def _off_ok(_r: object) -> None:
+            if not getattr(win, "_closing_pending", False):
+                win._refresh_shortcuts()
+            if not self._state.open:
+                return
+            self.prog_bar.hide()
+            self.btn_close.setEnabled(True)
             self.lbl_status.setText(base_msg)
-        except Exception as exc:
-            self.lbl_status.setText(f"{base_msg}\n({exc})")
-        win._refresh_shortcuts()
+
+        def _off_fail(err: str) -> None:
+            if not getattr(win, "_closing_pending", False):
+                win._refresh_shortcuts()
+            if not self._state.open:
+                return
+            self.prog_bar.hide()
+            self.btn_close.setEnabled(True)
+            self.lbl_status.setText(f"{base_msg}\n({err})")
+
+        sw_off.finished_ok.connect(_off_ok)
+        sw_off.failed.connect(_off_fail)
+        sw_off.start()
 
     def _emit_safe(self, sig: object, *args: object) -> None:
         if self._cancel_ev.is_set() or not self._state.open:

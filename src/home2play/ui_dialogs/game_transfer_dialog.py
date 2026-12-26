@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -96,6 +96,26 @@ class _TransferSignalBridge(QWidget):
     progress = Signal(object)
     offer = Signal(object)
     committed = Signal(object, object, str)
+
+
+class _HeadlessCommitBridge(QObject):
+    """Main-window-owned bridge for delivering committed transfers across threads if ReceiveGameDialog closes."""
+
+    committed = Signal(object, object, str)
+
+
+def _headless_commit_bridge(win: MainWindow) -> _HeadlessCommitBridge:
+    bridge = getattr(win, "_recv_commit_bridge", None)
+    if isinstance(bridge, _HeadlessCommitBridge):
+        return bridge
+    parent = win if isinstance(win, QObject) else None
+    bridge = _HeadlessCommitBridge(parent)
+    bridge.committed.connect(
+        lambda game, offer, mode: _finalize_committed_headless(win, game, offer, mode),
+        Qt.ConnectionType.QueuedConnection,
+    )
+    win._recv_commit_bridge = bridge  # type: ignore[attr-defined]
+    return bridge
 
 
 @dataclass
@@ -579,7 +599,7 @@ def _apply_received_extras(win: MainWindow, game: StandaloneGame, offer: GameTra
     if hasattr(win, "saves_list"):
         from .save_sync_dialog import refresh_saves_page
 
-        refresh_saves_page(win, after_play=False, scan_sources=False)
+        refresh_saves_page(win, after_play=False, scan_sources=True)
 
 
 class ReceiveGameDialog(QDialog):
@@ -591,10 +611,11 @@ class ReceiveGameDialog(QDialog):
         self._service: LanService = getattr(win, "lan_service", None) or LanService()
         self._state = _ReceiveDialogState()
         self._bridge = _TransferSignalBridge(self)
+        self._headless_bridge = _headless_commit_bridge(win)
         self._controller = GameReceiveController(
             on_offer=lambda offer: self._safe_emit(self._bridge.offer, offer),
             on_progress=lambda prog: self._safe_emit(self._bridge.progress, prog),
-            on_committed=lambda game, offer, mode: self._safe_emit(self._bridge.committed, game, offer, mode),
+            on_committed=self._dispatch_committed,
         )
 
         self.setWindowTitle(tr("game_transfer.recv_title"))
@@ -716,6 +737,20 @@ class ReceiveGameDialog(QDialog):
         except RuntimeError:
             pass
 
+    def _dispatch_committed(self, game: StandaloneGame, offer: GameTransferOffer, mode: str) -> None:
+        """Deliver commit to the UI thread even if the dialog already closed."""
+        if self._state.open:
+            try:
+                self._bridge.committed.emit(game, offer, mode)
+                return
+            except RuntimeError:
+                pass
+        if not getattr(self._win, "_closing_pending", False):
+            try:
+                self._headless_bridge.committed.emit(game, offer, mode)
+            except RuntimeError:
+                pass
+
     def _show_capacity(self, index: int) -> None:
         offer = self._state.current_offer
         if offer is not None and 0 <= index < len(self._state.libraries):
@@ -753,6 +788,8 @@ class ReceiveGameDialog(QDialog):
         steam_pending: bool = False,
         steam_warn: str = "",
     ) -> None:
+        if not getattr(self._win, "_closing_pending", False) and hasattr(self._win, "_refresh_shortcuts"):
+            self._win._refresh_shortcuts()
         if not self._state.open:
             return
         self.offer_card.hide()
@@ -767,7 +804,6 @@ class ReceiveGameDialog(QDialog):
         self.lbl_status.setText(msg)
         if not save_applied:
             self.btn_sync_saves.show()
-        self._win._refresh_shortcuts()
 
     def _run_committed_worker(
         self,
@@ -912,6 +948,7 @@ class ReceiveGameDialog(QDialog):
 
     def _on_committed(self, game: StandaloneGame, offer: GameTransferOffer, target_mode: str) -> None:
         if not self._state.open:
+            _finalize_committed_headless(self._win, game, offer, target_mode)
             return
         _apply_received_extras(self._win, game, offer)
         if target_mode == STEAM:
@@ -992,6 +1029,46 @@ class ReceiveGameDialog(QDialog):
         if lease is not None:
             self._state.lease = None
             lease.release()
+
+
+def _finalize_committed_headless(
+    win: MainWindow,
+    game: StandaloneGame,
+    offer: GameTransferOffer,
+    target_mode: str,
+) -> None:
+    """Finalize an already-committed received game if ReceiveGameDialog closed before UI delivery."""
+    if getattr(win, "_closing_pending", False):
+        return
+    _apply_received_extras(win, game, offer)
+    run_steam_switch = False
+    if target_mode == STEAM and win.paths is not None and not getattr(win, "_vdf_corrupt", False):
+        if is_gamescope_session() or is_steam_running():
+            win.enqueue_vdf_edit(
+                QueuedVdfEdit(
+                    f"add_installed_game:{game.uid}",
+                    "add_installed_game",
+                    0,
+                    game.name,
+                    {"game_dir": str(game.game_dir), "uid": game.uid},
+                )
+            )
+        else:
+            run_steam_switch = True
+    paths = win.paths
+    worker = SteamOpWorker(
+        lambda: finalize_received_game_background(game, paths=paths, run_steam_switch=run_steam_switch),
+        need_steam_closed=False,
+    )
+    win._track_worker(worker)
+
+    def _done(_res: object) -> None:
+        if not getattr(win, "_closing_pending", False) and hasattr(win, "_refresh_shortcuts"):
+            win._refresh_shortcuts()
+
+    worker.finished_ok.connect(_done)
+    worker.failed.connect(_done)
+    worker.start()
 
 
 def open_receive_game_dialog(win: MainWindow) -> None:

@@ -558,3 +558,91 @@ def test_lan_sync_shared_hooks_inventory_present() -> None:
     for attr in expected_attrs:
         assert hasattr(lan_sync, attr), f"Missing expected lan_sync symbol {attr!r} before Stage 2.1 migration"
     assert RemoteGameInfo is not None
+
+
+def test_receive_game_dialog_close_before_commit_still_finalizes_headless(tmp_path: Path) -> None:
+    """If ReceiveGameDialog closes right as a background commit finishes, extras/Steam/saves still run."""
+    from home2play.lan_game_transfer import GameTransferOffer
+    from home2play.mode_switch import STEAM
+    from home2play.ui_dialogs import game_transfer_dialog as dialog
+    from home2play.ui_dialogs.game_transfer_service import CommittedPostProcessResult
+
+    app = QApplication.instance() or QApplication([])
+    win = QWidget()
+    win.paths = SimpleNamespace(grid_dir=tmp_path / "grid")  # type: ignore[attr-defined]
+    win._vdf_corrupt = False  # type: ignore[attr-defined]
+    win.settings = QSettings(str(tmp_path / "recv.ini"), QSettings.Format.IniFormat)  # type: ignore[attr-defined]
+    win._closing_pending = False  # type: ignore[attr-defined]
+    win._standalone_games = []  # type: ignore[attr-defined]
+    workers: list[QThread] = []
+    win._track_worker = workers.append  # type: ignore[attr-defined]
+    queued_edits: list[object] = []
+    win.enqueue_vdf_edit = queued_edits.append  # type: ignore[attr-defined]
+    refreshed: list[bool] = []
+    win._refresh_shortcuts = lambda: refreshed.append(True)  # type: ignore[attr-defined]
+
+    game = _make_game(tmp_path, "ReceivedEarlyClose")
+    offer = GameTransferOffer(
+        session_id="rx1",
+        peer_id="peer-1",
+        peer_device="Peer",
+        peer_fp="fp",
+        name="ReceivedEarlyClose",
+        exe_rel="game.exe",
+        total_bytes=128,
+        file_count=1,
+        steam_appid=None,
+        winedlloverrides="",
+        note="received note",
+        status="playing",
+    )
+    bg_calls: list[tuple[str, bool]] = []
+    applied_extras: list[str] = []
+
+    try:
+        with (
+            mock.patch.object(
+                dialog,
+                "_apply_received_extras",
+                side_effect=lambda _w, g, _o: applied_extras.append(g.uid),
+            ),
+            mock.patch.object(dialog, "is_gamescope_session", return_value=False),
+            mock.patch.object(dialog, "is_steam_running", return_value=True),
+            mock.patch.object(
+                dialog,
+                "finalize_received_game_background",
+                side_effect=lambda g, *, paths, run_steam_switch: (
+                    bg_calls.append((g.uid, run_steam_switch)),
+                    CommittedPostProcessResult(save_applied=True),
+                )[1],
+            ),
+        ):
+            dlg = dialog.ReceiveGameDialog(win)  # type: ignore[arg-type]
+            on_committed = dlg._controller._on_committed
+            assert on_committed is not None
+            # Close and destroy the dialog before the HTTP thread delivers on_committed.
+            dlg.reject()
+            dlg.deleteLater()
+            app.processEvents()
+
+            t = threading.Thread(target=on_committed, args=(game, offer, STEAM))
+            t.start()
+            t.join(timeout=3.0)
+            assert not t.is_alive()
+
+            for _ in range(100):
+                app.processEvents()
+                if workers and refreshed:
+                    break
+                QTest.qWait(10)
+            for w in list(workers):
+                assert w.wait(3000)
+            app.processEvents()
+
+        assert applied_extras == [game.uid]
+        assert len(queued_edits) == 1
+        assert bg_calls == [(game.uid, False)]
+        assert refreshed == [True]
+    finally:
+        win.close()
+        app.processEvents()

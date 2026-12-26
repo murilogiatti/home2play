@@ -575,29 +575,53 @@ def build_saves_page(win: MainWindow) -> QWidget:
     spin_keep.setRange(1, 50)
     spin_keep.setValue(snapshot_keep(win.settings))
 
+    prune_state: dict[str, int | bool | None] = {"running": False, "pending": None, "gen": 0}
+
+    def _launch_prune(target_keep: int) -> None:
+        if getattr(win, "_closing_pending", False):
+            return
+        if prune_state["running"]:
+            prune_state["pending"] = target_keep
+            return
+        prune_state["running"] = True
+        gen = int(prune_state["gen"] or 0) + 1
+        prune_state["gen"] = gen
+
+        def _prune_job() -> tuple[int, list[SaveArchiveEntry]]:
+            removed = prune_all_snapshots(target_keep)
+            return removed, (list_save_archives() if removed > 0 else [])
+
+        def _finish_prune() -> None:
+            prune_state["running"] = False
+            nxt = prune_state["pending"]
+            prune_state["pending"] = None
+            if isinstance(nxt, int) and not getattr(win, "_closing_pending", False):
+                _launch_prune(nxt)
+
+        def _prune_done(res: object) -> None:
+            if (
+                prune_state["gen"] == gen
+                and isinstance(res, tuple)
+                and len(res) == 2
+                and res[0] > 0
+                and not getattr(win, "_closing_pending", False)
+            ):
+                win._save_archives_cache = res[1]  # type: ignore[attr-defined]
+                refresh_saves_page(win, after_play=False, scan_sources=False, archives=res[1])
+            _finish_prune()
+
+        worker = SteamOpWorker(_prune_job)
+        win._track_worker(worker)
+        worker.finished_ok.connect(_prune_done)
+        worker.failed.connect(lambda _err: _finish_prune())
+        worker.start()
+
     def _on_keep_changed(value: int) -> None:
         prev = snapshot_keep(win.settings)
         new_val = int(value)
         win.settings.setValue(KEEP_KEY, new_val)
-        if new_val < prev and not getattr(win, "_closing_pending", False):
-            def _prune_job() -> tuple[int, list[SaveArchiveEntry]]:
-                removed = prune_all_snapshots(new_val)
-                return removed, (list_save_archives() if removed > 0 else [])
-
-            def _prune_done(res: object) -> None:
-                if (
-                    isinstance(res, tuple)
-                    and len(res) == 2
-                    and res[0] > 0
-                    and not getattr(win, "_closing_pending", False)
-                ):
-                    win._save_archives_cache = res[1]  # type: ignore[attr-defined]
-                    refresh_saves_page(win, after_play=False, scan_sources=False, archives=res[1])
-
-            worker = SteamOpWorker(_prune_job)
-            win._track_worker(worker)
-            worker.finished_ok.connect(_prune_done)
-            worker.start()
+        if new_val < prev:
+            _launch_prune(new_val)
 
     spin_keep.valueChanged.connect(_on_keep_changed)
     keep_row.addWidget(spin_keep)

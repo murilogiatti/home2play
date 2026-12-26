@@ -220,8 +220,8 @@ class _ConfigureLoadWorker(QThread):
             if isinstance(obj, ShortcutEntry) and self._is_steam and paths_snap and self._managed_game is None:
                 compat_state, _ = get_compatdata_migration_state(paths_snap, obj.appid_u32)
                 compat_targets = list_microsd_compatdata_targets(steam_root=paths_snap.steam_root)
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.debug("Configure loader partial failure: %s", exc)
 
         self.ready.emit(
             ConfigureLoadResult(
