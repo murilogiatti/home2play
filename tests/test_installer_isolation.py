@@ -9,7 +9,7 @@ from unittest import mock
 
 import pytest
 
-from home2play import extractor
+from home2play import extractor, installer_runner
 
 INNO = b"MZ" + b"\x00" * 64 + b"Inno Setup Setup Data (6.2.0)" + b"\x00" * 64
 
@@ -143,10 +143,10 @@ def _run(
         return mock.Mock()
 
     with (
-        mock.patch.object(extractor, "_installer_command", side_effect=fake_command),
+        mock.patch.object(installer_runner, "_installer_command", side_effect=fake_command),
         mock.patch.object(extractor.subprocess, "Popen", side_effect=popen),
-        mock.patch.object(extractor, "_drain_stream_lines", return_value=0),
-        mock.patch.object(extractor, "check_disk_space"),
+        mock.patch.object(installer_runner, "_drain_stream_lines", return_value=0),
+        mock.patch.object(installer_runner, "check_disk_space"),
     ):
         return extractor.run_windows_installer(installer, target, **kw)
 

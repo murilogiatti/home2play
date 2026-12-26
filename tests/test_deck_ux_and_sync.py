@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QScrollArea, QTableWidg
 from home2play import (
     extractor,
     i18n,
+    installer_runner,
     library,
     library_extras,
     save_sync,
@@ -378,7 +379,7 @@ def test_gog_probes_network_only_on_wine_fallback(tmp_path: Path, monkeypatch, u
     unpack = mock.Mock(return_value=tmp_path, side_effect=extractor.ToolMissingError() if use_wine else None)
     monkeypatch.setattr(ui_workers, "extract_gog_installer", unpack)
     monkeypatch.setattr(ui_workers, "run_windows_installer", wine)
-    monkeypatch.setattr(extractor, "find_steam_root", lambda: None)
+    monkeypatch.setattr(installer_runner, "find_steam_root", lambda: None)
     try:
         assert ui._wait_for_workers(app, win, 5)
         win.extract_src.setText(str(src))

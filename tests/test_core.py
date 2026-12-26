@@ -1265,10 +1265,10 @@ class CoreTests(unittest.TestCase):
                     return proc
 
                 with (
-                    mock.patch("home2play.extractor.find_steam_root", return_value=root),
-                    mock.patch("home2play.extractor.find_proton_binary", return_value=proton_bin),
+                    mock.patch("home2play.installer_runner.find_steam_root", return_value=root),
+                    mock.patch("home2play.installer_runner.find_proton_binary", return_value=proton_bin),
                     mock.patch("home2play.extractor.subprocess.Popen", side_effect=_fake_popen),
-                    mock.patch("home2play.extractor._drain_stream_lines", return_value=0),
+                    mock.patch("home2play.installer_runner._drain_stream_lines", return_value=0),
                 ):
                     res = run_windows_installer(inst, target)
                 self.assertEqual(res, target)

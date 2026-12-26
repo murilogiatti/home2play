@@ -13,7 +13,7 @@ from requests import Response
 from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import HTTPError, SSLError
 
-from home2play import extractor, library
+from home2play import extractor, installer_runner, library
 from home2play.i18n import tr
 
 INNO = b"MZ" + b"\x00" * 64 + b"Inno Setup Setup Data (6.2.0)" + b"\x00" * 64
@@ -59,9 +59,9 @@ def _run(runner: _Runner, installer: Path, target: Path, **kw: Any) -> Path:
         return ["umu-run", str(exe), *args], {"WINEPREFIX": str(tmp_pfx)}, tmp_pfx
 
     with (
-        mock.patch.object(extractor, "_installer_command", side_effect=fake_command),
+        mock.patch.object(installer_runner, "_installer_command", side_effect=fake_command),
         mock.patch.object(extractor.subprocess, "Popen", side_effect=runner.popen),
-        mock.patch.object(extractor, "_drain_stream_lines", side_effect=runner.drain),
+        mock.patch.object(installer_runner, "_drain_stream_lines", side_effect=runner.drain),
     ):
         return extractor.run_windows_installer(installer, target, **kw)
 
@@ -86,7 +86,7 @@ def test_repack_runs_without_dir_and_installs_into_dir(tmp_path: Path) -> None:
         (Path(env["WINEPREFIX"]) / "drive_c").mkdir(parents=True, exist_ok=True)
 
     runner = _Runner(installer)
-    with mock.patch.object(extractor, "check_disk_space") as space:
+    with mock.patch.object(installer_runner, "check_disk_space") as space:
         out = _run(runner, setup, target, repack=True, on_log=logs.append)
 
     assert out == target and (target / "Game.exe").is_file()
@@ -128,7 +128,7 @@ def test_repack_installed_in_another_folder_is_moved_into_target(tmp_path: Path)
         (picked / "Game.exe").write_bytes(b"MZ")
         (picked / "Data" / "a.pak").write_bytes(b"x")
 
-    with mock.patch.object(extractor, "_installed_elsewhere_roots", return_value=[target.parent, home_games]):
+    with mock.patch.object(installer_runner, "_installed_elsewhere_roots", return_value=[target.parent, home_games]):
         out = _run(_Runner(installer), setup, target, repack=True, on_log=logs.append)
 
     assert out == target and (target / "Game.exe").is_file() and (target / "Data" / "a.pak").is_file()
@@ -149,7 +149,7 @@ def test_repack_with_two_new_folders_is_not_guessed(tmp_path: Path) -> None:
             (home_games / name / f"{name}.exe").write_bytes(b"MZ")
 
     with (
-        mock.patch.object(extractor, "_installed_elsewhere_roots", return_value=[target.parent, home_games]),
+        mock.patch.object(installer_runner, "_installed_elsewhere_roots", return_value=[target.parent, home_games]),
         pytest.raises(RuntimeError, match="No files were installed"),
     ):
         _run(_Runner(installer), setup, target, repack=True)
@@ -201,7 +201,7 @@ def test_system_wine_fallback(
 ) -> None:
     setup = _repack(tmp_path)
     manager = extractor.runtime_manager
-    monkeypatch.setattr(extractor, "find_steam_root", lambda: None)
+    monkeypatch.setattr(installer_runner, "find_steam_root", lambda: None)
     monkeypatch.setattr(manager, "ensure_umu_run", lambda: tmp_path / "umu-run")
     monkeypatch.setattr(manager, "list_umu_proton_dirs", lambda **_: [])
     monkeypatch.setattr(manager, missing_component, mock.Mock(side_effect=RequestsConnectionError("offline")))
@@ -227,7 +227,7 @@ def test_installer_runtime_failure_never_uses_system_wine(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception | None,
 ) -> None:
     setup = _repack(tmp_path)
-    monkeypatch.setattr(extractor, "find_steam_root", lambda: None)
+    monkeypatch.setattr(installer_runner, "find_steam_root", lambda: None)
     manager = extractor.runtime_manager
     monkeypatch.setattr(manager, "ensure_umu_run", lambda: tmp_path / "umu-run")
     monkeypatch.setattr(manager, "ensure_umu_proton", mock.Mock(return_value=tmp_path / "proton", side_effect=failure))
@@ -252,7 +252,7 @@ def test_installer_corrupt_proton_without_binary_blocks_wine_fallback(
     manager = extractor.runtime_manager
     corrupt = tmp_path / "compatibilitytools.d" / "UMU-Proton-11.0-2e"
     corrupt.mkdir(parents=True)
-    monkeypatch.setattr(extractor, "find_steam_root", lambda: None)
+    monkeypatch.setattr(installer_runner, "find_steam_root", lambda: None)
     monkeypatch.setattr(manager, "_all_compat_tool_dirs", lambda: [corrupt.parent])
     monkeypatch.setattr(manager, "ensure_umu_run", lambda: tmp_path / "umu-run")
     monkeypatch.setattr(
@@ -275,7 +275,7 @@ def test_installer_reports_removed_corrupt_steamrt4(
     manager = extractor.runtime_manager
     runtime = tmp_path / "steamrt4"
     runtime.mkdir()
-    monkeypatch.setattr(extractor, "find_steam_root", lambda: None)
+    monkeypatch.setattr(installer_runner, "find_steam_root", lambda: None)
     monkeypatch.setattr(manager, "ensure_umu_run", lambda: tmp_path / "umu-run")
     monkeypatch.setattr(manager, "ensure_umu_proton", lambda: tmp_path / "proton")
     monkeypatch.setattr(manager, "get_steamrt4_dir", lambda: runtime)
@@ -295,7 +295,7 @@ def test_installer_reports_http_download_error_without_umu(
     manager = extractor.runtime_manager
     response = Response()
     response.status_code = status
-    monkeypatch.setattr(extractor, "find_steam_root", lambda: None)
+    monkeypatch.setattr(installer_runner, "find_steam_root", lambda: None)
     monkeypatch.setattr(manager, "_all_compat_tool_dirs", lambda: [tmp_path / "empty"])
     monkeypatch.setattr(manager, "ensure_umu_run", mock.Mock(side_effect=HTTPError(response=response)))
     wine = mock.Mock(return_value="/usr/bin/wine")

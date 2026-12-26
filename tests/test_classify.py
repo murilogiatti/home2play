@@ -9,7 +9,7 @@ from unittest import mock
 
 import pytest
 
-from home2play import classify, extractor, save_sources
+from home2play import classify, extractor, installer_runner, save_sources
 from home2play.steam_paths import SteamPaths
 
 INNO = b"MZ" + b"\x00" * 64 + b"Inno Setup Setup Data (6.2.0)" + b"\x00" * 64
@@ -121,7 +121,7 @@ def test_gog_extract_uses_app_folder(tmp_path: Path) -> None:
     with (
         mock.patch.object(extractor.shutil, "which", return_value="/usr/bin/innoextract"),
         mock.patch.object(extractor.subprocess, "Popen", side_effect=fake_popen),
-        mock.patch.object(extractor, "_drain_stream_lines", return_value=0),
+        mock.patch.object(installer_runner, "_drain_stream_lines", return_value=0),
     ):
         out = extractor.extract_gog_installer(setup, tmp_path / "Games", "Game")
     assert (out / "Game.exe").is_file()
@@ -217,8 +217,8 @@ def test_nsis_msi_and_installshield_classification(tmp_path: Path) -> None:
 def test_msi_command_uses_msiexec_and_appdata_adoption(tmp_path: Path) -> None:
     msi_file = _write(tmp_path / "src" / "Game.msi", b"\xd0\xcf\x11\xe0")
     with (
-        mock.patch.object(extractor, "find_steam_root", return_value=tmp_path / "steam"),
-        mock.patch.object(extractor, "find_proton_binary", return_value=tmp_path / "proton"),
+        mock.patch.object(installer_runner, "find_steam_root", return_value=tmp_path / "steam"),
+        mock.patch.object(installer_runner, "find_proton_binary", return_value=tmp_path / "proton"),
     ):
         cmd, _env, _pfx = extractor._installer_command(msi_file, ["TARGETDIR=D:\\Game"], tmp_path / "pfx", None, None)
     assert cmd[:4] == [str(tmp_path / "proton"), "run", "msiexec", "/i"]

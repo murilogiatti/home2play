@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from home2play import extractor
+from home2play import archive_extract, extractor
 
 GIB = 1024**3
 
@@ -44,8 +44,8 @@ def _zip(path: Path, data: bytes) -> Path:
 
 
 def test_zip_bomb_is_rejected_by_ratio(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(extractor, "MAX_COMPRESSION_RATIO", 20)
-    monkeypatch.setattr(extractor, "_MIN_SIZE_BUDGET", 0)
+    monkeypatch.setattr(archive_extract, "MAX_COMPRESSION_RATIO", 20)
+    monkeypatch.setattr(archive_extract, "_MIN_SIZE_BUDGET", 0)
     bomb = _zip(tmp_path / "bomb.zip", b"\x00" * 200_000)  # ~1000x compression
     out = tmp_path / "out"
     out.mkdir()

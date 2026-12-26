@@ -197,7 +197,7 @@ def test_no_message_box_left_in_auto_text_mode() -> None:
 
 
 def _umu_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drives: dict[str, Path], **kw: Any):
-    from home2play import extractor
+    from home2play import extractor, installer_runner
 
     manager = extractor.runtime_manager
     runtime = tmp_path / "share" / "umu" / "steamrt4"
@@ -215,7 +215,7 @@ def _umu_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drives: dict[s
         import shutil
 
         shutil.rmtree(runtime.parent)
-    monkeypatch.setattr(extractor, "find_steam_root", lambda: None)
+    monkeypatch.setattr(installer_runner, "find_steam_root", lambda: None)
     monkeypatch.setattr(manager, "ensure_umu_run", lambda: tmp_path / "umu-run")
     monkeypatch.setattr(manager, "ensure_umu_proton", lambda: proton)
     monkeypatch.setattr(manager, "get_steamrt4_dir", lambda: runtime)

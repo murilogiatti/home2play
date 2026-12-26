@@ -14,7 +14,7 @@ from unittest import mock
 
 import pytest
 
-from home2play import extractor
+from home2play import archive_extract, extractor
 from home2play.extractor import _is_non_game_helper_exe
 from home2play.i18n import tr
 
@@ -41,7 +41,7 @@ class TestExtractZipSafe(unittest.TestCase):
 
             dest = tmp_path / "out"
             dest.mkdir()
-            with mock.patch.object(extractor, "_MAX_ARCHIVE_ENTRIES", 3):
+            with mock.patch.object(archive_extract, "_MAX_ARCHIVE_ENTRIES", 3):
                 with self.assertRaisesRegex(RuntimeError, "entry count"):
                     extractor._extract_zip_safe(archive, dest)
 
@@ -55,8 +55,8 @@ class TestExtractZipSafe(unittest.TestCase):
             dest = tmp_path / "out"
             dest.mkdir()
             with (
-                mock.patch.object(extractor, "_MAX_ARCHIVE_FILE_BYTES", 10),
-                mock.patch.object(extractor, "_MAX_ARCHIVE_TOTAL_BYTES", 100),
+                mock.patch.object(archive_extract, "_MAX_ARCHIVE_FILE_BYTES", 10),
+                mock.patch.object(archive_extract, "_MAX_ARCHIVE_TOTAL_BYTES", 100),
             ):
                 with self.assertRaisesRegex(RuntimeError, "exceeds maximum allowed size"):
                     extractor._extract_zip_safe(archive, dest)
@@ -72,8 +72,8 @@ class TestExtractZipSafe(unittest.TestCase):
             dest = tmp_path / "out"
             dest.mkdir()
             with (
-                mock.patch.object(extractor, "_MAX_ARCHIVE_FILE_BYTES", 10),
-                mock.patch.object(extractor, "_MAX_ARCHIVE_TOTAL_BYTES", 12),
+                mock.patch.object(archive_extract, "_MAX_ARCHIVE_FILE_BYTES", 10),
+                mock.patch.object(archive_extract, "_MAX_ARCHIVE_TOTAL_BYTES", 12),
             ):
                 with self.assertRaisesRegex(RuntimeError, "total uncompressed size"):
                     extractor._extract_zip_safe(archive, dest)
@@ -164,7 +164,7 @@ class TestExtractTarSafe(unittest.TestCase):
 
             dest = tmp_path / "out"
             dest.mkdir()
-            with mock.patch.object(extractor, "_MAX_ARCHIVE_ENTRIES", 2):
+            with mock.patch.object(archive_extract, "_MAX_ARCHIVE_ENTRIES", 2):
                 with self.assertRaisesRegex(RuntimeError, "entry count"):
                     extractor._extract_tar_safe(archive, dest)
 
@@ -181,7 +181,7 @@ class TestExtractTarSafe(unittest.TestCase):
 
             dest = tmp_path / "out"
             dest.mkdir()
-            with mock.patch.object(extractor, "_MAX_ARCHIVE_TOTAL_BYTES", 10):
+            with mock.patch.object(archive_extract, "_MAX_ARCHIVE_TOTAL_BYTES", 10):
                 with self.assertRaisesRegex(RuntimeError, "total uncompressed size"):
                     extractor._extract_tar_safe(archive, dest)
 
@@ -204,8 +204,8 @@ class TestExtractArchiveToDirStaging(unittest.TestCase):
                 return _completed(stderr="Data error", returncode=2)
 
             with (
-                mock.patch.object(extractor, "_find_7z_bin", return_value="7z"),
-                mock.patch.object(extractor, "_precheck_7z_archive", return_value=0),
+                mock.patch.object(archive_extract, "_find_7z_bin", return_value="7z"),
+                mock.patch.object(archive_extract, "_precheck_7z_archive", return_value=0),
                 mock.patch.object(extractor.subprocess, "run", side_effect=fake_run),
             ):
                 with self.assertRaisesRegex(RuntimeError, "Failed to extract"):
@@ -228,8 +228,8 @@ class TestExtractArchiveToDirStaging(unittest.TestCase):
                 raise subprocess.TimeoutExpired(cmd=cmd, timeout=600)
 
             with (
-                mock.patch.object(extractor, "_find_7z_bin", return_value="7z"),
-                mock.patch.object(extractor, "_precheck_7z_archive", return_value=0),
+                mock.patch.object(archive_extract, "_find_7z_bin", return_value="7z"),
+                mock.patch.object(archive_extract, "_precheck_7z_archive", return_value=0),
                 mock.patch.object(extractor.subprocess, "run", side_effect=fake_run),
             ):
                 with self.assertRaisesRegex(RuntimeError, "timed out"):
@@ -246,7 +246,7 @@ class TestPrecheckSizeAndEntryLimits(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             mock.patch.multiple(
-                extractor,
+                archive_extract,
                 _MAX_ARCHIVE_ENTRIES=2,
                 _MAX_ARCHIVE_FILE_BYTES=100,
                 _MAX_ARCHIVE_TOTAL_BYTES=150,
@@ -275,7 +275,7 @@ class TestPrecheckSizeAndEntryLimits(unittest.TestCase):
 def test_7z_precheck_stops_before_listing_finishes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str, maximum: int, output: str,
 ) -> None:
-    monkeypatch.setattr(extractor, limit, maximum)
+    monkeypatch.setattr(archive_extract, limit, maximum)
     archive = tmp_path / "test.7z"
     archive.write_bytes(b"7z")
     completed = tmp_path / "completed"
@@ -333,7 +333,7 @@ class TestExtractorRegressions(unittest.TestCase):
                 zf.writestr("a.txt", "1")
                 zf.writestr("b.txt", "2")
             dest = root / "out"
-            with mock.patch.object(extractor, "_MAX_ARCHIVE_ENTRIES", 1):
+            with mock.patch.object(archive_extract, "_MAX_ARCHIVE_ENTRIES", 1):
                 with self.assertRaises(RuntimeError):
                     extractor._extract_zip_safe(zpath, dest)
 
