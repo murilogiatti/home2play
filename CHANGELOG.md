@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.65.2
+
+- **Release infrastructure**: populate GitHub release notes from the matching CHANGELOG section and update the pinned release-publishing action to 3.1.0. No application behavior changes. The AppImage release continues to require successful tests, distribution smoke checks, checksum verification, signed manifests, and build provenance.
+
 ## 0.65.1
 
 - **Network Mount & `autofs` Hardening**: filtered network filesystems (SMB/CIFS, NFS, SSHFS, rclone, GVFS, 9p) and unmounted `autofs` (`x-systemd.automount`) entries out of disk polling and compatdata migration directly from `/proc/self/mounts` before `stat()`/`resolve()`, preventing D-state stalls when a remote host sleeps or disconnects, keeping Wine prefixes and shader caches on internal storage when a remote path is referenced, and skipping symlinked Steam libraries before `stat()`.
