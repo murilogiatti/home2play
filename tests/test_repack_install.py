@@ -255,9 +255,8 @@ def test_installer_corrupt_proton_without_binary_blocks_wine_fallback(
     monkeypatch.setattr(installer_runner, "find_steam_root", lambda: None)
     monkeypatch.setattr(runtime_catalog, "_all_compat_tool_dirs", lambda: [corrupt.parent])
     monkeypatch.setattr(manager, "ensure_umu_run", lambda: tmp_path / "umu-run")
-    monkeypatch.setattr(
-        manager, "_fetch_latest_umu_proton_release", mock.Mock(side_effect=RequestsConnectionError("offline")),
-    )
+    fetch_mock = mock.Mock(side_effect=RequestsConnectionError("offline"))
+    monkeypatch.setattr(runtime_catalog, "_fetch_latest_umu_proton_release", fetch_mock)
     wine = mock.Mock(return_value="/usr/bin/wine")
     monkeypatch.setattr(extractor.shutil, "which", wine)
 
@@ -265,6 +264,7 @@ def test_installer_corrupt_proton_without_binary_blocks_wine_fallback(
         extractor._installer_command(setup, [], tmp_path / "pfx", None, None)
 
     assert str(err.value) == tr("install.umu_verification_failed")
+    fetch_mock.assert_called_once()
     wine.assert_not_called()
 
 
