@@ -10,7 +10,7 @@ from unittest import mock
 import pytest
 from launcher_fixtures import run_plan_text
 
-from home2play import runtime_manager, scanner, standalone
+from home2play import runtime_catalog, runtime_manager, scanner, standalone
 from home2play.manifest import MANIFEST_V2
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
@@ -121,32 +121,32 @@ class _Resp:
 
 def test_umu_database_download(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     db = tmp_path / "runtime" / "umu-database.csv"
-    monkeypatch.setattr(runtime_manager, "get_umu_database_path", lambda: db)
-    monkeypatch.setattr(runtime_manager, "_load_versions", lambda: {})
-    monkeypatch.setattr(runtime_manager, "_update_versions", lambda fn: fn({}))
+    monkeypatch.setattr(runtime_catalog, "get_umu_database_path", lambda: db)
+    monkeypatch.setattr(runtime_catalog, "_load_versions", lambda: {})
+    monkeypatch.setattr(runtime_catalog, "_update_versions", lambda fn: fn({}))
     assert "raw.githubusercontent.com" in runtime_manager.UMU_DATABASE_URL
     assert runtime_manager.UMU_DATABASE_URL.endswith("/umu-database.csv")
 
-    with mock.patch.object(runtime_manager, "_request_with_validated_redirects", return_value=_Resp(CSV.encode())) as req:
+    with mock.patch.object(runtime_catalog, "_request_with_validated_redirects", return_value=_Resp(CSV.encode())) as req:
         assert runtime_manager._ensure_umu_database_impl() == db
     assert req.call_args.kwargs["allowed_hosts"] == frozenset({"raw.githubusercontent.com"})
     assert db.read_text(encoding="utf-8") == CSV
 
     # An HTML page (what the old URL returned) is rejected and the cached CSV is kept.
     html = b"<!DOCTYPE html><html><body>umu</body></html>"
-    with mock.patch.object(runtime_manager, "_request_with_validated_redirects", return_value=_Resp(html)):
+    with mock.patch.object(runtime_catalog, "_request_with_validated_redirects", return_value=_Resp(html)):
         assert runtime_manager._ensure_umu_database_impl(force_update=True) == db
     assert db.read_text(encoding="utf-8") == CSV
 
     # A fresh cache is not downloaded again.
-    monkeypatch.setattr(runtime_manager, "_load_versions", lambda: {"umu_db_last_check": int(time.time())})
-    with mock.patch.object(runtime_manager, "_request_with_validated_redirects") as req:
+    monkeypatch.setattr(runtime_catalog, "_load_versions", lambda: {"umu_db_last_check": int(time.time())})
+    with mock.patch.object(runtime_catalog, "_request_with_validated_redirects") as req:
         assert runtime_manager._ensure_umu_database_impl() == db
     req.assert_not_called()
 
 
 def test_umu_database_failure_without_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(runtime_manager, "get_umu_database_path", lambda: tmp_path / "none" / "umu-database.csv")
-    with mock.patch.object(runtime_manager, "_request_with_validated_redirects", side_effect=OSError("offline")):
+    monkeypatch.setattr(runtime_catalog, "get_umu_database_path", lambda: tmp_path / "none" / "umu-database.csv")
+    with mock.patch.object(runtime_catalog, "_request_with_validated_redirects", side_effect=OSError("offline")):
         assert runtime_manager._ensure_umu_database_impl() is None
     assert not (tmp_path / "none" / "umu-database.csv").exists()

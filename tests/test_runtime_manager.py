@@ -21,7 +21,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
-from home2play import runtime_manager, ui_workers
+from home2play import runtime_catalog, runtime_install, runtime_manager, ui_workers
 from home2play import runtime_manager as rm
 from home2play import runtime_uninstall as ru
 from home2play.launcher_scan import ExternalLauncherGame
@@ -46,7 +46,7 @@ from home2play.steam_paths import SteamPaths
 def test_update_versions_concurrent_rmw_no_clobber(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Multiple threads updating distinct keys in versions.json do not clobber each other."""
     versions_file = tmp_path / "runtime" / "versions.json"
-    monkeypatch.setattr(rm, "get_versions_file", lambda: versions_file)
+    monkeypatch.setattr(runtime_catalog, "get_versions_file", lambda: versions_file)
 
     num_threads = 12
     barrier = threading.Barrier(num_threads)
@@ -249,7 +249,7 @@ def test_resolve_game_prefix_steam_uses_shortcut_proton_when_configured(
     from home2play import steam_compat
 
     monkeypatch.setattr(steam_compat, "get_shortcut_proton", lambda _cfg, _appid: "GE-Proton9-20")
-    monkeypatch.setattr(rm, "get_compat_tools_dir", lambda: paths.steam_root / "compatibilitytools.d")
+    monkeypatch.setattr(runtime_catalog, "get_compat_tools_dir", lambda: paths.steam_root / "compatibilitytools.d")
     monkeypatch.setattr(sp, "find_proton_binary", lambda _root: fallback_proton / "proton")
 
     prefix_dir, proton_dir = rm.resolve_game_prefix("steam", SimpleNamespace(appid_u32=999999), paths)
@@ -292,7 +292,7 @@ def test_resolve_game_prefix_standalone_searches_all_compat_dirs(
     import home2play.steam_paths as sp
 
     monkeypatch.setenv("STEAM_EXTRA_COMPAT_TOOLS_PATHS", str(extra_compat))
-    monkeypatch.setattr(rm, "get_compat_tools_dir", lambda: tmp_path / "empty_compat")
+    monkeypatch.setattr(runtime_catalog, "get_compat_tools_dir", lambda: tmp_path / "empty_compat")
     monkeypatch.setattr(sp, "find_steam_root", lambda: None)
 
     game = SimpleNamespace(prefix_dir=game_prefix, proton_name="Custom-Proton-9")
@@ -602,9 +602,9 @@ def test_ensure_umu_run_fails_on_integrity_mismatch_before_extract(
     """ensure_umu_run raises RuntimeError on SHA-256 digest or size mismatch before calling _safe_extract_tar."""
     runtime_dir = tmp_path / "runtime"
     runtime_dir.mkdir(parents=True)
-    monkeypatch.setattr(rm, "get_runtime_dir", lambda: runtime_dir)
-    monkeypatch.setattr(rm, "get_umu_dir", lambda: runtime_dir / "umu")
-    monkeypatch.setattr(rm, "get_umu_run_path", lambda: runtime_dir / "umu" / "umu-run")
+    monkeypatch.setattr(runtime_catalog, "get_runtime_dir", lambda: runtime_dir)
+    monkeypatch.setattr(runtime_catalog, "get_umu_dir", lambda: runtime_dir / "umu")
+    monkeypatch.setattr(runtime_catalog, "get_umu_run_path", lambda: runtime_dir / "umu" / "umu-run")
 
     payload = b"fake-umu-tar-payload"
     valid_digest = "sha256:" + hashlib.sha256(payload).hexdigest()
@@ -614,9 +614,9 @@ def test_ensure_umu_run_fails_on_integrity_mismatch_before_extract(
         "size": len(payload) if mismatch_kind == "digest" else len(payload) + 100,
         "digest": ("sha256:" + "0" * 64) if mismatch_kind == "digest" else valid_digest,
     }
-    monkeypatch.setattr(rm, "_fetch_json", lambda _url: {"tag_name": "1.0", "assets": [asset]})
+    monkeypatch.setattr(runtime_catalog, "_fetch_json", lambda _url: {"tag_name": "1.0", "assets": [asset]})
     monkeypatch.setattr(
-        rm,
+        runtime_install,
         "_download_file",
         lambda _url, dest, _label, progress_cb=None: dest.write_bytes(payload),
     )
@@ -628,7 +628,7 @@ def test_ensure_umu_run_fails_on_integrity_mismatch_before_extract(
         extract_called = True
         raise AssertionError("_safe_extract_tar must not be called on integrity failure")
 
-    monkeypatch.setattr(rm, "_safe_extract_tar", fail_if_extracted)
+    monkeypatch.setattr(runtime_install, "_safe_extract_tar", fail_if_extracted)
 
     with pytest.raises(RuntimeError, match="mismatch"):
         rm.ensure_umu_run(force_update=True)
@@ -641,7 +641,7 @@ def test_ensure_optiscaler_fails_on_integrity_mismatch_before_extract(
 ) -> None:
     """ensure_optiscaler raises RuntimeError on SHA-256 digest or size mismatch before extracting."""
     opti_dir = tmp_path / "runtime" / "optiscaler" / "current"
-    monkeypatch.setattr(rm, "get_optiscaler_dir", lambda: opti_dir)
+    monkeypatch.setattr(runtime_catalog, "get_optiscaler_dir", lambda: opti_dir)
 
     payload = b"fake-optiscaler-zip-payload"
     valid_digest = "sha256:" + hashlib.sha256(payload).hexdigest()
@@ -651,9 +651,9 @@ def test_ensure_optiscaler_fails_on_integrity_mismatch_before_extract(
         "size": len(payload) if mismatch_kind == "digest" else len(payload) + 50,
         "digest": ("sha256:" + "f" * 64) if mismatch_kind == "digest" else valid_digest,
     }
-    monkeypatch.setattr(rm, "_fetch_json", lambda _url: {"tag_name": "v0.7", "assets": [asset]})
+    monkeypatch.setattr(runtime_catalog, "_fetch_json", lambda _url: {"tag_name": "v0.7", "assets": [asset]})
     monkeypatch.setattr(
-        rm,
+        runtime_install,
         "_download_file",
         lambda _url, dest, _label, progress_cb=None: dest.write_bytes(payload),
     )
@@ -799,7 +799,7 @@ def test_resolve_game_prefix_resolves_builtin_steam_proton(
     )
 
     monkeypatch.setattr(steam_compat, "get_shortcut_proton", lambda _cfg, _appid: "proton_10")
-    monkeypatch.setattr(rm, "_all_compat_tool_dirs", lambda _root=None: [])
+    monkeypatch.setattr(runtime_catalog, "_all_compat_tool_dirs", lambda _root=None: [])
     monkeypatch.setattr(steam_paths, "_list_steam_library_roots", lambda _root: [steam_root, lib_root])
 
     prefix_dir, resolved_proton = rm.resolve_game_prefix("steam", 999001, paths)
@@ -835,14 +835,14 @@ def test_umu_run_requires_checksum(tmp_path: Path) -> None:
 
 
 def test_manually_installed_umu_proton_is_preserved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(runtime_manager, "get_compat_tools_dir", lambda: tmp_path)
+    monkeypatch.setattr(runtime_catalog, "get_compat_tools_dir", lambda: tmp_path)
     tool = tmp_path / "UMU-Proton-11.0-42-x86_64"
     tool.mkdir()
     user_file = tool / "my-settings"
     user_file.write_bytes(b"keep")
-    monkeypatch.setattr(runtime_manager, "list_umu_proton_dirs", lambda: [])
-    monkeypatch.setattr(runtime_manager, "_get_arch", lambda: "x86_64")
-    monkeypatch.setattr(runtime_manager, "_fetch_latest_umu_proton_release", lambda: {
+    monkeypatch.setattr(runtime_catalog, "list_umu_proton_dirs", lambda: [])
+    monkeypatch.setattr(runtime_catalog, "_get_arch", lambda: "x86_64")
+    monkeypatch.setattr(runtime_catalog, "_fetch_latest_umu_proton_release", lambda: {
         "tag_name": "UMU-Proton-11.0-42",
         "assets": [
             {"name": f"{tool.name}{suffix}", "browser_download_url": "https://github.com/test/test"}
@@ -850,7 +850,7 @@ def test_manually_installed_umu_proton_is_preserved(tmp_path: Path, monkeypatch:
         ],
     })
     download = Mock()
-    monkeypatch.setattr(runtime_manager, "_download_file", download)
+    monkeypatch.setattr(runtime_install, "_download_file", download)
     with pytest.raises(ValueError, match="outside home2play"):
         runtime_manager.repair_managed_proton(tool)
     with pytest.raises(ValueError, match="was preserved"):
@@ -917,7 +917,7 @@ def test_steamrt4_readonly_check_and_nvidia_corporation_gpu_detection(tmp_path: 
     steamrt4_dir = tmp_path / "steamrt4"
     steamrt4_dir.mkdir()
     (steamrt4_dir / "mtree.txt.gz").write_bytes(b"partial")
-    with mock.patch.object(runtime_manager, "get_steamrt4_dir", return_value=steamrt4_dir):
+    with mock.patch.object(runtime_catalog, "get_steamrt4_dir", return_value=steamrt4_dir):
         assert not runtime_manager.is_steamrt4_valid()
         assert steamrt4_dir.is_dir()  # read-only health check must not delete in-progress runtime
 
@@ -1087,8 +1087,8 @@ class RuntimeManagerV100Tests(unittest.TestCase):
             (tool_dir / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
 
             with (
-                patch("home2play.runtime_manager.get_compat_tools_dir", return_value=compat_dir),
-                patch("home2play.runtime_manager._iter_extra_compat_tool_dirs", return_value=[]),
+                patch("home2play.runtime_catalog.get_compat_tools_dir", return_value=compat_dir),
+                patch("home2play.runtime_catalog._iter_extra_compat_tool_dirs", return_value=[]),
                 patch("home2play.steam_paths.find_steam_root", return_value=None),
             ):
                 tools = list_installed_compat_tools()
@@ -1109,7 +1109,7 @@ class RuntimeManagerV100Tests(unittest.TestCase):
                 remove_compat_tool(outside)
 
             # Valid removal
-            with patch("home2play.runtime_manager.get_compat_tools_dir", return_value=compat_dir):
+            with patch("home2play.runtime_catalog.get_compat_tools_dir", return_value=compat_dir):
                 remove_compat_tool(tool_dir)
             self.assertFalse(tool_dir.exists())
 
@@ -1297,7 +1297,7 @@ class TestRuntimeRegressions(unittest.TestCase):
             proton_dir.mkdir()
             fake_umu = Path("/usr/bin/umu-run")
             with (
-                mock.patch("home2play.runtime_manager.ensure_umu_run", return_value=fake_umu) as mock_umu,
+                mock.patch("home2play.runtime_install.ensure_umu_run", return_value=fake_umu) as mock_umu,
                 mock.patch.object(rm.subprocess, "Popen") as mock_run,
                 mock.patch.object(rm, "drain_stream_lines", return_value=42) as drain,
             ):
@@ -1331,7 +1331,7 @@ def test_run_exe_in_prefix_stops_process_group(
     umu = tmp_path / "umu-run"
     umu.write_text("#!/bin/sh\nsleep 2 &\nprintf '%s' \"$!\" > child.pid\nwait\n")
     umu.chmod(0o755)
-    monkeypatch.setattr(rm, "ensure_umu_run", lambda: umu)
+    monkeypatch.setattr(runtime_install, "ensure_umu_run", lambda: umu)
     child_pid = tmp_path / "child.pid"
 
     def child_started() -> bool:
@@ -1363,7 +1363,7 @@ def test_run_exe_in_prefix_output_resets_idle_timeout(
     umu = tmp_path / "umu-run"
     umu.write_text("#!/bin/sh\nfor i in 1 2 3 4 5; do printf .; sleep 0.2; done\nexit 7\n")
     umu.chmod(0o755)
-    monkeypatch.setattr(rm, "ensure_umu_run", lambda: umu)
+    monkeypatch.setattr(runtime_install, "ensure_umu_run", lambda: umu)
 
     with caplog.at_level("DEBUG"):
         assert rm.run_exe_in_prefix(
@@ -1418,7 +1418,7 @@ def test_github_cache_revalidation_refreshes_mtime_without_rewriting(
     original = target.stat()
     request = mock.MagicMock()
     request.return_value.__enter__.return_value.status_code = 304
-    monkeypatch.setattr(rm, "_request_github_with_validated_redirects", request)
+    monkeypatch.setattr(runtime_catalog, "_request_github_with_validated_redirects", request)
 
     assert rm._fetch_json(url) == body
     assert request.call_args.kwargs["headers"]["If-None-Match"] == '"same"'
@@ -1440,7 +1440,7 @@ def test_network_probe_bounds_stalled_dns_in_a_daemon(monkeypatch: pytest.Monkey
         release.wait(5)
         raise OSError("DNS unavailable")
 
-    monkeypatch.setattr(rm.socket, "create_connection", stalled)
+    monkeypatch.setattr(runtime_catalog.socket, "create_connection", stalled)
     started = time.monotonic()
     try:
         assert not rm.is_network_available(timeout=8)
@@ -1456,7 +1456,7 @@ def test_network_probe_lets_configured_https_proxy_handle_download(monkeypatch, 
     monkeypatch.delenv("https_proxy", raising=False)
     monkeypatch.setenv(proxy_variable, "http://proxy.invalid:3128")
     connect = Mock(side_effect=AssertionError("direct TCP probe should be skipped"))
-    monkeypatch.setattr(rm.socket, "create_connection", connect)
+    monkeypatch.setattr(runtime_catalog.socket, "create_connection", connect)
     assert rm.is_network_available()
     connect.assert_not_called()
 

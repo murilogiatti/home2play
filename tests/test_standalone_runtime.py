@@ -29,7 +29,7 @@ import pytest
 import vdf as real_vdf
 from launcher_fixtures import PE, fake_umu_run
 
-from home2play import runtime_manager, standalone, steam_vdf
+from home2play import runtime_catalog, runtime_install, runtime_manager, standalone, steam_vdf
 from home2play import runtime_manager as rm
 from home2play.cleanup import find_cleanup_candidates
 from home2play.fsutil import copy_or_move_dir_contents
@@ -110,7 +110,7 @@ class RuntimeManagerTests(unittest.TestCase):
     def test_validate_steamrt4_integrity(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             steamrt4_dir = Path(tmp) / "steamrt4"
-            with mock.patch.object(runtime_manager, "get_steamrt4_dir", return_value=steamrt4_dir):
+            with mock.patch.object(runtime_catalog, "get_steamrt4_dir", return_value=steamrt4_dir):
                 # Missing directory is treated as clean/valid
                 self.assertTrue(runtime_manager.validate_steamrt4_integrity())
 
@@ -664,7 +664,7 @@ class StandaloneAndVdfTests(unittest.TestCase):
             (proton / "protonfixes").mkdir(parents=True)
             (proton / "protonfixes" / "winetricks").write_text("#!/bin/sh\n")
             with (
-                mock.patch.object(runtime_manager, "ensure_umu_run", return_value=Path("/usr/bin/umu-run")),
+                mock.patch.object(runtime_install, "ensure_umu_run", return_value=Path("/usr/bin/umu-run")),
                 mock.patch("subprocess.Popen") as mock_popen,
                 os.fdopen(r_fd, "r", encoding="utf-8") as stdout_reader,
             ):
@@ -695,7 +695,7 @@ def test_winetricks_runs_only_through_umu_run(tmp_path, monkeypatch) -> None:
     (proton / "protonfixes").mkdir(parents=True)
     (proton / "protonfixes" / "winetricks").write_text("#!/bin/sh\n")
     umu = tmp_path / "umu-run"
-    monkeypatch.setattr(runtime_manager, "ensure_umu_run", lambda: umu)
+    monkeypatch.setattr(runtime_install, "ensure_umu_run", lambda: umu)
     prefix = tmp_path / "Game" / "prefix"
     prefix.mkdir(parents=True)
     (prefix / "winetricks.log").write_text("vcrun2022\n")
@@ -1273,7 +1273,7 @@ class TestStandaloneRegressions(unittest.TestCase):
             )
 
             with (
-                mock.patch("home2play.runtime_manager.get_compat_tools_dir", return_value=compat),
+                mock.patch("home2play.runtime_catalog.get_compat_tools_dir", return_value=compat),
                 mock.patch("home2play.standalone.find_steam_root", return_value=root),
             ):
                 self.assertEqual(resolve_standalone_proton_fallback(game), (None, None))

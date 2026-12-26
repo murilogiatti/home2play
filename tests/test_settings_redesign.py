@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QApplication
 
-from home2play import i18n, ui, ui_maintenance, ui_runtimes
+from home2play import i18n, runtime_manager, ui, ui_maintenance, ui_runtimes
 from home2play.cleanup import CleanupCandidate
 
 
@@ -104,7 +104,7 @@ def test_component_chips_and_single_button_per_row(monkeypatch) -> None:
         try:
             with (
                 mock.patch("home2play.ui_runtimes._installed", side_effect=lambda c: c == "umu"),
-                mock.patch("home2play.runtime_manager.optiscaler_downloaded", return_value=False),
+                mock.patch("home2play.runtime_catalog.optiscaler_downloaded", return_value=False),
             ):
                 ui_runtimes.show_runtime_health(
                     win,
@@ -389,7 +389,7 @@ def test_artwork_action_restricted_to_standalone_or_installed_steam(tmp_path: Pa
 def test_list_runtimes_reports_optiscaler_and_mangohud_users(tmp_path: Path, monkeypatch) -> None:
     import json
 
-    from home2play import optiscaler, runtime_manager, runtime_uninstall
+    from home2play import optiscaler, runtime_uninstall
     from home2play.standalone import StandaloneGame
 
     exe_opti = tmp_path / "GameOpti" / "game.exe"

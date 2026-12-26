@@ -9,7 +9,7 @@ from unittest import mock
 import pytest
 import vdf
 
-from home2play import runtime_manager, steam_patch, ui_workers
+from home2play import runtime_install, steam_patch, ui_workers
 from home2play.i18n import tr
 from home2play.steam_patch import SteamPatchTarget, run_steam_patch
 from tests.test_ui_lifecycle import _steam_paths
@@ -56,7 +56,7 @@ def test_steam_patch_passes_existing_prefix_and_never_selects_umu(
         "'wineprefix': os.environ.get('WINEPREFIX')}, f)\n"
     )
     monkeypatch.setenv("WINEPREFIX", str(tmp_path / "wrong-prefix"))
-    with mock.patch.object(runtime_manager, "ensure_umu_run", side_effect=AssertionError("network forbidden")):
+    with mock.patch.object(runtime_install, "ensure_umu_run", side_effect=AssertionError("network forbidden")):
         assert run_steam_patch(target, patch) == 0
 
     proof = json.loads(report.read_text())

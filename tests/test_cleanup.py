@@ -12,7 +12,7 @@ from unittest import mock
 import pytest
 import vdf
 
-from home2play import cleanup, cleanup_scan, launcher_scan, library, runtime_manager, standalone
+from home2play import cleanup, cleanup_scan, launcher_scan, library, runtime_catalog, runtime_manager, standalone
 from home2play.cleanup import (
     GROUP_DEFAULT_CHECKED,
     GROUP_ORDER,
@@ -28,7 +28,7 @@ from home2play.steam_paths import SteamPaths
 
 
 def _scan(home: Path, roots: list[Path] | None = None, deep: bool = True) -> list[CleanupCandidate]:
-    with mock.patch.object(runtime_manager, "list_umu_proton_dirs", return_value=[]):
+    with mock.patch.object(runtime_catalog, "list_umu_proton_dirs", return_value=[]):
         return find_cleanup_candidates(
             None, extra_external_roots=roots or [], include_system_caches=deep, home_dir=home
         )

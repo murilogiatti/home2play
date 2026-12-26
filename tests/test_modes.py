@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from home2play import modes
+from home2play import modes, runtime_catalog
 from home2play.i18n import tr
 from home2play.modes import STANDALONE, STEAM, ModeEnv, feature_note, mode_of_kind
 
@@ -90,14 +90,14 @@ def test_system_proton_and_runtime_handling(tmp_path: Path, monkeypatch: pytest.
     user_compat = tmp_path / "user_compat"
     user_compat.mkdir(parents=True)
 
-    monkeypatch.setattr(runtime_manager, "get_compat_tools_dir", lambda: user_compat)
-    monkeypatch.setattr(runtime_manager, "_all_compat_tool_dirs", lambda steam_root=None: [user_compat, sys_compat])
+    monkeypatch.setattr(runtime_catalog, "get_compat_tools_dir", lambda: user_compat)
+    monkeypatch.setattr(runtime_catalog, "_all_compat_tool_dirs", lambda steam_root=None: [user_compat, sys_compat])
 
     assert runtime_manager.list_umu_proton_dirs() == [cachy_dir]
     assert proton_policy.newest_default_proton() == cachy_dir
     assert runtime_manager.is_managed_compat_tool(cachy_dir) is False
 
-    monkeypatch.setattr(runtime_manager, "_SYSTEM_COMPAT_TOOL_DIRS", (sys_compat,))
+    monkeypatch.setattr(runtime_catalog, "_SYSTEM_COMPAT_TOOL_DIRS", (sys_compat,))
     assert runtime_manager.is_system_compat_tool(cachy_dir) is True
     with pytest.raises(ValueError, match="system-managed"):
         runtime_manager.remove_compat_tool(cachy_dir)

@@ -8,7 +8,7 @@ from unittest import mock
 
 import pytest
 
-from home2play import proton_policy, runtime_manager, standalone
+from home2play import proton_policy, runtime_catalog, runtime_install, runtime_manager, standalone
 from home2play import runtime_manager as rm
 from home2play.manifest import MANIFEST_V2
 
@@ -141,8 +141,8 @@ def test_umu_proton_download_checks_sha512_and_keeps_umu_runs_folder_name(
             tar.addfile(info, io.BytesIO(data))
     blob = payload.getvalue()
     sums = {"good": f"{hashlib.sha512(blob).hexdigest()}  {stem}.tar.gz\n", "bad": "0" * 128 + f"  {stem}.tar.gz\n"}
-    monkeypatch.setattr(runtime_manager, "_get_arch", lambda: "x86_64")
-    monkeypatch.setattr(runtime_manager, "_fetch_latest_umu_proton_release", lambda: {
+    monkeypatch.setattr(runtime_catalog, "_get_arch", lambda: "x86_64")
+    monkeypatch.setattr(runtime_catalog, "_fetch_latest_umu_proton_release", lambda: {
         "tag_name": tag,
         "assets": [{"name": f"{stem}{ext}", "browser_download_url": f"https://github.com/x/{ext}"}
                    for ext in (".tar.gz", ".sha512sum")],
@@ -152,7 +152,7 @@ def test_umu_proton_download_checks_sha512_and_keeps_umu_runs_folder_name(
     def download(url: str, dest: Path, _name: str, **_kw: object) -> None:
         dest.write_bytes(blob if url.endswith(".tar.gz") else sums[which["sum"]].encode())
 
-    monkeypatch.setattr(runtime_manager, "_download_file", download)
+    monkeypatch.setattr(runtime_install, "_download_file", download)
     with pytest.raises(RuntimeError, match="SHA-512"):
         runtime_manager.ensure_umu_proton()
     assert runtime_manager.list_umu_proton_dirs() == []
@@ -250,7 +250,7 @@ def test_repair_keeps_the_old_proton_when_replacement_fails(
     marker = broken / "keep-on-fail.txt"
     marker.write_text("precious", encoding="utf-8")
     with (
-        mock.patch.object(rm, "ensure_umu_proton", side_effect=RuntimeError("offline")),
+        mock.patch.object(runtime_install, "ensure_umu_proton", side_effect=RuntimeError("offline")),
         pytest.raises(RuntimeError, match="offline"),
     ):
         rm.repair_managed_proton(broken)

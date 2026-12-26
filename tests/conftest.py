@@ -24,6 +24,8 @@ from home2play import (  # noqa: E402
     library,
     modes,
     play_monitor,
+    runtime_catalog,
+    runtime_install,
     runtime_manager,
     save_sources,
     save_sync_repo,
@@ -66,23 +68,27 @@ def _isolated_libraries(tmp_path_factory: pytest.TempPathFactory, monkeypatch: p
     monkeypatch.setattr(standalone, "APPLICATIONS_DIR", base / "home" / ".local" / "share" / "applications")
     monkeypatch.setattr(standalone, "UMU_RUN_PATH", base / "runtime" / "umu" / "umu-run")
     # No network in tests, and never read the real umu-database cache.
+    monkeypatch.setattr(runtime_install, "ensure_umu_database", lambda *a, **k: None)
     monkeypatch.setattr(runtime_manager, "ensure_umu_database", lambda *a, **k: None)
+    monkeypatch.setattr(runtime_catalog, "get_umu_database_path", lambda: base / "runtime" / "umu-database.csv")
     monkeypatch.setattr(runtime_manager, "get_umu_database_path", lambda: base / "runtime" / "umu-database.csv")
     # Never write the user's real system-changes ledger.
     monkeypatch.setattr(system_changes, "ledger_path", lambda: base / "data" / "system-changes.json")
     # Never read or write the user's GitHub answer cache.
+    monkeypatch.setattr(runtime_catalog, "github_cache_dir", lambda: base / "cache" / "github")
     monkeypatch.setattr(runtime_manager, "github_cache_dir", lambda: base / "cache" / "github")
     # Never see (or prune) the user's real Proton installs.
     compat = base / "compatibilitytools.d"
+    monkeypatch.setattr(runtime_catalog, "get_compat_tools_dir", lambda: compat)
     monkeypatch.setattr(runtime_manager, "get_compat_tools_dir", lambda: compat)
-    monkeypatch.setattr(
-        runtime_manager,
-        "_all_compat_tool_dirs",
-        lambda steam_root=None: [
-            runtime_manager.get_compat_tools_dir(),
-            *runtime_manager._iter_extra_compat_tool_dirs(),
-        ],
-    )
+    def _all_compat(steam_root=None):
+        return [
+            runtime_catalog.get_compat_tools_dir(),
+            *runtime_catalog._iter_extra_compat_tool_dirs(),
+        ]
+    monkeypatch.setattr(runtime_catalog, "_all_compat_tool_dirs", _all_compat)
+    monkeypatch.setattr(runtime_install, "_all_compat_tool_dirs", _all_compat)
+    monkeypatch.setattr(runtime_manager, "_all_compat_tool_dirs", _all_compat)
     # Other launchers (Hydra, UMU, Nexus) are looked up in an empty home, never the real one.
     monkeypatch.setattr(save_sources, "default_home", lambda: base / "home")
     # The host's machine-id must not tie tests to this computer (ids stay random, no machine tag).
